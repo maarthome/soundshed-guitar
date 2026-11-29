@@ -10,7 +10,7 @@
 
 import { getAppSetting, updateAppSetting } from "./appSettingsStore.js";
 import { isCompact } from "./compactMode.js";
-import { logUiDiagnostic } from "./touchTap.js";
+import { logUiDiagnostic, traceFirstPointerEvents } from "./touchTap.js";
 
 export const ON_SCREEN_KEYBOARD_SETTING = "ui.onScreenKeyboard";
 
@@ -335,6 +335,7 @@ function close(): void {
 }
 
 export function initOnScreenKeyboard(): void {
+  traceFirstPointerEvents();
   logUiDiagnostic(`keyboard: mode=${mode()} enabled=${isEnabled()} compact=${isCompact()} coarse=${window.matchMedia("(pointer: coarse)").matches}`);
   document.addEventListener("focusin", (event) => {
     const field = asField(event.target);
