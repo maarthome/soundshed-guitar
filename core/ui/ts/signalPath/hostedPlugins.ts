@@ -358,12 +358,16 @@ export function handleNodeResourceBrowseCancelled(payload: {
  * shows the list to choose from.
  */
 export function openHostedPluginEditorOnClick(node: GraphNode): void {
-  if (EffectTypeRegistry.resolve(node.type) !== EffectGuids.kPluginHost) {
+  if (node.type !== EffectGuids.kPluginHost && EffectTypeRegistry.resolve(node.type) !== EffectGuids.kPluginHost) {
     return;
   }
-  const resource = getNodeResourceAtIndex(node, 0);
-  if (resource.id || resource.filePath) {
-    sendSignalPathNodeConfigUpdate(node.id, "showPluginEditor", "1", false);
+  // Any slot with a plugin counts, the same as the panel's button that enables Open Plugin.
+  for (let index = 0; index < 4; index += 1) {
+    const resource = getNodeResourceAtIndex(node, index);
+    if (resource.id || resource.filePath) {
+      sendSignalPathNodeConfigUpdate(node.id, "showPluginEditor", "1", false);
+      return;
+    }
   }
 }
 

@@ -70,6 +70,11 @@ function mode(): KeyboardMode {
   return value === "on" || value === "off" ? value : "auto";
 }
 
+/** True when taps on a value should open its editor, since a double tap may never arrive on touch. */
+export function isOnScreenKeyboardEnabled(): boolean {
+  return isEnabled();
+}
+
 function isEnabled(): boolean {
   const current = mode();
   if (current === "off") {
