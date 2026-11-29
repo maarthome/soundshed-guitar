@@ -80,7 +80,11 @@ start() {
     else
         echo "  (No screen keyboard for plugin windows: sudo apt install wvkbd)"
     fi
-    app_cmd="${keyboard_cmd}$(printf '%q ' "$APP" --kiosk "$@"); labwc --exit"
+    # labwc splits its startup command into plain arguments and starts no shell, so a
+    # line with "&" or ";" must be handed to sh explicitly.
+    local inner
+    inner="${keyboard_cmd}$(printf '%q ' "$APP" --kiosk "$@"); labwc --exit"
+    app_cmd="sh -c $(printf '%q' "$inner")"
 
     if [[ ! "$AUDIO_PRIO" =~ ^[0-9]+$ || "$AUDIO_PRIO" -lt 1 || "$AUDIO_PRIO" -gt 95 ]]; then
         echo "SOUNDSHED_AUDIO_PRIO must be a number from 1 to 95 (received: '${AUDIO_PRIO}')." >&2
