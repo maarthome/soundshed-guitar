@@ -16,6 +16,8 @@
 -->
 <labwc_config>
   <mouse>
+    <!-- Without this the mouse section replaces labwc's own bindings, Close included. -->
+    <default />
     <context name="Title">
       <mousebind button="Left" action="DoubleClick">
         <action name="Execute" command="pkill -RTMIN -x wvkbd-mobintl" />
