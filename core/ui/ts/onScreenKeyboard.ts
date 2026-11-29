@@ -10,6 +10,7 @@
 
 import { getAppSetting, updateAppSetting } from "./appSettingsStore.js";
 import { isCompact } from "./compactMode.js";
+import { logUiDiagnostic } from "./touchTap.js";
 
 export const ON_SCREEN_KEYBOARD_SETTING = "ui.onScreenKeyboard";
 
@@ -280,6 +281,7 @@ function measure(): void {
 }
 
 function open(field: Field): void {
+  logUiDiagnostic(`keyboard: open for ${field.tagName.toLowerCase()}.${field.className || field.type}`);
   target = field;
   switchedFromNumber = false;
   if (field instanceof HTMLInputElement && field.type === "number") {
@@ -333,6 +335,7 @@ function close(): void {
 }
 
 export function initOnScreenKeyboard(): void {
+  logUiDiagnostic(`keyboard: mode=${mode()} enabled=${isEnabled()} compact=${isCompact()} coarse=${window.matchMedia("(pointer: coarse)").matches}`);
   document.addEventListener("focusin", (event) => {
     const field = asField(event.target);
     if (!field || !isEnabled()) {

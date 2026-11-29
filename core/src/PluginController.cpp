@@ -484,6 +484,11 @@ void PluginController::HandleUIMessage(const std::string& jsonMessage)
             AppendSessionLog("UI bootstrap error (" + source + "): " + details);
             return;
         }
+        if (msg.is_object() && msg.value("type", std::string{}) == "uiDiagnostic")
+        {
+            AppendSessionLog("[UI] " + msg.value("message", std::string{}));
+            return;
+        }
     }
     catch (const std::exception&)
     {

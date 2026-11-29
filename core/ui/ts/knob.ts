@@ -15,6 +15,7 @@ import { effectiveTaper, taperPositionToValue, valueToTaperPosition, type ParamT
 import { clampValue, countStepDecimals, deriveRangeStep } from "./utils.js";
 import { isWheelAdjustEnabled } from "./wheelAdjust.js";
 import { isOnScreenKeyboardEnabled } from "./onScreenKeyboard.js";
+import { logUiDiagnostic, onTapOrClick } from "./touchTap.js";
 
 /** A wheel notch on a tapered knob moves this share of its travel: 100 notches end to end. */
 const TAPER_WHEEL_NOTCH = 0.01;
@@ -131,11 +132,15 @@ export class GenericKnob {
     this.editableValueElement?.addEventListener("dblclick", (e) => this.onValueDoubleClick(e as MouseEvent));
     // With the on-screen keyboard a single tap opens the editor: the web view may not send a
     // double tap, and the keyboard follows the field.
-    this.editableValueElement?.addEventListener("click", (e) => {
-      if (isOnScreenKeyboardEnabled()) {
-        this.onValueDoubleClick(e as MouseEvent);
-      }
-    });
+    if (this.editableValueElement) {
+      onTapOrClick(this.editableValueElement, (e) => {
+        const enabled = isOnScreenKeyboardEnabled();
+        logUiDiagnostic(`value tap: param=${this.paramId} keyboard=${enabled}`);
+        if (enabled) {
+          this.onValueDoubleClick(e as MouseEvent);
+        }
+      });
+    }
 
     // Legacy fallback only when PointerEvent API is unavailable (rare in modern browsers).
     if (typeof window !== "undefined" && !("PointerEvent" in window)) {

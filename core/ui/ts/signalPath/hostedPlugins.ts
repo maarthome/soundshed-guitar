@@ -19,6 +19,7 @@ import { updateEffectVisualization } from "./visualization.js";
 import { sendSignalPathNodeConfigUpdate } from "./commands.js";
 import { EffectTypeRegistry } from "../presetV2.js";
 import { EffectGuids } from "../effectGuids.js";
+import { logUiDiagnostic } from "../touchTap.js";
 export type HostedPluginLoadFailure = {
   selectionKey: string;
   resourceIndex?: number;
@@ -358,16 +359,13 @@ export function handleNodeResourceBrowseCancelled(payload: {
  * shows the list to choose from.
  */
 export function openHostedPluginEditorOnClick(node: GraphNode): void {
-  if (node.type !== EffectGuids.kPluginHost && EffectTypeRegistry.resolve(node.type) !== EffectGuids.kPluginHost) {
-    return;
-  }
+  const isHost = node.type === EffectGuids.kPluginHost || EffectTypeRegistry.resolve(node.type) === EffectGuids.kPluginHost;
   // Any slot with a plugin counts, the same as the panel's button that enables Open Plugin.
-  for (let index = 0; index < 4; index += 1) {
-    const resource = getNodeResourceAtIndex(node, index);
-    if (resource.id || resource.filePath) {
-      sendSignalPathNodeConfigUpdate(node.id, "showPluginEditor", "1", false);
-      return;
-    }
+  const slots = [0, 1, 2, 3].map((index) => getNodeResourceAtIndex(node, index));
+  const loaded = slots.some((resource) => resource.id || resource.filePath);
+  logUiDiagnostic(`chain tap: node=${node.id} type=${node.type} host=${isHost} pluginLoaded=${loaded}`);
+  if (isHost && loaded) {
+    sendSignalPathNodeConfigUpdate(node.id, "showPluginEditor", "1", false);
   }
 }
 

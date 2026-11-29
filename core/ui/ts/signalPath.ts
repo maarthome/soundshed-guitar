@@ -72,6 +72,7 @@ export { initSignalPathResize } from "./signalPath/layout.js";
 export { getSignalPathScrollHeight, scheduleSignalPathLayoutAdapt, setSignalPathScrollHeight, updateSignalPathLayoutAdapt } from "./signalPath/layout.js";
 export { handleHostedPluginResourceLoadCompleted, handleHostedPluginResourceLoadFailed, handleNodeResourceBrowseCancelled } from "./signalPath/hostedPlugins.js";
 import { openHostedPluginEditorOnClick } from "./signalPath/hostedPlugins.js";
+import { onTapOrClick } from "./touchTap.js";
 export { updateSelectedNodeAnalyzerPanel, updateSelectedNodeDspStatus, updateSelectedNodePeakMeter, updateSignalPathClipIndicators } from "./signalPath/telemetry.js";
 export { isNodeBypassed };
 export { initializeBlendEditorModal, openBlendEditorWithDefinition } from "./signalPathBlend.js";
@@ -1055,8 +1056,7 @@ function bindNodeClickHandlers(preset: Preset): void {
     forgetExpectedAddedNode();
     setSelectedNodeId(node.id);
     showNodeParamsPanel(node, preset);
-    // Compact shows the chain and the params panel one at a time, so picking a
-    // node here has to bring its controls forward or the tap looks like a no-op.
+    // Compact shows chain and params one at a time: bring the controls forward or a tap looks like a no-op.
     revealCompactNodeDetail();
 
       nodeElements.forEach((n) => n.classList.remove("selected"));
@@ -1072,7 +1072,7 @@ function bindNodeClickHandlers(preset: Preset): void {
 
   nodeElements.forEach((element) => {
     const el = element as HTMLElement;
-    el.addEventListener("click", () => {
+    onTapOrClick(el, () => {
       const nodeId = el.dataset.nodeId;
       if (nodeId && preset.graph) {
         const node = preset.graph.nodes.find((n) => n.id === nodeId);
