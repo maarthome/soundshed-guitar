@@ -83,6 +83,10 @@ All UUID constants are defined in `core/src/dsp/EffectGuids.h`. The table below 
 | `kReverbAdvanced` | `92558944-f0da-4d97-ab75-bed8b63abc31` | `reverb_advanced` |
 | `kReverbIr` | `497d3c9d-ed6b-4c71-8e6d-0f9d61564dbc` | `reverb_ir` |
 | `kReverbAmbient` | `b3f5445e-0cb9-43a3-ac2f-9216fb8e42dc` | `reverb_ambient` |
+| `kReverbPlate` | `7f26f70f-ba8f-4810-b68f-40d0f83bd389` | `reverb_plate` |
+| `kReverbHall` | `b2958c2f-ef9e-4ea6-8af6-4b9eb652f33b` | `reverb_hall` |
+| `kReverbLoFi` | `1800d026-dcbe-4604-b93f-3db0c5d0aff7` | `reverb_lofi` |
+| `kReverbReverse` | `b3f90fcc-a925-4717-ab32-fa31367ca9e7` | `reverb_reverse` |
 | `kReverbVerbal` | `db5be015-42c7-4bc2-a890-cad6478a6c93` | `reverb_verbal` |
 | `kChorus` | `decdd132-029a-46a5-a362-edcde007a450` | `chorus` |
 | `kFlanger` | `1a3f3793-7e80-4e3d-ab7b-3ce3ce032fe7` | `flanger` |
@@ -181,7 +185,7 @@ panel (`core/ui/ts/signalPath/paramsPanel/paramVisibility.ts`) draws such a cont
 condition fails and re-checks on every change, from the panel, a picker or the engine (MIDI, host
 automation), hiding a group block left with nothing to show. It is display only: the parameter
 keeps its value, and presets and automation still set it. Verbal's machine-only controls use it;
-the native UI shows every control.
+both the web UI and Nano Q honour it.
 
 ### Effect pickers
 An enum with too many choices to dial through can ask to be drawn as a picker. It sets
@@ -1443,6 +1447,10 @@ Room, chamber, and advanced reverb share a common algorithmic engine. Spring and
 - `reverb_spring`
 - `reverb_advanced`
 - `reverb_ambient`
+- `reverb_plate` (dedicated studio plate on `FdnTank`, below)
+- `reverb_hall` (dedicated concert/cathedral/arena/scoring hall with ducking, below)
+- `reverb_lofi` (vintage early-digital / lo-fi reverb on a Dattorro figure-8 tank, below)
+- `reverb_reverse` (tempo-synced reverse swell, true reverse and dynamic gated reverb, below)
 - `reverb_verbal` (twelve machines on its own engine, below)
 
 Each effect exposes the controls most relevant to that style rather than sharing one universal surface.
@@ -1562,7 +1570,7 @@ Factory presets: Wide Room (default), Concert Hall, Bright Plate, Ducked Lead, L
 
 #### Ambient Reverb (`reverb_ambient`)
 
-Long, diffuse late reverb with soft early reflections, slow modulation, and a wide stereo bloom.
+Long, diffuse late reverb built on a 6-stage modulated stereo input diffuser (`DiffuserChain`) feeding a 16-line coprime Hadamard `FdnTank`, with soft early reflections off a glided pre-delay line, slow modulation, and wide stereo bloom.
 
 | Parameter | Range | Default | Unit |
 |-----------|-------|---------|------|
@@ -1597,6 +1605,86 @@ from there at the Decay setting. Map it to a footswitch.
 
 Factory presets: Wide Bloom (default), Tight Ambience, Lead Halo, Dark Swell, Cloud, Infinite Wash,
 Shimmer (an octave up), Fifth Halo and Deep Shimmer (an octave down, an organ-like swell).
+
+#### Plate Reverb (`reverb_plate`)
+
+Dedicated studio plate reverb (`core/src/dsp/reverb/PlateReverbEffect.h`): 6-stage stereo input allpass diffuser, 4-stage bending-wave dispersion (high frequencies lead lows), 16-line coprime Hadamard `FdnTank` with calibrated RT60, damper-pad high-frequency roll-off, and optional preamp drive into the plate coil (~0.3 MB at 48 kHz).
+
+| Parameter | Range | Default | Unit |
+|-----------|-------|---------|------|
+| `model` | Steel 140 / Gold Foil / Vintage Tube / Bright Modern | Steel 140 | — |
+| `decay` | 0.2–12.0, log taper | 2.4 | s |
+| `preDelay` | 0.0–200.0 | 8.0 | ms |
+| `damping` | 0.0–1.0 | 0.38 | — |
+| `lowCut` | 20–1000, log taper | 140 | Hz |
+| `mod` | 0.0–1.0 | 0.28 | — |
+| `drive` | 0.0–1.0 | 0.0 | — |
+| `mix` | 0.0–1.0 | 0.28 | — |
+| `width` (Advanced) | 0.0–1.25 | 1.0 | — |
+| `outputGain` (Advanced) | -18..+12 | 0.0 | dB |
+
+Factory presets: Studio Plate (default), Gold Foil, Vintage Tube, Bright Modern, Short Plate, Lead Plate, Huge Plate.
+
+#### Hall Reverb (`reverb_hall`)
+
+Dedicated hall reverb (`core/src/dsp/reverb/HallReverbEffect.h`) with four acoustic hall voicings, stage early reflections, a 4-stage stereo input diffuser, single 16-line Hadamard `FdnTank` with calibrated RT60, and input-driven Ducking (~1.1 MB at 48 kHz).
+
+| Parameter | Range | Default | Unit |
+|-----------|-------|---------|------|
+| `hall` | Concert / Cathedral / Arena / Scoring Stage | Concert | — |
+| `decay` | 0.4–20.0, log taper | 3.2 | s |
+| `size` | 0.0–1.0 | 0.5 | — |
+| `preDelay` | 0.0–250.0 | 22.0 | ms |
+| `damping` | 0.0–1.0 | 0.42 | — |
+| `lowEnd` | 0.0–1.0 | 0.5 | — |
+| `mod` | 0.0–1.0 | 0.35 | — |
+| `ducking` | 0.0–1.0 | 0.0 | — |
+| `mix` | 0.0–1.0 | 0.28 | — |
+| `width` (Advanced) | 0.0–1.25 | 1.0 | — |
+| `outputGain` (Advanced) | -18..+12 | 0.0 | dB |
+
+Factory presets: Concert Hall (default), Cathedral, Arena Lead, Scoring Stage, Warm Ballad, Ducked Solo, Vast Hall.
+
+#### Vintage Digital Reverb (`reverb_lofi`)
+
+Early-digital and lo-fi reverb (`core/src/dsp/reverb/LoFiReverbEffect.h`) built on a classic Dattorro (1997) figure-8 cross-coupled modulated tank with coupled internal sample-rate clock decimation (4–36 kHz) bracketed by 2-pole Butterworth anti-alias/reconstruction filters, DAC bit-depth quantization, and slow tape-style pitch drift.
+
+| Parameter | Range | Default | Unit |
+|-----------|-------|---------|------|
+| `model` | 224 Classic / Midiverb / 12-Bit Pedal / Worn Tape | 224 Classic | — |
+| `decay` | 0.3–15.0, log taper | 3.0 | s |
+| `preDelay` | 0.0–250.0 | 18.0 | ms |
+| `tone` | 0.0–1.0 | 0.5 | — |
+| `clock` | 4000–36000, log taper | 20000 | Hz |
+| `grit` | 0.0–1.0 | 0.35 | — |
+| `mod` | 0.0–1.0 | 0.45 | — |
+| `mix` | 0.0–1.0 | 0.3 | — |
+| `width` (Advanced) | 0.0–1.25 | 1.0 | — |
+| `outputGain` (Advanced) | -18..+12 | 0.0 | dB |
+
+Factory presets: 224 Concert (default), Midiverb Bloom, 12-Bit Stompbox, Worn Cassette, Dark 80s Hall, Bitcrushed Wash, Short Vintage.
+
+#### Reverse & Gated Reverb (`reverb_reverse`)
+
+Tempo-synced nonlinear reverb (`core/src/dsp/reverb/ReverseReverbEffect.h`) for pre-fuzz shoegaze walls, true time-reversed reverb tails, and 80s dynamic gated reverbs. Offers four modes: **Reverse Swell** (48-tap rising envelope through a 4-stage diffuser), **True Reverse** (dual sin²-windowed reverse heads reading a diffused tank wash backwards), **Gated** (true dynamic envelope-triggered gate with Threshold, Hold = Time, and Release over a dense FDN burst), and **Bloom Gate**. Supports host Tempo Sync (`syncMode`, `syncDivision`).
+
+| Parameter | Range | Default | Unit |
+|-----------|-------|---------|------|
+| `mode` | Reverse Swell / True Reverse / Gated / Bloom Gate | Reverse Swell | — |
+| `time` | 50–2000, log taper | 420 | ms |
+| `syncMode` | Free / Tempo | Free | — |
+| `syncDivision` | 1/1 … 1/32T (shown when Sync = Tempo) | 1/4 | — |
+| `diffusion` | 0.0–1.0 | 0.72 | — |
+| `feedback` | 0.0–1.0 | 0.15 | — |
+| `threshold` | -60..-6 (shown in Gated / Bloom Gate) | -34 | dB |
+| `release` | 5–500, log taper (shown in Gated / Bloom Gate) | 45 | ms |
+| `tone` | 0.0–1.0 | 0.58 | — |
+| `mod` | 0.0–1.0 | 0.25 | — |
+| `mix` | 0.0–1.0 | 0.55 | — |
+| `width` (Advanced) | 0.0–1.25 | 1.0 | — |
+| `outputGain` (Advanced) | -18..+12 | 0.0 | dB |
+
+Factory presets: Shoegaze Reverse (default), True Reverse, Synced Reverse, 80s Gated, Tight Riff Gate, Pre-Fuzz Wall, Bloom Gate.
 
 #### Verbal (`reverb_verbal`)
 

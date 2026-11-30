@@ -1,6 +1,7 @@
 #include "ui/shell/Shell.h"
 
 #include "WindowChrome.h"
+#include "dsp/EffectGuids.h"
 #include "ui/debug/DrawProbe.h"
 #include "ui/input/SystemPreferences.h"
 #include "ui/shell/ShellIcons.h"
@@ -32,6 +33,16 @@ Shell::Shell(UiSession& session)
     mPresentation = guitarfx::uiclient::EffectPresentation::Load(session.Link().AssetRoot() / "ui" / "data" /
                                                                  "effect-presentation.json");
     AddShellIcons(mIcons);
+    // A large layout picture's smaller copies, chosen by the device pixels it covers.
+    mLayoutImages->UseRenditions(
+        [&link = session.Link()](const std::string& imageId, int edge) {
+            return link.ResolveLayoutRenditionFile(imageId, edge);
+        },
+        [this](const std::string& imageId) -> const guitarfx::uiclient::LayoutImageRef* {
+            const auto it = mState.layouts.images.find(imageId);
+            return it != mState.layouts.images.end() ? &it->second : nullptr;
+        },
+        [this] { return nanoq::WebView::PixelScale(static_cast<void*>(mSession.View().host())); });
     mTheme.UseImages(&mImages); // a theme's knob picture
     ApplyElementsTheme();
     BuildRoot();
@@ -51,6 +62,12 @@ Shell::Shell(UiSession& session)
     };
     mSession.onNeedTone3000Key = [this](std::function<void()> proceed, std::function<void()> cancel) {
         OpenTone3000KeyDialog(true, std::move(proceed), std::move(cancel));
+    };
+    // A preset or project whose Tone3000 models have left the library (ToneService's
+    // CheckMissingModels, the web UI's offerMissingPresetResources).
+    mSession.onOfferMissingModels = [this](const std::string& title, const std::string& question,
+                                           std::function<void()> download) {
+        OpenConfirm(title, question, "Download", std::move(download), "Not now");
     };
 
     // The Practice Tool's session lives as long as the window: its track plays on while other
@@ -81,6 +98,7 @@ Shell::~Shell()
     mSession.Tones().RemoveListener(mToneListener);
     mSession.onToast = nullptr;
     mSession.onNeedTone3000Key = nullptr;
+    mSession.onOfferMissingModels = nullptr;
 
     // A dialog still open goes with the window, and so must what it asked of the engine: the
     // tuner left on with the window closed kept the output muted, with nothing left to turn it
@@ -129,6 +147,13 @@ void Shell::Subscribe()
     }));
     on(Topic::Tones, kPage);
     on(Topic::GlobalChain, kTransport);
+
+    // The global Pickup Match's tab, and off while its feature is (PickupMatchTab.cpp).
+    for (const auto topic : {Topic::Session, Topic::GlobalChain, Topic::Catalog})
+    {
+        mSubscriptions.push_back(client.Subscribe(topic, [this] { SyncPickupMatch(); }));
+    }
+
     on(Topic::Mixer, kTransport | kScenes | kChain);
     on(Topic::Demo, kTransport);
     // The Scale Guide's Play button turns to Stop and back (ScaleGuideSignature), and the Riff
@@ -172,6 +197,7 @@ void Shell::Subscribe()
     // effect page is rebuilt only when what it shows changes (EffectPageSignature).
     mSubscriptions.push_back(client.Subscribe(Topic::EffectLayouts, [this] {
         mLayoutImages->Clear();
+        Mark(kChain); // a card's avatar is its layout's picture (ChainSignature)
 
         if (PlayShown())
         {
@@ -602,6 +628,7 @@ void Shell::OnTick()
     TickLooper();
     TickToneSearch();
     TickFilePicker();
+    SyncLayoutEditor();
     SyncZoom();
     ShowNativeUiBetaNoticeOnce();
     {
@@ -830,21 +857,50 @@ void Shell::EnsureSelection()
     if (!mState.activePreset)
     {
         mSelectedNode.clear();
+        mSelectionPresetId.clear();
         return;
     }
 
-    if (SelectedNode() != nullptr)
+    // Another preset is a fresh start, even when it happens to share node ids with the last one.
+    const std::string& presetId = mState.activePreset->id.empty() ? mState.activePresetId : mState.activePreset->id;
+    const bool presetChanged = presetId != mSelectionPresetId;
+    mSelectionPresetId = presetId;
+
+    if (!presetChanged && SelectedNode() != nullptr)
     {
         return;
     }
 
-    // The first thing worth editing: an effect, not the input or output.
     const auto layout = guitarfx::uiclient::BuildChainLayout(mState.activePreset->graph);
+    const auto& graph = mState.activePreset->graph;
 
+    // A new preset opens on its amp, as the web editor does: that is the block a tone is mostly
+    // about. A NAM amp first, as the web prefers one, then any other amp (a built-in one).
+    const auto isNamAmp = [](const std::string& type) {
+        namespace guids = guitarfx::EffectGuids;
+        return type == guids::kAmpNam || type == "amp_nam" || type == guids::kAmpNamOptimized ||
+               type == "amp_nam_optimized" || type == guids::kAmpNamBlend || type == "amp_nam_blend";
+    };
+    const auto isAmp = [this](const guitarfx::GraphNode& node) {
+        return guitarfx::uiclient::NodeCategory(mState, node) == "amp";
+    };
+
+    for (const bool namOnly : {true, false})
+    {
+        for (const auto& id : layout.DrawnNodeIds())
+        {
+            if (const auto* node = graph.FindNode(id); node && (namOnly ? isNamAmp(node->type) : isAmp(*node)))
+            {
+                mSelectedNode = id;
+                return;
+            }
+        }
+    }
+
+    // Otherwise the first thing worth editing: an effect, not the input or output.
     for (const auto& id : layout.DrawnNodeIds())
     {
-        if (const auto* node = mState.activePreset->graph.FindNode(id);
-            node && !guitarfx::uiclient::IsBoundaryNode(*node))
+        if (const auto* node = graph.FindNode(id); node && !guitarfx::uiclient::IsBoundaryNode(*node))
         {
             mSelectedNode = id;
             return;

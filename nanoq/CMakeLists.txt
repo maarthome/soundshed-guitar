@@ -149,6 +149,9 @@ FetchContent_Declare(q
 # patches/elements-text-box-caret-lifetime.patch: a text box's caret blinks on a 500 ms timer that
 # held the box by `this`; a box in a dialog closed within that time (the effect picker's search)
 # was written to after it was freed, which corrupted the heap (found with ASan, stress-ui.ps1).
+# patches/elements-text-box-mask.patch: a masked text box (the Tone3000 API key) lays out one
+# bullet per character, so its caret and selection line up with what it shows, and keeps its text
+# out of the clipboard, as the web UI's password field.
 # An iOS build takes Artist's patch too.
 set(_nanoq_elements_patch PATCH_COMMAND ${CMAKE_COMMAND}
     -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/elements-input-redraws.patch
@@ -170,6 +173,9 @@ set(_nanoq_elements_patch PATCH_COMMAND ${CMAKE_COMMAND}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/ios/cmake/ApplyPatch.cmake
     COMMAND ${CMAKE_COMMAND}
     -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/elements-text-box-caret-lifetime.patch
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/ios/cmake/ApplyPatch.cmake
+    COMMAND ${CMAKE_COMMAND}
+    -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/elements-text-box-mask.patch
     -P ${CMAKE_CURRENT_SOURCE_DIR}/ios/cmake/ApplyPatch.cmake)
 if(NANOQ_IOS)
     # elements-log-clock.patch: Elements' quill loggers stamp messages with quill's TSC, which
@@ -256,6 +262,10 @@ endif()
 # Every build takes patches/clap-wrapper-vst3-plugin-api.patch: the VST3 view's
 # setContentScaleFactor lacked PLUGIN_API, which is __stdcall on 32-bit Windows (x86-sse3
 # variant), so the override did not compile there. Elsewhere PLUGIN_API is empty.
+# Every build takes patches/clap-wrapper-stream-xruns.patch: the standalone's audio callback
+# ignored the underflow and overflow status RtAudio hands it, so the device settings could not
+# say how many dropouts there have been. It counts them in StandaloneHost::streamXruns, from 0
+# each time a stream opens (src/standalone/ClapWrapperDevices.cpp reads it).
 FetchContent_Declare(clap_wrapper
     GIT_REPOSITORY https://github.com/cycfi/clap-wrapper.git
     GIT_TAG af23b0fa058b96430354d23b023db9d143467852 # Q v1.5.4's pin
@@ -265,6 +275,9 @@ FetchContent_Declare(clap_wrapper
     -P ${CMAKE_CURRENT_SOURCE_DIR}/ios/cmake/ApplyPatch.cmake
     COMMAND ${CMAKE_COMMAND}
     -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/clap-wrapper-vst3-plugin-api.patch
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/ios/cmake/ApplyPatch.cmake
+    COMMAND ${CMAKE_COMMAND}
+    -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/clap-wrapper-stream-xruns.patch
     -P ${CMAKE_CURRENT_SOURCE_DIR}/ios/cmake/ApplyPatch.cmake)
 
 # ── The engine ──────────────────────────────────────────────────────────────────
@@ -567,6 +580,11 @@ add_test(NAME NanoQEngineDialogTests COMMAND NanoQEngineDialogTests)
 add_executable(NanoQDragGestureTests "${CMAKE_CURRENT_SOURCE_DIR}/tests/DragGestureTests.cpp")
 target_include_directories(NanoQDragGestureTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_test(NAME NanoQDragGestureTests COMMAND NanoQDragGestureTests)
+
+# The standalone's device latency guard and its MIDI output queue.
+add_executable(NanoQStandaloneDeviceTests "${CMAKE_CURRENT_SOURCE_DIR}/tests/StandaloneDeviceTests.cpp")
+target_include_directories(NanoQStandaloneDeviceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME NanoQStandaloneDeviceTests COMMAND NanoQStandaloneDeviceTests)
 
 # What the in-app file picker knows, and Linux's HTTP transport against a server on loopback.
 add_executable(NanoQFileBrowsingTests

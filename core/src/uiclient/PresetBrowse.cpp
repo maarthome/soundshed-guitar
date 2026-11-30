@@ -110,6 +110,11 @@ void CollectPresetIds(const PresetFolder& folder, std::set<std::string>& ids)
 }
 } // namespace
 
+int CompareNamesNaturally(const std::string& left, const std::string& right)
+{
+    return NaturalCompare(left, right);
+}
+
 int ComparePresetNames(const PresetSummary& left, const PresetSummary& right)
 {
     const auto leftName = Trim(left.name).empty() ? left.id : Trim(left.name);
@@ -287,6 +292,12 @@ bool IsUserPresetId(const std::string& presetId)
 
 bool CanModifyActivePreset(const ClientState& state)
 {
+    // An archive session's presets are all its own to edit.
+    if (state.presetArchiveSession)
+    {
+        return !state.activePresetId.empty();
+    }
+
     const bool held = !state.activePresetId.empty() &&
                       (state.FindPresetSummary(state.activePresetId) != nullptr || state.activePreset.has_value());
 

@@ -28,6 +28,10 @@
 #include "dsp/effects/AmbientReverbEffect.h"
 #include "dsp/effects/ReverbEffect.h"
 #include "dsp/effects/SpringReverbEffect.h"
+#include "dsp/reverb/HallReverbEffect.h"
+#include "dsp/reverb/LoFiReverbEffect.h"
+#include "dsp/reverb/PlateReverbEffect.h"
+#include "dsp/reverb/ReverseReverbEffect.h"
 #include "dsp/reverb/VerbalEffect.h"
 
 namespace
@@ -66,10 +70,16 @@ struct Reverb
     const char* type;
 };
 
-constexpr Reverb kReverbs[] = {
-    {"Room", guitarfx::EffectGuids::kReverbRoom},         {"Chamber", guitarfx::EffectGuids::kReverbChamber},
-    {"Advanced", guitarfx::EffectGuids::kReverbAdvanced}, {"Spring", guitarfx::EffectGuids::kReverbSpring},
-    {"Ambient", guitarfx::EffectGuids::kReverbAmbient},   {"Verbal", guitarfx::EffectGuids::kReverbVerbal}};
+constexpr Reverb kReverbs[] = {{"Room", guitarfx::EffectGuids::kReverbRoom},
+                               {"Chamber", guitarfx::EffectGuids::kReverbChamber},
+                               {"Advanced", guitarfx::EffectGuids::kReverbAdvanced},
+                               {"Spring", guitarfx::EffectGuids::kReverbSpring},
+                               {"Ambient", guitarfx::EffectGuids::kReverbAmbient},
+                               {"Plate", guitarfx::EffectGuids::kReverbPlate},
+                               {"Hall", guitarfx::EffectGuids::kReverbHall},
+                               {"Vintage Digital", guitarfx::EffectGuids::kReverbLoFi},
+                               {"Reverse & Gated", guitarfx::EffectGuids::kReverbReverse},
+                               {"Verbal", guitarfx::EffectGuids::kReverbVerbal}};
 
 // Output is the player's level, so presets leave it alone.
 bool PresetSets(const std::string& id)
@@ -385,6 +395,21 @@ void TestMixUpFromZeroStartsClean(const Reverb& reverb)
     const double replayed = RunEnergy(*effect, 0.5);
     Check(replayed < 1e-12, "silence in, silence out", "energy " + std::to_string(replayed));
 }
+
+/// Bypassing a reverb mid-tail and re-enabling it later must start clean instead of replaying the
+/// old tank contents.
+void TestBypassResumeStartsClean(const Reverb& reverb)
+{
+    std::cout << "\n" << reverb.name << " Reverb: bypass resume starts clean" << std::endl;
+    auto effect = MakeAtDefaults(reverb.type);
+    effect->SetParam("mix", 1.0);
+    RunEnergy(*effect, 0.25, 0.05);
+    effect->SetEnabled(false);
+    RunEnergy(*effect, 0.5);
+    effect->SetEnabled(true);
+    const double replayed = RunEnergy(*effect, 0.5);
+    Check(replayed < 1e-12, "silence in, silence out after bypass", "energy " + std::to_string(replayed));
+}
 } // namespace
 
 int main()
@@ -393,21 +418,30 @@ int main()
     guitarfx::RegisterReverbEffect();
     guitarfx::RegisterSpringReverbEffect();
     guitarfx::RegisterAmbientReverbEffect();
+    guitarfx::RegisterPlateReverbEffect();
+    guitarfx::RegisterHallReverbEffect();
+    guitarfx::RegisterLoFiReverbEffect();
+    guitarfx::RegisterReverseReverbEffect();
     guitarfx::RegisterVerbalEffect();
 
     for (const auto& reverb : kReverbs)
     {
         TestWellFormed(reverb);
         TestPresetsRun(reverb);
+        TestBypassResumeStartsClean(reverb);
     }
 
     TestSameCharacterKeepsTheTail();
 
     for (const auto& reverb : kReverbs)
     {
-        // Spring, Ambient and Verbal are their own effects, with no Mix-zero shortcut.
+        // Spring, Ambient, Plate, Hall, Lo-Fi, Reverse and Verbal are their own effects, with no Mix-zero shortcut.
         if (std::string(reverb.type) != guitarfx::EffectGuids::kReverbSpring &&
             std::string(reverb.type) != guitarfx::EffectGuids::kReverbAmbient &&
+            std::string(reverb.type) != guitarfx::EffectGuids::kReverbPlate &&
+            std::string(reverb.type) != guitarfx::EffectGuids::kReverbHall &&
+            std::string(reverb.type) != guitarfx::EffectGuids::kReverbLoFi &&
+            std::string(reverb.type) != guitarfx::EffectGuids::kReverbReverse &&
             std::string(reverb.type) != guitarfx::EffectGuids::kReverbVerbal)
         {
             TestMixUpFromZeroStartsClean(reverb);

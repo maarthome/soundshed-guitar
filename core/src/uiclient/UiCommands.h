@@ -223,6 +223,10 @@ class UiCommands
     void ApplyEffectPreset(const std::string& nodeId, const EffectPresetInfo& preset);
     /// Saves a node's current settings as a user preset for its effect type.
     void SaveEffectPreset(const std::string& nodeId, const std::string& name);
+    /// Saves `parameters` as a user preset of `effectType` with no node: the global chain's Pickup
+    /// Match is not in the active preset, where the engine would look a node up.
+    void SaveEffectPreset(const std::string& effectType, const std::string& name,
+                          const std::map<std::string, double>& parameters);
     /// Deletes one of the user's own presets of an effect type.
     void DeleteEffectPreset(const std::string& effectType, const std::string& presetId);
 
@@ -285,6 +289,28 @@ class UiCommands
     void ClearUiBackgroundImage();
     void OpenUrl(const std::string& url);
 
+    // ── Effect layouts ──────────────────────────────────────────────────────────
+    /// Saves `layout` (its whole JSON) into the library as the default for its effect, answered
+    /// by layoutSaved or layoutSaveFailed (LayoutState::lastSave) and a new layoutLibraryLoaded.
+    void SaveEffectLayout(const std::string& effectType, const std::string& blendId, const std::string& layoutId,
+                          const nlohmann::json& layout);
+    void DeleteEffectLayout(const std::string& effectType, const std::string& blendId, const std::string& layoutId);
+    /// The host's file dialog for a picture for layout `layoutId`; the pick arrives as
+    /// LayoutState::lastImagePick, its image in LayoutState::images.
+    void BrowseLayoutImage(const std::string& layoutId, const std::string& purpose, int layerIndex = 0,
+                           const std::string& paramKey = {}, const std::string& pickerId = {});
+    /// Files a non-factory layout image under a category ("background", "knob", "switch", "general").
+    void SetLayoutImageCategory(const std::string& imageId, const std::string& category);
+    /// Records licence and credit metadata on a non-factory layout image.
+    void SetLayoutImageCredit(const std::string& imageId, const std::string& license, const std::string& credit);
+    /// Exports `layout` and its referenced images as a .sgfxlayout.zip through a save dialog;
+    /// answered by layoutExportSaved or layoutExportFailed (LayoutState::lastExport).
+    void ExportEffectLayout(const nlohmann::json& layout, const std::string& fileName);
+    /// Opens a file dialog to import a .sgfxlayout.zip into `layoutId`; answered by
+    /// layoutImported or layoutImportFailed (LayoutState::lastImport).
+    void ImportEffectLayout(const std::string& layoutId, const std::string& effectType,
+                            const std::string& blendId = {});
+
     // ── Tone sharing ────────────────────────────────────────────────────────────
     /// Installs downloaded tone sharing archives as one entry of the installedPacks setting.
     /// `entry` is {id, title, source, packId?}; each archive is {title, data: base64 zip}; a
@@ -299,6 +325,15 @@ class UiCommands
     /// .soundshed.presets, with the folders `folderId` holds them in.
     void ExportPresetArchive(const std::vector<std::string>& presetIds, const std::string& name,
                              const std::string& folderId = {}, bool collection = false);
+    /// Opens a preset archive file as a session-only library (startPresetArchiveSession): the
+    /// normal library is left as it is and comes back when the session ends. False when the file
+    /// cannot be read. Answered by presetArchiveSessionStarted or presetArchiveSessionFailed.
+    bool StartPresetArchiveSession(const std::string& path);
+    /// Ends the archive session and brings the normal library back (endPresetArchiveSession).
+    void EndPresetArchiveSession();
+    /// Writes every preset of the archive session as one archive (archive.ts
+    /// exportPresetArchiveSession), named after the archive.
+    void ExportPresetArchiveSession();
     /// Takes an install out again: its presets, folder, and the models only it used.
     void DeleteInstalledPresetArchive(const std::string& entryId);
 

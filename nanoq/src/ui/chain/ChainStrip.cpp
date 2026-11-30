@@ -15,6 +15,8 @@
 
 #include "uiclient/ChainDropRules.h"
 #include "uiclient/ChainLayout.h"
+#include "uiclient/EffectLayouts.h"
+#include "uiclient/ExposedResources.h"
 #include "uiclient/FxMarks.h"
 #include "uiclient/NodeLabels.h"
 #include "util/PathEncoding.h"
@@ -84,6 +86,8 @@ struct Segment
     std::vector<Ptr> parts;
     float width = 0.0f;
     float height = 0.0f; // past the row's own, for a parallel block
+    float cards = 0.0f;  // its tallest box (a card, or a parallel block's), which the lines space by
+    std::string last;    // its last node: a wrap after it carries that node's signal
 };
 
 /// A node class's accent on the chain (css/signal-path/nodes.css, .signal-node.amp and the rest):
@@ -117,7 +121,15 @@ std::string Shell::ChainSignature() const
         s += "|" + node.id + ":" + node.type + ":" + (node.enabled ? "1" : "0") + ":" +
              guitarfx::uiclient::NodeDisplayName(mState, node) + ":" +
              guitarfx::uiclient::NodeArchitectureBadge(mState, node);
+
+        // The card's avatar comes from its layout's picture, which can arrive after the chain.
+        if (const auto* layout = guitarfx::uiclient::ResolveLayoutForNode(mState, node))
+        {
+            s += ":L" + layout->layoutId + "#" + std::to_string(layout->thumbnailDataUrl.size());
+        }
     }
+
+    s += "|fx" + std::to_string(mState.customEffects.size());
 
     for (const auto& edge : mState.activePreset->graph.edges)
     {
@@ -230,10 +242,12 @@ Ptr Shell::BuildChain()
         return std::find(mState.missingNodeResources.begin(), mState.missingNodeResources.end(), nodeId) !=
                mState.missingNodeResources.end();
     };
+    // Each card's height (with artwork it stands taller), for the space between wrapped lines.
+    std::map<std::string, float> cardHeights;
 
     // A card for a node of the graph; its width is returned too, for the wrap.
-    auto makeCard = [this, &graph, &isMissing, &inputId, &outputId, icons](const std::string& nodeId,
-                                                                           float& width) -> Ptr {
+    auto makeCard = [this, &graph, &isMissing, &inputId, &outputId, &cardHeights, icons](const std::string& nodeId,
+                                                                                         float& width) -> Ptr {
         NodeCard::Look look;
         const auto* node = graph.FindNode(nodeId);
         const bool input =
@@ -244,8 +258,9 @@ Ptr Shell::BuildChain()
         if (input || output)
         {
             look.name = input ? "Input" : "Output";
-            // amp.svg and speaker.svg, in --node-input and --node-output.
-            look.icon = input ? "amp" : "speaker";
+            // The web UI's (chainRow.ts renderBoundaryNode): guitar.svg, and for its speaker glyph
+            // output.svg (a cone and one wave), in --node-input and --node-output.
+            look.icon = input ? "guitar" : "output";
             look.tint = input ? el::rgba(104, 168, 104, 255) : el::rgba(104, 136, 168, 255);
             look.width = kBoundaryWidth;
             look.canBypass = false;
@@ -279,11 +294,22 @@ Ptr Shell::BuildChain()
             look.missing = isMissing(nodeId);
             look.canBypass = !IsMixerType(node->type) && !IsSplitterType(node->type);
 
-            // The equipment picture over the card's top edge, wherever the effect has one
-            // (signalPath.ts: getEffectVisualizationEquipmentImage).
-            if (const auto image = mPresentation.EquipmentImage(node->type, category); !image.empty())
+            // The picture over the card's top edge (signalPath.ts): its layout's thumbnail, else its
+            // Custom Effect's, else the equipment picture wherever the effect has one
+            // (getEffectVisualizationEquipmentImage).
+            if (const auto avatar = guitarfx::uiclient::NodeAvatarDataUrl(mState, *node); !avatar.empty())
             {
-                look.thumbnail = mImages.Find(image);
+                const auto bytes = guitarfx::uiclient::ImageDataUrlBytes(avatar);
+                look.thumbnail =
+                    mRemoteImages.Find("thumb:" + std::to_string(std::hash<std::string>{}(avatar)), &bytes);
+            }
+
+            if (!look.thumbnail)
+            {
+                if (const auto image = mPresentation.EquipmentImage(node->type, category); !image.empty())
+                {
+                    look.thumbnail = mImages.Find(image);
+                }
             }
 
             look.canRemove = true;
@@ -317,6 +343,7 @@ Ptr Shell::BuildChain()
         }
 
         auto card = std::make_shared<NodeCard>(mTheme, mIcons, std::move(look));
+        cardHeights[nodeId] = card->CardHeight();
         card->Tooltip(std::move(tip));
         card->onSelect = [this, nodeId] {
             SelectNode(nodeId);
@@ -542,6 +569,8 @@ Ptr Shell::BuildChain()
     {
         Segment input;
         input.parts.push_back(makeCard(inputId, input.width));
+        input.cards = cardHeights[inputId];
+        input.last = inputId;
         segments.push_back(std::move(input));
     }
 
@@ -574,6 +603,8 @@ Ptr Shell::BuildChain()
             float w = 0.0f;
             segment.parts.push_back(makeCard(item.nodeId, w));
             segment.width += w;
+            segment.cards = cardHeights[item.nodeId];
+            segment.last = item.nodeId;
             previous = item.nodeId;
 
             // The mixer stays on the line of the block it joins (chainRow.ts's segments).
@@ -582,6 +613,8 @@ Ptr Shell::BuildChain()
                 auto& block = segments.back();
                 block.parts.insert(block.parts.end(), segment.parts.begin(), segment.parts.end());
                 block.width += segment.width;
+                block.cards = std::max(block.cards, segment.cards);
+                block.last = item.nodeId;
             }
             else
             {
@@ -597,6 +630,8 @@ Ptr Shell::BuildChain()
         segment.parts.insert(segment.parts.end(), block.parts.begin(), block.parts.end());
         segment.width += block.width;
         segment.height = block.height;
+        segment.cards = block.height;
+        segment.last = item.splitNodeId;
         // The mixer that joins the branches follows as a node item of its own.
         segments.push_back(std::move(segment));
     }
@@ -607,19 +642,26 @@ Ptr Shell::BuildChain()
         float w = 0.0f;
         output.parts.push_back(makeCard(outputId, w));
         output.width = kConnectorWidth + w;
+        output.cards = cardHeights[outputId];
+        output.last = outputId;
         segments.push_back(std::move(output));
     }
 
     // ── Lines: as many segments as fit the width, never fewer than one; one line, scrolling
     // sideways, with the wrap switched off ──
     const float viewWidth = StageWidth();
-    const float room = mWrapChain ? std::max(200.0f, viewWidth - 2.0f * kSidePad - 2.0f * kWireEndWidth) : 1e9f;
+    // Touch sizes (when the + is not in the scene row): keep the last node clear of the 40 px +
+    // floated at the bottom right (touch.css).
+    const float touchRightPad = metrics::Touch() && !AddInSceneRow() ? 48.0f : 0.0f;
+    const float room =
+        mWrapChain ? std::max(200.0f, viewWidth - 2.0f * kSidePad - 2.0f * kWireEndWidth - touchRightPad) : 1e9f;
 
     struct Line
     {
         std::vector<const Segment*> segments;
         float width = 0.0f;
         float height = 0.0f;
+        float cards = 0.0f; // the tallest box on it
     };
 
     std::vector<Line> lines(1);
@@ -635,7 +677,19 @@ Ptr Shell::BuildChain()
         line.segments.push_back(&segment);
         line.width += segment.width;
         line.height = std::max({line.height, segment.height, rowHeight});
+        line.cards = std::max(line.cards, segment.cards);
     }
+
+    // Wrapped lines sit 28 px apart, 16 with the chain dragged short (wrap.css row-gap), from the
+    // foot of one line's tallest box to the top of the next's; a card's artwork stands over the
+    // gap as the web UI's does. Each card is centred in its row, so the rows' own room above and
+    // below their tallest boxes counts towards it. The cable crosses halfway between the boxes
+    // (chainRow.ts routePath's yGap).
+    const float lineGap = icons ? 16.0f : 28.0f;
+    const auto slack = [](const Line& line) { return std::max(0.0f, (line.height - line.cards) * 0.5f); };
+    const auto routeHeight = [&lines, &slack, lineGap](std::size_t i) {
+        return std::max(kRouteHeight, lineGap - slack(lines[i]) - slack(lines[i + 1]));
+    };
 
     // The lines are centred as one block, as the web UI centres the chain in its stage; each line
     // starts at the same place, with room for the cable in on the left.
@@ -651,13 +705,23 @@ Ptr Shell::BuildChain()
     std::vector<Ptr> rows;
     float total = 0.0f;
 
+    // A wrap's route lights with the signal its line hands on, as the cables do (wrap.css).
+    const auto lit = [this](const auto& route, const std::string& source) {
+        mLive.Feed(route, [this, source](auto& r) {
+            return r.SetLive(!source.empty() && mSignalFlow.IsLive(source), UiSession::Now(), ReducedMotion());
+        });
+        return route;
+    };
+
     for (std::size_t i = 0; i < lines.size(); ++i)
     {
         const auto& line = lines[i];
         const bool first = i == 0, last = i + 1 == lines.size();
+        const auto& handedOn = line.segments.back()->last;
         std::vector<Ptr> row{HGap(indent)};
         row.push_back(first ? HGap(kWireEndWidth)
-                            : std::static_pointer_cast<el::element>(std::make_shared<WireEnd>(mTheme, false)));
+                            : std::static_pointer_cast<el::element>(
+                                  lit(std::make_shared<WireEnd>(mTheme, false), lines[i - 1].segments.back()->last)));
 
         for (const auto* segment : line.segments)
         {
@@ -669,7 +733,7 @@ Ptr Shell::BuildChain()
 
         if (!last)
         {
-            row.push_back(std::make_shared<WireEnd>(mTheme, true));
+            row.push_back(lit(std::make_shared<WireEnd>(mTheme, true), handedOn));
         }
 
         row.push_back(Stretch());
@@ -680,19 +744,51 @@ Ptr Shell::BuildChain()
         {
             const float from = indent + kWireEndWidth + line.width + kWireEndWidth * 0.5f;
             const float to = indent + kWireEndWidth * 0.5f;
-            rows.push_back(std::make_shared<ReturnRoute>(mTheme, from, to));
-            total += kRouteHeight;
+            const float h = routeHeight(i);
+            const float cross = std::clamp(lineGap * 0.5f - slack(line), 0.0f, h);
+            rows.push_back(lit(std::make_shared<ReturnRoute>(mTheme, from, to, h, cross), handedOn));
+            total += h;
         }
     }
 
-    // The block sits in the middle of the stage, between the scene chips and the add button; it
-    // scrolls when taller than that, and sideways when the wrap is off.
+    const float padTop = icons ? kChainIconPadTop : kChainFullPadTop;
+    const float padBottom = icons ? kChainIconPadBottom : kChainFullPadBottom;
+    const float padY = padTop + padBottom;
+    // Unwrapped horizontal scroll: when the chain overflows, leave room past the Output card so it
+    // can scroll clear of the floated + at the bottom right.
+    const float hScrollExtra =
+        (!AddInSceneRow() && 2.0f * kSidePad + 2.0f * kWireEndWidth + widest > viewWidth)
+            ? (metrics::Touch() ? 48.0f : 36.0f)
+            : 0.0f;
+
+    // The round + floats over the bottom right of the chain (.signal-path-add-menu) without taking
+    // a vertical row of its own; compact split with touch sizes puts it in the scene row instead.
+    const auto withFloatingAdd = [this](Ptr content) -> Ptr {
+        if (AddInSceneRow())
+        {
+            return content;
+        }
+
+        auto add = std::make_shared<RoundAdd>(mTheme, 24.0f);
+        add->onClick = [this, a = add.get()] { OpenAddMenu(a->Bounds()); };
+        const bool touch = metrics::Touch();
+        const float hit = metrics::Hit(24.0f, metrics::kTouchFloor);
+        const float right = touch ? 4.0f : 12.0f;
+        const float bottom = touch ? 4.0f : 10.0f;
+        auto overlay = Col({std::make_shared<NoHit>(),
+                            FixedHeight(hit, Row({Stretch(std::make_shared<NoHit>()), add, HGap(right)})),
+                            VGap(bottom)});
+        return Over(std::move(overlay), std::move(content));
+    };
+
+    // The block sits under the scene chips with the add button floated at its bottom right; it
+    // scrolls when taller than its share, and sideways when the wrap is off.
     if (Split())
     {
         // The split stage's chain is as tall as its lines, up to half the window (45% of the
         // stage in the compact split), so the editor under it keeps the rest; past that it
         // scrolls (signalPath/layout.ts SIGNAL_PATH_WRAP_MAX_SHARE, SIGNAL_PATH_SPLIT_MAX_SHARE).
-        const float wanted = total + 24.0f;
+        const float wanted = total + padY;
         // Unless the bar under it was dragged (chainAreaHeight), up to that share;
         // never less than a line, nor so much that the editor has no room.
         // As tiles it is as tall as its lines again: the drag that made them only chose them.
@@ -712,7 +808,7 @@ Ptr Shell::BuildChain()
             limit = 0.0f;
         }
 
-        const float floor = rowHeight + 24.0f;
+        const float floor = rowHeight + padY;
         // Dragged, it leaves the stage 146 px for the rest (the full layout's window less 360 px,
         // as it was, with the bars taken out, so it holds for the compact frame's too).
         const float most = limit > 0.0f ? std::clamp(limit, floor, std::max(floor, StageHeight() - 146.0f))
@@ -731,7 +827,7 @@ Ptr Shell::BuildChain()
 
         // Dragged, the chain gets that room whatever it holds (centred in it, or scrolling).
         const float area = limit > 0.0f ? most : std::min(wanted, most);
-        mChainAreaHeight = area + SceneRowHeight() + AddRowHeight(); // the scene chips (and rig tabs), the add button
+        mChainAreaHeight = area + SceneRowHeight(); // the scene chips (and rig tabs)
         const auto centred = [area](Ptr block, float height) -> Ptr {
             if (height >= area)
             {
@@ -744,34 +840,37 @@ Ptr Shell::BuildChain()
 
         if (!mWrapChain)
         {
-            const float lineWidth = 2.0f * indent + 2.0f * kWireEndWidth + widest;
-            return centred(HScroll(PadXY(0, 12, FixedWidth(lineWidth, Col(rows)))), wanted);
+            const float lineWidth = 2.0f * indent + 2.0f * kWireEndWidth + widest + hScrollExtra;
+            return withFloatingAdd(
+                centred(HScroll(Pad(0, padTop, 0, padBottom, FixedWidth(lineWidth, Col(rows)))), wanted));
         }
 
         if (wanted > area)
         {
-            return FixedHeight(area, VScroll(PadXY(0, 12, Col(rows))));
+            return withFloatingAdd(FixedHeight(area, VScroll(Pad(0, padTop, 0, padBottom, Col(rows)))));
         }
 
-        return centred(PadXY(0, 12, Col(rows)), wanted);
+        return withFloatingAdd(centred(Pad(0, padTop, 0, padBottom, Col(rows)), wanted));
     }
 
-    // Staged: the stage less the scene chips (and rig tabs) and the add button's row under it.
-    const float stageHeight = StageHeight() - SceneRowHeight() - (metrics::Touch() ? 48.0f : 44.0f);
+    // Staged: the stage less the scene chips (and rig tabs); the add button floats over it.
+    const float stageHeight = StageHeight() - SceneRowHeight();
 
     if (!mWrapChain)
     {
-        const float lineWidth = 2.0f * indent + 2.0f * kWireEndWidth + widest;
+        const float lineWidth = 2.0f * indent + 2.0f * kWireEndWidth + widest + hScrollExtra;
         auto block = FixedWidth(lineWidth, Col(rows));
-        return Col({std::make_shared<el::element>(), FixedHeight(total + 24.0f, HScroll(PadXY(0, 12, block))),
-                    std::make_shared<el::element>()});
+        return withFloatingAdd(Col({std::make_shared<el::element>(),
+                                    FixedHeight(total + padY, HScroll(Pad(0, padTop, 0, padBottom, block))),
+                                    std::make_shared<el::element>()}));
     }
 
-    if (total + 24.0f > stageHeight)
+    if (total + padY > stageHeight)
     {
-        return VScroll(PadXY(0, 12, Col(rows)));
+        return withFloatingAdd(VScroll(Pad(0, padTop, 0, padBottom, Col(rows))));
     }
 
-    return Col({std::make_shared<el::element>(), FixedHeight(total, Col(rows)), std::make_shared<el::element>()});
+    return withFloatingAdd(
+        Col({std::make_shared<el::element>(), FixedHeight(total, Col(rows)), std::make_shared<el::element>()}));
 }
 } // namespace nanoq::ui

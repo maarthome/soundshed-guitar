@@ -25,6 +25,10 @@
 #include "dsp/effects/ReverbEffect.h"
 #include "dsp/effects/SpringReverbEffect.h"
 #include "dsp/effects/AmbientReverbEffect.h"
+#include "dsp/reverb/PlateReverbEffect.h"
+#include "dsp/reverb/HallReverbEffect.h"
+#include "dsp/reverb/LoFiReverbEffect.h"
+#include "dsp/reverb/ReverseReverbEffect.h"
 #include "dsp/reverb/VerbalEffect.h"
 #include "dsp/effects/CompressorEffect.h"
 #include "dsp/effects/OverdriveEffect.h"
@@ -138,6 +142,10 @@ inline void RegisterAllEffects()
     RegisterSpringReverbEffect();
     RegisterIRReverbEffect();
     RegisterAmbientReverbEffect();
+    RegisterPlateReverbEffect();
+    RegisterHallReverbEffect();
+    RegisterLoFiReverbEffect();
+    RegisterReverseReverbEffect();
     RegisterVerbalEffect();
 
     // Modulation effects

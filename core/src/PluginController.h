@@ -393,6 +393,9 @@ class PluginController
     /// (CollectLayoutImageSources), for the editor's `layout-images/id/<id>` resource route.
     /// Safe from any thread; the lookup is cached and rebuilt when layouts or images change.
     [[nodiscard]] std::optional<std::filesystem::path> ResolveLayoutImageFile(const std::string& imageId);
+    /// The smaller copy of a layout image with this longest edge (1024, 2048 or 4096), only while it
+    /// was made from the image's current file; nullopt when there is none. Thread-safe as above.
+    [[nodiscard]] std::optional<std::filesystem::path> ResolveLayoutRenditionFile(const std::string& imageId, int edge);
     /// The file and MIME type for a UI resource path of the form `layout-images/id/<id>` (no
     /// query), or nullopt when the path is not one or names no image.
     [[nodiscard]] std::optional<std::pair<std::filesystem::path, std::string>> ResolveLayoutImageResource(
@@ -495,6 +498,7 @@ class PluginController
     void HandlePreviewPresetArchiveRequest(const nlohmann::json& payload);
     void HandleSaveEffectLayoutRequest(const nlohmann::json& payload);
     void HandleExportEffectLayoutRequest(const nlohmann::json& payload);
+    void HandleImportEffectLayoutRequest(const nlohmann::json& payload);
     void HandleBrowseLayoutImageRequest(const nlohmann::json& payload);
     void HandleSaveLayoutImageRequest(const nlohmann::json& payload);
     /// Stores a smaller copy of a large layout image, made by the UI, in the renditions folder.
@@ -596,6 +600,8 @@ class PluginController
     [[nodiscard]] nlohmann::json LoadSetlistsDocument();
     /// Stores setlists.json and sends the setlists and the cursor to the UI.
     void SaveSetlistsDocument(const nlohmann::json& document);
+    /// At start-up: stores "Bank 1" as the active setlist when setlists.json holds none.
+    void EnsureDefaultSetlist();
     /// The setlist a command names (setlistId), else the active one; null if neither exists.
     [[nodiscard]] nlohmann::json* SetlistToEdit(nlohmann::json& document, const nlohmann::json& payload);
     void HandleGetPresetRecentsRequest();

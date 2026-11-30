@@ -3,6 +3,7 @@
 #include "ui/widgets/ControlSkin.h"
 #include "ui/widgets/Graphics.h"
 #include "ui/widgets/Layout.h"
+#include "ui/widgets/Tooltip.h"
 
 #include <elements/support/text_utils.hpp>
 
@@ -436,6 +437,18 @@ bool Button::cursor(const el::context& ctx, el::point, el::cursor_tracking statu
 {
     const bool hover = status != el::cursor_tracking::leaving;
 
+    if (!mTooltip.empty())
+    {
+        if (hover)
+        {
+            Tooltips::Hover(this, ctx.bounds, mTooltip);
+        }
+        else
+        {
+            Tooltips::Leave(this);
+        }
+    }
+
     if (hover != mHover)
     {
         mHover = hover;
@@ -629,8 +642,7 @@ constexpr int kLadderSegments = 8;
 
 float MeterBar::ColumnHeight(const Theme& theme)
 {
-    return ThemeGauge(theme) ? 84.0f
-                             : kLadderTop + kSegmentPitch * (kLadderSegments - 1) + kSegmentHeight;
+    return ThemeGauge(theme) ? 84.0f : kLadderTop + kSegmentPitch * (kLadderSegments - 1) + kSegmentHeight;
 }
 
 el::view_limits MeterBar::limits(const el::basic_context&) const

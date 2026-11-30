@@ -5,6 +5,7 @@
 
 #include "ui/effects/LayoutView.h"
 
+#include "ui/effects/LayoutFonts.h"
 #include "ui/effects/LayoutGeometry.h"
 #include "ui/widgets/TextDraw.h"
 #include "ui/widgets/Widgets.h"
@@ -206,11 +207,42 @@ void DrawImageInto(artist::canvas& cnv, const artist::image& image, el::rect box
     }
 }
 
-void DrawBackgroundImage(artist::canvas& cnv, const artist::image& image, const LayoutBackground& bg,
+/// How wide a background layer's picture is drawn on a canvas `w` by `h`, for a picture `size` big
+/// (layoutRenditions.ts backgroundDrawnWidth): what chooses its copy.
+float BackgroundDrawnWidth(const LayoutBackground& bg, el::extent size, float w, float h)
+{
+    if (size.x <= 0.0f || size.y <= 0.0f)
+    {
+        return w;
+    }
+
+    if (bg.size == "contain")
+    {
+        return size.x * std::min(w / size.x, h / size.y);
+    }
+
+    if (bg.size == "stretch")
+    {
+        return w;
+    }
+
+    if (bg.size == "custom")
+    {
+        return bg.scale && *bg.scale > 0.0 ? static_cast<float>(*bg.scale) * w : w;
+    }
+
+    if (bg.size == "tile")
+    {
+        return size.x;
+    }
+
+    return size.x * std::max(w / size.x, h / size.y);
+}
+
+/// `size` is the original picture's, which a smaller copy of it is drawn at.
+void DrawBackgroundImage(artist::canvas& cnv, const artist::image& image, el::extent size, const LayoutBackground& bg,
                          el::rect canvasBox)
 {
-    const auto size = image.size();
-
     if (size.x <= 0.0f || size.y <= 0.0f)
     {
         return;
@@ -278,7 +310,7 @@ void DrawOverlay(artist::canvas& cnv, LayoutImages& images, const LayoutOverlay&
 
     if (!overlay.imageId.empty())
     {
-        if (const auto image = images.Find(overlay.imageId))
+        if (const auto image = images.Find(overlay.imageId, images.DevicePixels(cnv, r.width())))
         {
             auto clip = cnv.new_state();
             cnv.begin_path();
@@ -350,16 +382,32 @@ class LayoutBackdropView final : public el::element
 
         if (bg.type == "image")
         {
-            // Artist draws pictures without an opacity, so a faded picture is drawn whole and
-            // one faded out entirely is left out.
+            // A faded picture is drawn as one layer at its opacity, as the web UI fades the layer.
             if (opacity <= 0.01)
             {
                 return;
             }
 
-            if (const auto image = mImages.Find(bg.value))
+            // The original's size lays it out; the copy drawn has a pixel for each device pixel.
+            const auto original = mImages.SourceSize(bg.value);
+            const auto shown =
+                original ? mImages.Find(bg.value, mImages.DevicePixels(
+                                                      cnv, BackgroundDrawnWidth(bg, *original, b.width(), b.height())))
+                         : mImages.Find(bg.value);
+
+            if (shown)
             {
-                DrawBackgroundImage(cnv, *image, bg, b);
+                const auto layout = original.value_or(shown->size());
+
+                if (opacity < 1.0)
+                {
+                    auto group = cnv.new_group(static_cast<float>(opacity));
+                    DrawBackgroundImage(cnv, *shown, layout, bg, b);
+                }
+                else
+                {
+                    DrawBackgroundImage(cnv, *shown, layout, bg, b);
+                }
             }
 
             return;
@@ -420,16 +468,50 @@ class LayoutTextView final : public el::element
                 continue;
             }
 
-            // A span shrinks to its text, so its alignment moves nothing: each starts at its position.
-            std::string text = label.text;
-            std::replace(text.begin(), text.end(), '\n', ' ');
             const float size = std::clamp(static_cast<float>(label.fontSize), 1.0f, 512.0f);
-            const auto font = Font(label.bold ? Weight::SemiBold : Weight::Regular).size(size);
+            // Its own family and weight (renderTextLabels), else the theme's face.
+            const auto font = LayoutFont(label.fontFamily, label.fontWeight).size(size);
             const float x = b.left + std::round(static_cast<float>(label.position.x));
             const float y = b.top + std::round(static_cast<float>(label.position.y));
             const auto colour = ParseLayoutColour(label.color);
-            FillText(cnv, text, font, colour ? ToColour(*colour) : mInk,
-                     el::rect{x, y, std::max(b.right, x + 4096.0f), y + size * 1.25f}, HAlign::Left);
+            const auto ink = colour ? ToColour(*colour) : mInk;
+            const float lineH = size * 1.25f;
+
+            // Split lines so textAlign aligns multi-line labels inside their widest line (matching CSS span).
+            std::vector<std::string> lines;
+            std::size_t start = 0;
+
+            while (start <= label.text.size())
+            {
+                const auto nl = label.text.find('\n', start);
+                lines.push_back(nl == std::string::npos ? label.text.substr(start)
+                                                        : label.text.substr(start, nl - start));
+
+                if (nl == std::string::npos)
+                {
+                    break;
+                }
+
+                start = nl + 1;
+            }
+
+            float maxW = 0.0f;
+
+            for (const auto& line : lines)
+            {
+                maxW = std::max(maxW, MeasureTextWidth(line, font));
+            }
+
+            const auto align = label.textAlign == "center"  ? HAlign::Centre
+                               : label.textAlign == "right" ? HAlign::Right
+                                                            : HAlign::Left;
+            const float boxW = std::max(maxW + 2.0f, 8.0f);
+
+            for (std::size_t i = 0; i < lines.size(); ++i)
+            {
+                const float ly = y + static_cast<float>(i) * lineH;
+                FillText(cnv, lines[i], font, ink, el::rect{x, ly, x + boxW, ly + lineH}, align);
+            }
         }
     }
 
@@ -532,27 +614,69 @@ std::shared_ptr<artist::image> LayoutImages::Find(const std::string& imageId)
         return it->second;
     }
 
-    std::shared_ptr<artist::image> image;
-
-    if (const auto file = mResolve ? mResolve(imageId) : std::nullopt)
-    {
-        try
-        {
-            image = std::make_shared<artist::image>(*file);
-
-            if (image->size().x <= 0.0f || image->size().y <= 0.0f)
-            {
-                image.reset();
-            }
-        }
-        catch (...)
-        {
-            image.reset(); // a format the backend cannot decode (an SVG) draws nothing
-        }
-    }
-
+    auto image = Load(mResolve ? mResolve(imageId) : std::nullopt);
     mImages[imageId] = image;
     return image;
+}
+
+std::shared_ptr<artist::image> LayoutImages::Find(const std::string& imageId, float devicePixels)
+{
+    const auto* info = !imageId.empty() && mInfo && mRendition ? mInfo(imageId) : nullptr;
+    const int edge = info != nullptr ? ChooseLayoutRendition(*info, devicePixels, 1.0) : 0;
+
+    if (edge <= 0)
+    {
+        return Find(imageId);
+    }
+
+    const auto key = imageId + "\n" + std::to_string(edge); // no id holds a line break
+    auto it = mImages.find(key);
+
+    if (it == mImages.end())
+    {
+        it = mImages.emplace(key, Load(mRendition(imageId, edge))).first;
+    }
+
+    // A copy listed but gone (or undecodable) leaves the original to draw.
+    return it->second ? it->second : Find(imageId);
+}
+
+std::optional<el::extent> LayoutImages::SourceSize(const std::string& imageId) const
+{
+    const auto* info = mInfo ? mInfo(imageId) : nullptr;
+
+    if (info == nullptr || info->width <= 0 || info->height <= 0)
+    {
+        return std::nullopt;
+    }
+
+    return el::extent{static_cast<float>(info->width), static_cast<float>(info->height)};
+}
+
+float LayoutImages::DevicePixels(artist::canvas& cnv, float width) const
+{
+    const auto a = cnv.user_to_device(el::point{0.0f, 0.0f});
+    const auto b = cnv.user_to_device(el::point{width, 0.0f});
+    const float ratio = mPixelRatio ? mPixelRatio() : 1.0f;
+    return std::hypot(b.x - a.x, b.y - a.y) * (std::isfinite(ratio) && ratio > 0.0f ? ratio : 1.0f);
+}
+
+std::shared_ptr<artist::image> LayoutImages::Load(const std::optional<std::filesystem::path>& file)
+{
+    if (!file)
+    {
+        return nullptr;
+    }
+
+    try
+    {
+        auto image = std::make_shared<artist::image>(*file);
+        return image->size().x > 0.0f && image->size().y > 0.0f ? image : nullptr;
+    }
+    catch (...)
+    {
+        return nullptr; // a format the backend cannot decode (an SVG) draws nothing
+    }
 }
 
 // ── Building ───────────────────────────────────────────────────────────────────────────
@@ -571,6 +695,7 @@ LayoutControlView::Look MakeLook(const Theme& theme, const EffectLayout& layout,
     look.labelSize = static_cast<float>(LayoutLabelFontSize(layout, control));
     look.valueSize = static_cast<float>(LayoutValueFontSize(layout, control));
     look.labelMaxWidth = static_cast<float>(LayoutLabelMaxWidth(layout));
+    look.fontFamily = layout.controlFontFamily;
     const auto labelColour = LayoutLabelColour(layout, control);
     const auto valueColour = LayoutValueColour(layout, control);
     look.labelInk = labelColour ? ToColour(*labelColour) : inks.label;
@@ -607,15 +732,15 @@ LayoutControlView::Look MakeLook(const Theme& theme, const EffectLayout& layout,
 
         if (look.labelTop || look.labelBottom)
         {
-            content =
-                std::max(content, std::min(look.labelMaxWidth,
-                                           MeasureTextWidth(look.label, Font(Weight::SemiBold).size(look.labelSize))));
+            content = std::max(
+                content, std::min(look.labelMaxWidth,
+                                  MeasureTextWidth(look.label, LayoutFont(look.fontFamily, 600).size(look.labelSize))));
         }
 
         if (control.style.showValue)
         {
             content = std::max(content, MeasureTextWidth(FormatParamValue(param, param.maxValue),
-                                                         Font(Weight::SemiBold).size(look.valueSize)));
+                                                         LayoutFont(look.fontFamily, 600).size(look.valueSize)));
         }
 
         look.width = std::max(80.0f, std::ceil(content));
@@ -684,6 +809,7 @@ LayoutViewParts BuildLayoutView(const Theme& theme, LayoutImages& images, const 
                 if (auto row = input.resourceSlot(*slot, label, width))
                 {
                     placed->Add(row, el::rect{x, y, x + width, y + 26.0f});
+                    parts.placed[control.paramKey] = el::rect{x, y, x + width, y + 26.0f};
                 }
 
                 continue;
@@ -702,6 +828,7 @@ LayoutViewParts BuildLayoutView(const Theme& theme, LayoutImages& images, const 
             const auto size = view->Size();
             placed->Add(view, el::rect{x, y, x + size.x, y + size.y});
             parts.controls.push_back(view);
+            parts.placed[control.paramKey] = el::rect{x, y, x + size.x, y + size.y};
         }
     }
 

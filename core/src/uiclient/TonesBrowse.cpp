@@ -226,9 +226,12 @@ std::string DescribePresetCount(std::size_t shown, std::size_t inFolder)
 const std::vector<Tone3000Category>& Tone3000Categories()
 {
     static const std::vector<Tone3000Category> categories{
-        {"pedal", "Pedals (FX)", "pedal", "nam"},     {"preamp", "Preamps", "outboard", "nam"},
-        {"amp", "Amps", "amp", "nam"},                {"full-rig", "Full Rigs", "full-rig", "nam"},
-        {"cab", "Cab IRs", "cab", "ir"},              {"space", "Room & Reverb IRs", "space", "ir"},
+        {"pedal", "Pedals (FX)", "pedal", "nam"},
+        {"preamp", "Preamps", "outboard", "nam"},
+        {"amp", "Amps", "amp", "nam"},
+        {"full-rig", "Full Rigs", "full-rig", "nam"},
+        {"cab", "Cab IRs", "cab", "ir"},
+        {"space", "Room & Reverb IRs", "space", "ir"},
     };
     return categories;
 }
@@ -395,6 +398,13 @@ std::string Tone3000ResultsCache::Key(const Tone3000ResultsRequest& request)
     if (request.favourites)
     {
         return "favorites|" + std::to_string(request.page);
+    }
+
+    // A creator's tones span every category, so the category is not part of their key.
+    if (!request.creator.empty())
+    {
+        return "creator|" + Lower(request.creator) + "|" + Lower(Trim(request.query)) + "|" + request.sort + "|" +
+               std::to_string(request.page);
     }
 
     return "search|" + request.categoryId + "|" + Lower(Trim(request.query)) + "|" + request.sort + "|" +

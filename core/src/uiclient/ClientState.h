@@ -892,6 +892,17 @@ struct ClientState
     };
 
     std::optional<CompositeEdit> compositeEdit;
+
+    /// A preset archive opened as a session-only library (startPresetArchiveSession): while it
+    /// lasts the library holds only the archive's presets. Every state carries it; none is null.
+    struct PresetArchiveSession
+    {
+        std::string archiveName;
+        std::string archiveKey;
+        int presetCount = 0;
+    };
+
+    std::optional<PresetArchiveSession> presetArchiveSession;
     std::string activeSceneId;
     bool activePresetDirty = false;
     std::vector<std::string> missingNodeResources;
@@ -914,6 +925,8 @@ struct ClientState
     std::map<std::string, std::vector<EffectPresetInfo>> factoryPackEffectPresets;
 
     std::map<std::string, std::vector<LibraryResource>> resources; // by resource type
+    /// The engine has sent the library at least once (an empty one has no types in `resources`).
+    bool resourcesKnown = false;
     std::vector<BlendSummary> blends;
     std::vector<CustomEffectEntry> customEffects; // the saved Custom Effects (Topic::Catalog)
 

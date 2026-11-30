@@ -92,6 +92,12 @@ class Engine final : public guitarfx::IPluginHost, public ui::UiLink
         return mController->ResolveLayoutImageFile(imageId);
     }
 
+    [[nodiscard]] std::optional<std::filesystem::path> ResolveLayoutRenditionFile(const std::string& imageId,
+                                                                                  int edge) override
+    {
+        return mController->ResolveLayoutRenditionFile(imageId, edge);
+    }
+
     /// The standalone's device requests run on the app's main thread, where clap-wrapper drives
     /// its devices; their answers reach the view with the engine's messages.
     void PumpOnUiThread() override
@@ -131,6 +137,13 @@ class Engine final : public guitarfx::IPluginHost, public ui::UiLink
     [[nodiscard]] AudioChannelCounts GetAudioChannelCounts() const override;
     [[nodiscard]] bool SupportsAudioDeviceSettings() const override;
     void HandleAudioDeviceRequest(const std::string& requestJson) override;
+
+    /// The standalone's device round trip, cached on the main thread (StandaloneDevices::Pump);
+    /// asked here on the engine thread. 0 in a plugin.
+    [[nodiscard]] int GetDeviceLatencySamples() const override
+    {
+        return mDevices.DeviceLatencySamples();
+    }
 
   private:
     void Run(std::promise<void> ready);

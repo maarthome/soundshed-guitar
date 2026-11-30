@@ -265,7 +265,12 @@ if(NOT TARGET guitarfx_miniz)
         cmake_policy(POP)
     endif()
 
-    file(WRITE "${guitarfx_miniz_src_SOURCE_DIR}/miniz_export.h" "#ifndef MINIZ_EXPORT\n#define MINIZ_EXPORT\n#endif\n")
+    # Write through a temporary so reconfiguring does not bump miniz_export.h's mtime
+    # and force guitarfx_miniz and archive TUs to recompile on no-op builds.
+    set(_miniz_export_h "${guitarfx_miniz_src_SOURCE_DIR}/miniz_export.h")
+    file(WRITE "${_miniz_export_h}.new" "#ifndef MINIZ_EXPORT\n#define MINIZ_EXPORT\n#endif\n")
+    file(COPY_FILE "${_miniz_export_h}.new" "${_miniz_export_h}" ONLY_IF_DIFFERENT)
+    file(REMOVE "${_miniz_export_h}.new")
 
     add_library(guitarfx_miniz STATIC
         "${guitarfx_miniz_src_SOURCE_DIR}/miniz.c"
@@ -664,6 +669,8 @@ set(GUITARFX_CORE_SOURCES
     src/controller/internal/HostedPluginSupport.cpp
     src/controller/internal/LayoutSupport.h
     src/controller/internal/LayoutSupport.cpp
+    src/controller/internal/LayoutArchiveSupport.h
+    src/controller/internal/LayoutArchiveSupport.cpp
     src/controller/internal/LayoutImages.cpp
     src/controller/internal/LayoutText.h
     src/controller/internal/MetronomeSupport.h
@@ -780,6 +787,10 @@ set(GUITARFX_CORE_SOURCES
     src/dsp/reverb/VerbalVoicings.h
     src/dsp/reverb/VerbalPresets.h
     src/dsp/reverb/VerbalEffect.h
+    src/dsp/reverb/PlateReverbEffect.h
+    src/dsp/reverb/HallReverbEffect.h
+    src/dsp/reverb/LoFiReverbEffect.h
+    src/dsp/reverb/ReverseReverbEffect.h
     src/dsp/effects/CompressorEffect.h
     src/dsp/effects/LimiterEffect.h
     src/dsp/effects/OptimizedNAMAmpEffect.h
@@ -987,7 +998,9 @@ if(GUITARFX_CORE_BUILD_WEB_UI AND NPM_EXECUTABLE)
         DEPENDS ${_UI_TS_SOURCES}
         COMMENT "Building core UI TypeScript bundle")
     add_custom_target(SoundshedGuitarCoreUiBuild DEPENDS "${_UI_STAMP}")
-    add_dependencies(SoundshedGuitarCore SoundshedGuitarCoreUiBuild)
+    # Do not tie SoundshedGuitarCore to SoundshedGuitarCoreUiBuild: no C++ source includes
+    # web UI outputs, so letting UI staging/copy targets depend on it lets npm run build
+    # execute in parallel with C++ compilation (and keeps core unit tests independent of tsc).
 elseif(GUITARFX_CORE_BUILD_WEB_UI)
     message(WARNING "npm not found; core UI TypeScript build will be skipped.")
 endif()
@@ -1182,6 +1195,22 @@ set_target_properties(SoundshedUiClient PROPERTIES
     CXX_STANDARD_REQUIRED ON
     FOLDER "GuitarFX"
 )
+
+# Precompiled header — speeds up parsing of nlohmann/json and STL across the 50+ UI client TUs
+target_precompile_headers(SoundshedUiClient PRIVATE
+    <string>
+    <vector>
+    <memory>
+    <algorithm>
+    <unordered_map>
+    <functional>
+    <cmath>
+    <nlohmann/json.hpp>
+)
+if(APPLE AND "OBJCXX" IN_LIST _guitarfx_languages)
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpApple.mm"
+        PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
 
 # ---------------------------------------------------------------------------
 # Tests (optional)

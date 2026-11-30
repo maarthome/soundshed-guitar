@@ -49,6 +49,11 @@ class ToneService
         /// the UI asks for one (the web UI's "Tone3000 API Key Required"), then proceeds or
         /// cancels. Unset, the install goes on and its fetches fail.
         std::function<void(std::function<void()> proceed, std::function<void()> cancel)> needTone3000Key;
+        /// The preset playing uses Tone3000 models the library has lost: the UI asks `question`
+        /// under `title` (the web UI's "Missing Tone3000 models", Download / Not now) and calls
+        /// `download` on Download. Unset, they are only named in a toast.
+        std::function<void(const std::string& title, const std::string& question, std::function<void()> download)>
+            offerMissingModels;
     };
 
     using Response = tones::Response;
@@ -158,9 +163,22 @@ class ToneService
 
     void SearchTone3000(const std::string& query, const std::string& gear, const std::string& sort,
                         const std::string& architecture, int page, TonesCallback callback);
+
+    // Discover and a tone's page (ToneServiceDiscover.cpp). Errors are "Tone3000 answered <status>",
+    // as the web UI's.
+    /// A search with every option: a creator's tones, a page size of its own.
+    void SearchTone3000(const tone3000::SearchQuery& search, TonesCallback callback);
+    /// This week's trending tones (tones/trending), of one gear when `gear` is given.
+    void Tone3000Trending(const std::string& gear, TonesCallback callback);
+    /// The ten most downloaded creators (users?sort=downloads).
+    using UsersCallback = std::function<void(const std::vector<tone3000::User>& users, const std::string& error)>;
+    void Tone3000Users(UsersCallback callback);
     /// Every model of a tone, both the default listing (A1 and custom) and the A2 twins, in the
     /// creator's order with A2 after.
     void Tone3000Models(const std::string& toneId, ModelsCallback callback);
+    /// A tone's models of one architecture ("1", "2", "custom"), as the resource browser's filter
+    /// asks; empty is the walk above.
+    void Tone3000Models(const std::string& toneId, const std::string& architecture, ModelsCallback callback);
     /// The player's favourite tones, a page at a time: only with their own key (the relay off).
     void Tone3000Favourites(int page, TonesCallback callback);
     /// Tone3000's models whose content hash is `contentHash` (reposts share one), oldest first.
@@ -247,6 +265,12 @@ class ToneService
     void SyncFavorite(const std::string& presetId, bool favorite);
     void SyncRating(const std::string& presetId, int rating);
 
+    // A loaded preset's or project's lost models, as the web UI's
+    // presets/missingResources.ts. Each is raised once a session; the Tone3000 ones are offered
+    // for download under their old library ids, so the preset finds them as it was.
+    void CheckMissingModels();
+    void DownloadMissingModels(std::vector<tone3000::RemoteRef> refs);
+
     [[nodiscard]] std::string SessionId() const;
     void StoreSession(const std::string& session);
 
@@ -278,5 +302,10 @@ class ToneService
     bool mPreviewLoading = false;
     int mPreviewGeneration = 0; // a newer preview or a stop drops what an older one fetches
     Subscription mActivePresetSubscription;
+
+    // Lost models (CheckMissingModels).
+    std::set<std::string> mReportedMissing; // "type:id", raised already this session
+    std::string mMissingSignature;          // the preset's references and the library's size, last checked
+    bool mOfferingMissing = false;          // a download is under way
 };
 } // namespace guitarfx::uiclient

@@ -8,6 +8,7 @@
 #include "ui/widgets/Pressable.h"
 #include "ui/widgets/SwitchMotion.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -198,6 +199,22 @@ class IconButton final : public Pressable
         return *this;
     }
 
+    /// Which edge meets a neighbour, for two halves drawn as one split control (the effect
+    /// header's standard | layout toggle, .node-layout-split): that edge is square and drawn
+    /// only while this half is lit, and with touch sizes the face keeps to it.
+    enum class Join
+    {
+        None,
+        Left,
+        Right,
+    };
+
+    IconButton& Joined(Join edge)
+    {
+        mJoin = edge;
+        return *this;
+    }
+
     /// The colour it lights in, where not the accent (muted output's coral).
     IconButton& LitColour(el::color colour)
     {
@@ -216,6 +233,14 @@ class IconButton final : public Pressable
     IconButton& Disabled(bool disabled)
     {
         Enabled(!disabled);
+        return *this;
+    }
+
+    /// A 5 px warning dot at its left edge, centred down it: something to look at that the label
+    /// does not say (the input mode's .has-shared-plugins).
+    IconButton& Marked(bool marked)
+    {
+        mMarked = marked;
         return *this;
     }
 
@@ -245,7 +270,18 @@ class IconButton final : public Pressable
     {
         NoteDrawn(ctx);
         auto& cnv = ctx.canvas;
-        const auto b = metrics::Touch() ? metrics::Face(ctx.bounds, FaceWidth(cnv), mH) : ctx.bounds;
+        auto b = metrics::Touch() ? metrics::Face(ctx.bounds, FaceWidth(cnv), mH) : ctx.bounds;
+
+        // A half of a split control keeps its face against its neighbour's, whatever it is hit over.
+        if (mJoin == Join::Left)
+        {
+            b = el::rect{ctx.bounds.left, b.top, ctx.bounds.left + b.width(), b.bottom};
+        }
+        else if (mJoin == Join::Right)
+        {
+            b = el::rect{ctx.bounds.right - b.width(), b.top, ctx.bounds.right, b.bottom};
+        }
+
         float radius = 8.0f;
         el::color fill = el::rgba(0, 0, 0, 0), line = el::rgba(0, 0, 0, 0);
         el::color ink = mTheme.Ink();
@@ -257,7 +293,12 @@ class IconButton final : public Pressable
         if (key != nullptr)
         {
             const auto& face = mLit && mLook != Look::Tempo ? skin.backdrops.keyOn : SkinnedFace(skin);
-            const auto at = DrawKey(cnv, mTheme, b, *key, face, mHover && mEnabled, mDown);
+            // Save with changes to keep (.preset-action-btn-unsaved): the theme's own key, edged
+            // and faintly washed in its unsaved colour, its legend lit.
+            const bool unsaved = mUnsaved && !mLit && mLook != Look::Tempo;
+            const el::color rim = mTheme.PresetUnsavedBorder();
+            const auto at = DrawKey(cnv, mTheme, b, *key, face, mHover && mEnabled, mDown,
+                                    unsaved ? Theme::ArgbOf(rim.opacity(1.0f)) : 0u);
             ink = Theme::Argb(mLook == Look::Tempo ? skin.tempo.text.colour : key->ink);
 
             // A chosen ink is for the theme's own surfaces (its secondary text on a dark bar,
@@ -268,7 +309,20 @@ class IconButton final : public Pressable
                 ink = mInk;
             }
 
+            if (unsaved)
+            {
+                cnv.fill_style(rim.opacity(mHover && mEnabled ? 0.22f : 0.14f));
+                cnv.fill_round_rect(at, std::min(key->box.radius, std::min(at.width(), at.height()) * 0.5f));
+
+                // The web's unsaved legend is for its lit face; one that would read as the key's
+                // own legend on the plain face (Studio 1973's dark brown on cream) takes the rim's.
+                const el::color lit = mTheme.PresetUnsavedInk();
+                const float dr = lit.red - ink.red, dg = lit.green - ink.green, db = lit.blue - ink.blue;
+                ink = dr * dr + dg * dg + db * db < 0.0625f ? rim.opacity(1.0f) : lit;
+            }
+
             DrawContent(cnv, at, mEnabled ? ink : ink.opacity(0.35f), mLook == Look::Tempo ? &skin.tempo : nullptr);
+            DrawMark(cnv, at);
             return;
         }
 
@@ -394,9 +448,15 @@ class IconButton final : public Pressable
 
         if (mUnsaved && !mLit)
         {
-            fill = mTheme.Error().opacity(mHover && mEnabled ? 0.28f : 0.18f);
-            line = mTheme.Error().opacity(0.38f);
-            ink = mTheme.Error();
+            // The theme's unsaved colours (the error red where it names none). Its legend is set
+            // for its own lit key; one too near the bar's shade (Studio 1973's dark brown on the
+            // wood) takes the rim's colour.
+            const el::color rim = mTheme.PresetUnsavedBorder().opacity(1.0f);
+            const el::color lit = mTheme.PresetUnsavedInk();
+            const auto luma = [](el::color c) { return 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue; };
+            fill = rim.opacity(mHover && mEnabled ? 0.28f : 0.18f);
+            line = rim.opacity(0.38f);
+            ink = std::abs(luma(lit) - luma(mTheme.Bar())) < 0.25f ? rim : lit;
         }
 
         if (!mEnabled)
@@ -407,6 +467,55 @@ class IconButton final : public Pressable
         if (mDown)
         {
             fill = fill.alpha > 0.0f ? fill.level(0.8f) : mTheme.Text().opacity(0.04f);
+        }
+
+        if (mJoin != Join::None)
+        {
+            // Drawn as a rounded face carried past the joined edge and cut there, so that edge is
+            // square; the seam is drawn by the lit half, in its lit edge.
+            el::rect wide = b;
+
+            if (mJoin == Join::Left)
+            {
+                wide.left -= radius;
+            }
+            else
+            {
+                wide.right += radius;
+            }
+
+            {
+                auto state = cnv.new_state();
+                cnv.add_rect(b);
+                cnv.clip();
+
+                if (fill.alpha > 0.0f)
+                {
+                    cnv.fill_style(fill);
+                    cnv.fill_round_rect(wide, radius);
+                }
+
+                if (line.alpha > 0.0f)
+                {
+                    cnv.stroke_style(line);
+                    cnv.line_width(1.0f);
+                    cnv.stroke_round_rect(wide.inset(0.5f, 0.5f), radius);
+                }
+            }
+
+            if (mLit && line.alpha > 0.0f)
+            {
+                const float x = mJoin == Join::Left ? b.left + 0.5f : b.right - 0.5f;
+                cnv.stroke_style(line);
+                cnv.line_width(1.0f);
+                cnv.begin_path();
+                cnv.move_to(x, b.top + 0.5f);
+                cnv.line_to(x, b.bottom - 0.5f);
+                cnv.stroke();
+            }
+
+            DrawContent(cnv, b, ink, nullptr);
+            return;
         }
 
         if (fill.alpha > 0.0f)
@@ -431,9 +540,23 @@ class IconButton final : public Pressable
         }
 
         DrawContent(cnv, b, ink, nullptr);
+        DrawMark(cnv, b);
     }
 
   private:
+    void DrawMark(el::canvas& cnv, el::rect b) const
+    {
+        if (!mMarked)
+        {
+            return;
+        }
+
+        // The web's dot hangs 3 px out of the trigger's left edge; here it stays within the face.
+        cnv.fill_style(mTheme.Warning());
+        cnv.add_circle(cycfi::artist::circle(b.left + 2.5f, b.top + b.height() * 0.5f, 2.5f));
+        cnv.fill();
+    }
+
     /// Whether two inks are both dark or both light, so both read on the same face.
     [[nodiscard]] static bool SameSide(el::color a, el::color b)
     {
@@ -573,9 +696,11 @@ class IconButton final : public Pressable
     Icons& mIcons;
     std::string mIcon, mLabel;
     Look mLook;
+    Join mJoin = Join::None;
     float mW = 28.0f, mH = 28.0f, mIconSize = 14.0f, mLabelSize = 10.0f, mLabelPad = 20.0f;
     float mTouchTarget = metrics::kTouchTarget;
     bool mCaret = false, mLit = false, mLitSet = false, mHasInk = false, mUnsaved = false, mHasLitColour = false;
+    bool mMarked = false;
     el::color mInk, mLitColour;
 };
 
@@ -1040,7 +1165,9 @@ class ParamToggle final : public Pressable
 
     el::view_limits limits(const el::basic_context&) const override
     {
-        return {{60.0f, 63.0f}, {60.0f, 63.0f}};
+        const float h = kName + kGap + mTheme.Controls().switchOff.height + kGap + kValue;
+        // At least 60 wide, and as wide as its cell: the cell is sized to the label.
+        return {{60.0f, h}, {el::full_extent, h}};
     }
 
     void draw(const el::context& ctx) override
@@ -1048,17 +1175,19 @@ class ParamToggle final : public Pressable
         NoteDrawn(ctx);
         auto& cnv = ctx.canvas;
         const auto b = ctx.bounds;
-        // The web UI's .toggle-switch between the group's label and value, as the theme draws them
-        // (the same sizes as the effect editor's knobs beside it).
+        // The web UI's .toggle-switch between the group's label and value, 8 px from each, as the
+        // theme draws them (the same sizes as the effect editor's knobs beside it).
         const auto& skin = mTheme.Controls();
-        DrawControlText(cnv, mName, skin.label, el::rect{b.left, b.top, b.right, b.top + 12.0f}, HAlign::Centre,
-                        metrics::Readable(skin.label.size + 1.0f));
+        DrawControlText(cnv, mName, skin.label, el::rect{b.left, b.top, b.right, b.top + kName}, HAlign::Centre,
+                        metrics::Readable(skin.label.size));
         const float cx = (b.left + b.right) * 0.5f;
         const float w = skin.switchOff.width, h = skin.switchOff.height;
-        const el::rect track{cx - w * 0.5f, b.top + 31.0f - h * 0.5f, cx + w * 0.5f, b.top + 31.0f + h * 0.5f};
+        const float top = b.top + kName + kGap;
+        const el::rect track{cx - w * 0.5f, top, cx + w * 0.5f, top + h};
         DrawSwitch(cnv, track, skin, mMotion.Position(mOn, DrawnArea()), mHover);
-        DrawControlText(cnv, mOn ? "On" : "Off", skin.value, el::rect{b.left, b.bottom - 13.0f, b.right, b.bottom},
-                        HAlign::Centre, skin.value.size + 1.0f);
+        const float valueTop = track.bottom + kGap;
+        DrawControlText(cnv, mOn ? "On" : "Off", skin.value, el::rect{b.left, valueTop, b.right, valueTop + kValue},
+                        HAlign::Centre, skin.value.size);
     }
 
   private:
@@ -1066,6 +1195,12 @@ class ParamToggle final : public Pressable
     {
         mMotion.NoteToggled(DrawnArea());
     }
+
+    // The label's and the value's lines, as the effect editor's knobs have them, and the gap
+    // between the parts (.default-effect-shell .node-param-group).
+    static constexpr float kName = 11.0f;
+    static constexpr float kValue = 13.0f;
+    static constexpr float kGap = 8.0f;
 
     const Theme& mTheme;
     std::string mName;
@@ -1158,8 +1293,8 @@ class MiniSwitch final : public Pressable
             SwitchMotion::Mix(mTheme.ToggleBg().level(mHover ? 1.2f : 1.0f), mTheme.Accent().level(0.92f), on));
         cnv.fill_round_rect(b, half);
         cnv.fill_style(el::rgba(255, 255, 255, 235));
-        cnv.add_circle(cycfi::artist::circle(
-            el::point{b.left + half + (b.width() - 2.0f * half) * on, b.top + half}, half - 2.0f));
+        cnv.add_circle(cycfi::artist::circle(el::point{b.left + half + (b.width() - 2.0f * half) * on, b.top + half},
+                                             half - 2.0f));
         cnv.fill();
     }
 

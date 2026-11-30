@@ -94,6 +94,21 @@ el::view_limits ParamSlider::limits(const el::basic_context&) const
 void ParamSlider::draw(const el::context& ctx)
 {
     NoteDrawn(ctx);
+
+    // Disabled, the whole control fades as one layer, as a disabled range input does.
+    if (mDisabled)
+    {
+        auto group = ctx.canvas.new_group(0.45f);
+        DrawFace(ctx);
+    }
+    else
+    {
+        DrawFace(ctx);
+    }
+}
+
+void ParamSlider::DrawFace(const el::context& ctx)
+{
     auto& cnv = ctx.canvas;
     const auto b = ctx.bounds;
 
@@ -159,6 +174,13 @@ bool ParamSlider::click(const el::context& ctx, el::mouse_button btn)
         return false;
     }
 
+    // Disabled, a press is taken (nothing under it should get it) and does nothing; a drag that
+    // began before it was disabled still ends.
+    if (mDisabled && !(mDragging && !btn.down))
+    {
+        return true;
+    }
+
     if (btn.down)
     {
         if (onEditValue && btn.pos.y < ctx.bounds.top + 20.0f && btn.pos.x >= mValueLeft - 4.0f)
@@ -215,7 +237,7 @@ bool ParamSlider::cursor(const el::context& ctx, el::point, el::cursor_tracking 
 bool ParamSlider::scroll(const el::context& ctx, el::point dir, el::point)
 {
     // A wheel nudges by 2%; the page's own scroller gets it when the slider is not hovered.
-    if (dir.y == 0.0f || !mHover || !ParamKnob::sWheelAdjusts)
+    if (dir.y == 0.0f || !mHover || !ParamKnob::sWheelAdjusts || mDisabled)
     {
         return false;
     }
@@ -233,6 +255,11 @@ bool ParamSlider::scroll(const el::context& ctx, el::point dir, el::point)
 
 bool ParamSlider::key(const el::context& ctx, el::key_info k)
 {
+    if (mDisabled)
+    {
+        return false;
+    }
+
     if (onEditValue && k.key == el::key_code::enter && k.action == el::key_action::press)
     {
         onEditValue();
@@ -264,11 +291,18 @@ AccessInfo ParamSlider::Describe() const
     info.name = NameOr(mName);
     info.value = mValueText;
     info.position = mValue;
+    info.units = mUnits;
+    info.enabled = !mDisabled;
     return info;
 }
 
 bool ParamSlider::SetPosition(double normalised)
 {
+    if (mDisabled)
+    {
+        return false;
+    }
+
     // A step from the keyboard is a whole gesture: previewed and committed at once.
     mValue = std::clamp(normalised, 0.0, 1.0);
 
@@ -306,10 +340,13 @@ constexpr float kKnobCellWidth = 60.0f;
 constexpr float kKnobNameHeight = 12.0f;
 constexpr float kKnobValueHeight = 13.0f;
 constexpr float kKnobDiameter = 34.0f;
-constexpr float kLargeCellWidth = 74.0f;
-constexpr float kLargeNameHeight = 13.0f;
-constexpr float kLargeValueHeight = 15.0f;
-constexpr float kLargeDiameter = 40.0f;
+// The effect editor's (.default-effect-shell .node-param-group): the label's line, 8, a 38 px
+// knob, 8, the value's line; 66 px at least.
+constexpr float kLargeCellWidth = 66.0f;
+constexpr float kLargeNameHeight = 11.0f;
+constexpr float kLargeValueHeight = 13.0f;
+constexpr float kLargeDiameter = 38.0f;
+constexpr float kLargeGap = 8.0f;
 // The control bar's (.control-bar .knob-control): 38 px, the value 12 px tall 4 px under it.
 constexpr float kBarDiameter = 38.0f;
 constexpr float kBarValueGap = 4.0f;
@@ -343,7 +380,7 @@ ParamKnob::Geometry ParamKnob::Layout() const
 
     if (mLarge)
     {
-        return {kLargeNameHeight, 2.0f, kLargeDiameter, 2.0f, kLargeValueHeight};
+        return {kLargeNameHeight, kLargeGap, kLargeDiameter, kLargeGap, kLargeValueHeight};
     }
 
     return {kKnobNameHeight, 2.0f, kKnobDiameter, 2.0f, kKnobValueHeight};
@@ -363,10 +400,10 @@ void ParamKnob::draw(const el::context& ctx)
 
     const auto b = ctx.bounds;
     // The web UI's .node-param-label and .node-param-value, in the theme's ink, case and spacing:
-    // the effect editor's a size up, the control bar's value a size down.
+    // the effect editor's at the web's sizes, the control bar's value a size down.
     const auto& skin = mTheme.Controls();
-    const float labelSize = metrics::Readable(skin.label.size + (mLarge ? 1.0f : 0.0f));
-    const float valueSize = skin.value.size + (mLarge ? 1.0f : -1.0f);
+    const float labelSize = metrics::Readable(skin.label.size);
+    const float valueSize = skin.value.size + (mLarge ? 0.0f : -1.0f);
     const auto valueFont = ControlFont(skin.value, valueSize);
     const auto g = Layout();
     const float nameHeight = g.name;
@@ -570,6 +607,7 @@ AccessInfo ParamKnob::Describe() const
     info.value = mEdit.Active() ? mEdit.Value() : mValueText;
     info.position = mValue;
     info.steps = mKeySteps;
+    info.units = mUnits;
     return info;
 }
 
@@ -615,8 +653,7 @@ bool ParamKnob::click(const el::context& ctx, el::mouse_button btn)
         {
             mDragging = false;
 
-            if (editText && onTyped && mBare <= 0.0f &&
-                btn.pos.y >= ctx.bounds.bottom - Layout().value - 2.0f)
+            if (editText && onTyped && mBare <= 0.0f && btn.pos.y >= ctx.bounds.bottom - Layout().value - 2.0f)
             {
                 // The value turns into a field where it is; the knob takes focus for the keys
                 // once this click is done with.

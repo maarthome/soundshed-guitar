@@ -155,6 +155,8 @@ keeps the existing Library/Folder behavior.
 | `layoutSaveFailed` | `{layoutId, message}` | Reply to `saveEffectLayout` when the layout or the index could not be written. The designer stays open with the work in it and shows `message` |
 | `layoutLibraryLoaded` | `{layoutLibrary}` | The layout library: `{byEffectType: {[lookupKey]: [{layoutId, layout, isDefault, isFactory?, filePath}]}, defaults: {[lookupKey]: layoutId}, images: []}`, keyed by effect type or `effectType::blendId`. Sent on `uiReady` and after every layout save, delete or import. `images` is always empty: the list comes with `layoutImagesLoaded` |
 | `layoutImagesLoaded` | `{images: [{imageId, fileName, url, version, bytes, width?, height?, renditions?, type?, factory?, license?, credit?}]}` | Reply to `requestLayoutImages`: every image a layout can draw on, served by URL (`layout-images/id/<id>?v=<version>`), never as data. `type` is the category the designer files it under (`knob`, `background`, `switch` or `general`, shown as Misc), absent for an image never filed; `factory` marks one that ships with the app, filed by its folder under `ui/assets/layout-images/<category>/`. `license` and `credit` are what `setLayoutImageCredit` recorded. `version` (a string) changes when the file does. Soundshed Nano Q, in-process with the engine, reads the files themselves (`PluginController::ResolveLayoutImageFile`) and uses the list to know when they changed |
+| `layoutImported` | `{layout, importedImages, skippedImages}` | Reply to `importEffectLayout`: unpacked layout JSON with rewritten image ids; validated images have been copied into the target layout's folder and `layoutImagesLoaded` pushed |
+| `layoutImportFailed` | `{message}` | Reply to `importEffectLayout` when the user cancelled or the archive was invalid |
 | `compositeLibrary` | `{...}` | Composite effect library |
 | `compositeDefinitionAdded` | `{...}` | Composite effect added |
 | `compositeDefinitionRemoved` | `{...}` | Composite effect removed |
@@ -185,6 +187,7 @@ keeps the existing Library/Folder behavior.
 | `requestLayoutImages` | `{}` | Answered by `layoutImagesLoaded`. Both UIs ask the first time a custom layout draws, and again after the library reloads |
 | `setLayoutImageCategory` | `{imageId, category}` | File a user image under `knob`, `background`, `switch` or `general` in the designer's image lists (dragged onto a category tab); kept in `layouts/indexes/image-categories.json`. Factory images keep their folder's category. No reply: the next `layoutImagesLoaded` lists it as `type` |
 | `setLayoutImageCredit` | `{imageId, license, credit}` | Record a user image's licence (`CC0-1.0`, `CC-BY-4.0`, `CC-BY-SA-4.0`, `CC-BY-ND-4.0`, `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `CC-BY-NC-ND-4.0`, `own` or `other`) and credit line (at most 300 bytes, one line) in `layouts/indexes/image-credits.json`; both empty forgets them. `saveLayoutImage` takes the same two fields from an imported archive. No reply |
+| `importEffectLayout` | `{layoutId, effectType, blendId?}` | Open a file dialog to import a `.sgfxlayout.zip` archive into `layoutId`, unpacking its validated images into that layout's folder; answered by `layoutImported` or `layoutImportFailed` |
 | `requestResourceLibrary` | `{}` | Send `resourceLibrary` now, even if this page has the current revision, with every `fileMissing` re-checked. Sent when Settings → Library → Resource Library is opened |
 | `looperCommand` | `{command}` | The looper's transport: `recPlayDub` (record, then play, then overdub), `record`, `play`, `overdub`, `stop`, `undo`, `redo`, `clear`. Applied at the start of the engine's next block. A Bars take started with the metronome off counts in on the riff guidance click |
 | `setLooper` | `{enabled?, maxSeconds?, memoryBudgetMb?, level?, start?, length?, bars?, countInBars?, clickWhileRecording?, afterRecord?, armThresholdDb?, alignOffsetMs?}` | Looper settings, kept in the app settings under `looper`. `start` is `press` or `armed`, `length` `free` or `bars`, `afterRecord` `play` or `overdub`; `maxSeconds` snaps to 30, 60, 120 or 300 |
@@ -1317,6 +1320,33 @@ Advanced.
   A tab left open past the hour is not refreshed until it is shown again. The first search can
   run before the app settings say how to reach Tone3000 (a restored view); it then waits and
   `retryTone3000BrowserAccess` runs it when they arrive.
+- **The Tone 3000 tab opens on Discover** (`tone3000Discover.ts`, `tone3000DiscoverModel.ts`,
+  `css/tone3000-discover*.css`), with Search and Favourites beside it. Discover is a hero
+  carousel of this week's trending top 10 with the "Hot list" chart beside it, a "Something different" card
+  (trending tones of one other gear, rotating by day, not-yet-imported first, none from the top
+  10) and "Creators", the most downloaded creators. It is three requests (`tones/trending`, the same with
+  `gear=`, `users?sort=downloads`), kept together for an hour in memory and localStorage
+  (`guitarfx.tone3000Discover.v1`) and fetched again only when stale or on Refresh/Retry; an
+  answer with a failed part is shown but not kept. The carousel has no timer: a progress bar's
+  CSS animation runs per slide and its `animationend` advances, so hover or keyboard focus
+  pauses it and reduced motion stops it. A creator opens Search limited to them
+  (`creators=<username>`, categories hidden, a "Tones by" chip clears it); the creator is part of
+  the cached request's key. Typing a search on Discover moves to Search. The last search is
+  restored behind Discover, so Search shows it again from the cache.
+- **A tone opens as a page of its own** (`tone3000TonePage.ts`, `tone3000TonePageModel.ts`,
+  `css/tone3000-tone-page.css`), in place of the old Details dialog, from Discover's Details and
+  from a search card's Details. It covers the tab's list (Back, or Escape, returns to it and names
+  where it goes): a banner over the tone's blurred picture with the title, creator, facts (hot-list
+  rank, models, licence, published date, whether it is in the library), the stats and Import /
+  Import & create blend / Tone3000 ↗; the description (clamped, Show more), captured gear and
+  tags, each a search; the model list, with the models not yet in the library ticked; then "More
+  from <creator>" and "Similar tones" (the captured gear, else the first descriptive tag kept to
+  the tone's gear) as poster rows. A poster opens its tone's page over this one and Back steps
+  down the stack. Requests: the model list once per page (kept with it, so a slow list never lands
+  on another tone's page), and one search per row, sent when the row scrolls into view and kept in
+  memory for an hour, so a second tone by the same creator sends none for its first row.
+  `tone3000Markup.ts` (avatars, creator links) and `tone3000LibraryStatus.ts` (what is imported)
+  are shared by the cards, Discover and the page.
 - Each tab fills the panel and has one scrolling region (`css/tones.css`); at compact density a
   tab scrolls as one, as the Community sections do. The card grids set `grid-auto-rows:
   max-content`: their cards clip their corners, so with `auto` rows a grid of fixed height

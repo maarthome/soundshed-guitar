@@ -113,7 +113,9 @@ inline int ScoreNodeTypeForParallelWork(const std::string& type)
     }
 
     if (type == EffectGuids::kReverbAdvanced || type == EffectGuids::kReverbAmbient ||
-        type == EffectGuids::kReverbRoom || type == EffectGuids::kReverbSpring || type == EffectGuids::kReverbVerbal)
+        type == EffectGuids::kReverbChamber || type == EffectGuids::kReverbHall || type == EffectGuids::kReverbLoFi ||
+        type == EffectGuids::kReverbPlate || type == EffectGuids::kReverbReverse || type == EffectGuids::kReverbRoom ||
+        type == EffectGuids::kReverbSpring || type == EffectGuids::kReverbVerbal)
     {
         return 6;
     }

@@ -52,6 +52,10 @@ set(TEST_SOURCES
     GuitarToMidiPolyphonicTests.cpp
     HarmonizerEffectTests.cpp
     ParamGlideTests.cpp
+    PlateReverbTests.cpp
+    HallReverbTests.cpp
+    LoFiReverbTests.cpp
+    ReverseReverbTests.cpp
     SplitterRoutingTests.cpp
     StartupPresetDeferralTests.cpp
     PresetRetirementTests.cpp
@@ -130,11 +134,13 @@ set(TEST_SOURCES
     PresetArchiveExportTests.cpp
     PresetEditCommandsTests.cpp
     ParamFormatTests.cpp
+    ParamUnitsTests.cpp
     PresetInspectTests.cpp
     PresetLevelMeasureTests.cpp
     PresetManagementWorkflowTests.cpp
     UiClientTests.cpp
     UiClientLayoutTests.cpp
+    LayoutEditingClientTests.cpp
     PresetStorageTests.cpp
     PresetSummaryCacheTests.cpp
     PresetVoicePoolTests.cpp
@@ -183,6 +189,9 @@ set(TEST_SOURCES
     Tone3000ResourceWorkflowTests.cpp
     ResourceThumbnailTests.cpp
     ResourceThumbnailClientTests.cpp
+    MissingModelsClientTests.cpp
+    PerformancePadsClientTests.cpp
+    PickupMatchClientTests.cpp
     UiBackgroundTests.cpp
     TonePreviewTests.cpp
     ToneSharingLinkTests.cpp
@@ -193,6 +202,8 @@ set(TEST_SOURCES
     ScaleGuideUiClientTests.cpp
     TunerIntonationTests.cpp
     FolderToneGroupTests.cpp
+    Tone3000EntryLookupTests.cpp
+    LibraryManagerTagTests.cpp
     TransposeBenchmark.cpp
     TransposeEffectTests.cpp
     WahEffectTests.cpp
@@ -340,9 +351,17 @@ target_sources(MixerInstanceLockTests PRIVATE MixerInstanceLockSupport.cpp Mixer
 target_link_libraries(UiClientTests PRIVATE SoundshedUiClient)
 # The native UIs' half of the resource browser's thumbnails (uiclient/ResourceThumbnails.h).
 target_link_libraries(ResourceThumbnailClientTests PRIVATE SoundshedUiClient)
+# A loaded preset's lost Tone3000 models, found and fetched again (uiclient ToneService).
+target_link_libraries(MissingModelsClientTests PRIVATE SoundshedUiClient)
+# The performance pads' Effects mode and the preset archive session (uiclient PresetBrowse.h).
+target_link_libraries(PerformancePadsClientTests PRIVATE SoundshedUiClient)
+# The global Pickup Match's tab and indicator as the native UIs read them (uiclient/PickupMatch.h).
+target_link_libraries(PickupMatchClientTests PRIVATE SoundshedUiClient)
 # Custom effect layouts as the native UIs read them, checked against the web UI's own fixtures.
 target_link_libraries(UiClientLayoutTests PRIVATE SoundshedUiClient)
 target_compile_definitions(UiClientLayoutTests PRIVATE GUITARFX_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../ui")
+# The layout designer's edits on a layout's JSON (uiclient/LayoutEditing.h), as the web designer's.
+target_link_libraries(LayoutEditingClientTests PRIVATE SoundshedUiClient)
 # The splitter's routing line as Nano Q words it (uiclient/SplitRouting.h), against splitBranches.ts.
 target_link_libraries(SplitterRoutingTests PRIVATE SoundshedUiClient)
 # The tone sharing links and installed-item lookups the native UIs share (uiclient/ToneSharing.h).
@@ -358,10 +377,16 @@ target_link_libraries(ScaleGuideUiClientTests PRIVATE SoundshedUiClient)
 target_link_libraries(TunerIntonationTests PRIVATE SoundshedUiClient)
 # The Folder tab's tone groups (uiclient/FolderToneLookup.h), against folderGroups.ts.
 target_link_libraries(FolderToneGroupTests PRIVATE SoundshedUiClient)
+# A library entry's Find on Tone3000 and a tone's models of one architecture (FolderToneLookup.h, ToneService).
+target_link_libraries(Tone3000EntryLookupTests PRIVATE SoundshedUiClient)
+# Settings > Library's tag chips (uiclient/LibraryManager.h), against libraryData.ts.
+target_link_libraries(LibraryManagerTagTests PRIVATE SoundshedUiClient)
 # The save dialog's preset inspector (uiclient/PresetInspect.h), against the web UI's validate.ts.
 target_link_libraries(PresetInspectTests PRIVATE SoundshedUiClient)
 # The settings flyouts' parameter rows (uiclient/ParamFormat.h), against flyoutParamControls.ts.
 target_link_libraries(ParamFormatTests PRIVATE SoundshedUiClient)
+# A control's travel in its parameter's units, and a plot handle's key steps (uiclient/ParamUnits.h).
+target_link_libraries(ParamUnitsTests PRIVATE SoundshedUiClient)
 
 # Builds real (deflated) zips to preview, as Tone3000 serves them; the core links miniz privately.
 target_link_libraries(Tone3000ResourceWorkflowTests PRIVATE guitarfx_miniz)

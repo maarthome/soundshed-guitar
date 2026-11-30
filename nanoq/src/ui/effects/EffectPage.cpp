@@ -51,14 +51,22 @@ EffectParamInfo BoundaryTrim()
     return trim;
 }
 
-// The web UI's measurements: 60 px cells 13 apart in groups padded 13 at the sides, inside a
-// section padded 8, inside the panel padded 10; the panel at least 448 wide.
-constexpr float kCellWidth = 74.0f;
-constexpr float kCellHeight = 72.0f;
+// The web UI's measurements (.default-effect-shell): a control's cell at least 66 px wide and
+// 78 tall (its label, 8, the 38 px knob, 8, its value), cells 12 apart in groups padded 12 by
+// 14 and 12 apart, inside a section padded 14, inside the panel padded 10; the panel at least
+// 448 wide.
+constexpr float kCellWidth = 66.0f;
+constexpr float kCellHeight = 78.0f;
 constexpr float kPickerWidth = 200.0f; // the web's trigger: 180 to 280
-constexpr float kCellGap = 4.0f;
-constexpr float kGroupPadX = 11.0f;
-constexpr float kGroupGap = 13.0f;
+constexpr float kCellGap = 12.0f;
+constexpr float kGroupPadX = 14.0f;
+constexpr float kGroupPadY = 12.0f;
+// A group's title (.node-param-group-title): 12 px tall, 10 over the cells.
+constexpr float kGroupTitle = 12.0f;
+constexpr float kGroupTitleGap = 10.0f;
+constexpr float kGroupGap = 12.0f;
+// The IR A/B cards keep their own padding.
+constexpr float kAbPadX = 11.0f;
 constexpr float kSectionPad = 14.0f;
 constexpr float kPanelPad = 10.0f;
 constexpr float kPanelMinWidth = 448.0f;
@@ -183,40 +191,23 @@ bool WantsPicker(const EffectParamInfo& info)
 }
 
 /// The panel hanging from the preset bar (.default-effect-shell): a dark surface shading down
-/// from its top, its category's colour faint along the top, a deep shadow under it.
+/// from its top, a deep shadow under it. The web UI's shell has no wash in the effect's category
+/// colour; its faint warm top is the theme's own layer.
 class EffectPanel final : public el::element
 {
   public:
-    EffectPanel(const Theme& theme, el::color tint) : mTheme(theme), mTint(tint)
+    explicit EffectPanel(const Theme& theme) : mTheme(theme)
     {
     }
 
     void draw(const el::context& ctx) override
     {
-        auto& cnv = ctx.canvas;
-        const auto b = ctx.bounds;
-        // The web UI's .default-effect-shell as the theme draws it, washed at the top with the
-        // effect's colour on the dark themes.
         const auto& skin = mTheme.Controls();
-        DrawControlBox(cnv, mTheme, b, skin.shell, skin.backdrops.shell);
-
-        if (!mTheme.IsLight())
-        {
-            auto state = cnv.new_state();
-            artist::canvas::linear_gradient wash{b.top_left(), b.bottom_left()};
-            wash.add_color_stop(0.0f, mTint.opacity(0.12f));
-            wash.add_color_stop(std::min(1.0f, 60.0f / std::max(1.0f, b.height())), mTint.opacity(0.02f));
-            wash.add_color_stop(1.0f, mTint.opacity(0.0f));
-            cnv.fill_style(wash);
-            cnv.begin_path();
-            cnv.add_round_rect(b, mTheme.Controls().shell.radius);
-            cnv.fill();
-        }
+        DrawControlBox(ctx.canvas, mTheme, ctx.bounds, skin.shell, skin.backdrops.shell);
     }
 
   private:
     const Theme& mTheme;
-    el::color mTint;
 };
 
 /// A cheek beside the panel, outside it (Studio 1973's walnut: the web UI's ::before and ::after
@@ -353,6 +344,93 @@ class ArtworkPanel final : public el::element
     const Theme& mTheme;
     std::function<std::shared_ptr<artist::image>()> mPicture;
     std::shared_ptr<artist::image> mStock;
+};
+
+/// The IR Cabinet card's cab (.ir-ab-slot-image): the slot's IR's own picture, read as it draws
+/// since it may still be downloading, else the stock cab, covering a short landscape box with
+/// rounded corners and a hairline edge in the card's border colour.
+class SlotPicture final : public el::element
+{
+  public:
+    SlotPicture(const Theme& theme, std::function<std::shared_ptr<artist::image>()> picture,
+                std::shared_ptr<artist::image> stock)
+        : mTheme(theme), mPicture(std::move(picture)), mStock(std::move(stock))
+    {
+    }
+
+    void draw(const el::context& ctx) override
+    {
+        auto& cnv = ctx.canvas;
+        const auto b = ctx.bounds;
+        auto image = mPicture ? mPicture() : nullptr;
+
+        if (!image)
+        {
+            image = mStock;
+        }
+
+        // --radius-md, at most the card's own corners.
+        const auto& group = mTheme.Controls().group;
+        const float radius = std::min(8.0f, std::max(group.radius, 2.0f));
+        cnv.fill_style(mTheme.Bar());
+        cnv.fill_round_rect(b, radius);
+
+        if (image)
+        {
+            auto state = cnv.new_state();
+            cnv.begin_path();
+            cnv.add_round_rect(b, radius);
+            cnv.clip();
+            // object-position: center 40%.
+            DrawImageCovering(cnv, *image, b, 0.4f);
+        }
+
+        cnv.stroke_style(Theme::Argb(group.borderColour));
+        cnv.line_width(1.0f);
+        cnv.stroke_round_rect(b.inset(0.5f, 0.5f), radius - 0.5f);
+    }
+
+  private:
+    const Theme& mTheme;
+    std::function<std::shared_ptr<artist::image>()> mPicture;
+    std::shared_ptr<artist::image> mStock;
+};
+
+/// A group's box on a backdrop layout: the theme's box, its title as custom-layouts.css sets it
+/// there (10 px, 800, 0.12 em apart, capitals, in rgba(220, 227, 243, 0.68)) whatever the theme.
+class BackdropGroupBox final : public el::element
+{
+  public:
+    BackdropGroupBox(const Theme& theme, std::string title, float titleTop, float titleHeight)
+        : mTheme(theme), mTitle(std::move(title)), mTitleTop(titleTop), mTitleHeight(titleHeight)
+    {
+    }
+
+    void draw(const el::context& ctx) override
+    {
+        auto& cnv = ctx.canvas;
+        const auto& skin = mTheme.Controls();
+        DrawControlBox(cnv, ctx.bounds.inset(0.5f, 0.5f), skin.group);
+
+        if (!mTitle.empty())
+        {
+            auto title = skin.groupTitle;
+            title.colour = 0xADDCE3F3; // 0.68 of 255 is 0xAD
+            title.size = 10.0f;
+            title.weight = 800;
+            title.tracking = 0.12f;
+            title.upper = true;
+            DrawControlText(cnv, mTitle, title,
+                            el::rect{ctx.bounds.left, ctx.bounds.top + mTitleTop, ctx.bounds.right,
+                                     ctx.bounds.top + mTitleTop + mTitleHeight},
+                            HAlign::Centre, title.size);
+        }
+    }
+
+  private:
+    const Theme& mTheme;
+    std::string mTitle;
+    float mTitleTop, mTitleHeight;
 };
 
 /// A fixed-size box around `content`: a row of fixed children reports no maximum (Row()), so
@@ -636,7 +714,6 @@ Ptr Shell::BuildEffectPage()
     const bool boundary = IsBoundaryNode(*node);
     const auto* type = mState.FindEffectType(node->type);
     const auto category = NodeCategory(mState, *node);
-    const auto tint = Theme::Argb(mPresentation.CategoryColour(category));
     const bool hasPlugin = !boundary && type != nullptr && type->resourceType == "plugin";
     // A composite or Custom Effect names its slots (exposedResources), each with its own kind of
     // file; a plain effect has the one slot of its type's kind.
@@ -644,6 +721,24 @@ Ptr Shell::BuildEffectPage()
         boundary || type == nullptr ? std::vector<ExposedResourceInfo>{} : NodeExposedResources(mState, *node);
     const bool hasSlots = !boundary && type != nullptr && (!type->resourceType.empty() || !exposedSlots.empty()) &&
                           type->resourceType != "plugin" && node->type != guitarfx::EffectGuids::kAmpNamBlend;
+    // A resource's artwork (ResourceArtworkUrl): an http(s) picture as it downloads, or an image
+    // data URL decoded here, since ToneService only fetches.
+    const auto artworkPicture = [this](const std::string& url) -> std::function<std::shared_ptr<artist::image>()> {
+        if (url.empty())
+        {
+            return {};
+        }
+
+        if (url.rfind("data:image/", 0) == 0)
+        {
+            return [this, url] {
+                const auto bytes = guitarfx::uiclient::ImageDataUrlBytes(url);
+                return mRemoteImages.Find("artwork:" + std::to_string(std::hash<std::string>{}(url)), &bytes);
+            };
+        }
+
+        return [this, url] { return RemoteImage(url); };
+    };
 
     // A custom layout draws the effect in place of its groups of controls; a backdrop layout has
     // them drawn on it (panel.ts). A layout that places the model or IR slots takes them too.
@@ -673,6 +768,15 @@ Ptr Shell::BuildEffectPage()
     if (mShowAdvancedFor != node->id)
     {
         mShowAdvancedFor = node->id;
+        mShowAdvanced = false;
+    }
+
+    // A backdrop layout may draw only the Main tab's controls, with no tab bar
+    // (layoutDefaultControls.ts mainTabOnly).
+    const bool mainOnly = backdrop && layout->defaultControlsMainOnly;
+
+    if (mainOnly)
+    {
         mShowAdvanced = false;
     }
 
@@ -728,6 +832,8 @@ Ptr Shell::BuildEffectPage()
     {
         mShowAdvanced = false;
     }
+
+    const bool showTabs = anyAdvanced && !mainOnly;
 
     // A NAM Blend's mapped knobs (panel.ts): one per parameter its models were captured at, first,
     // each on that parameter's own scale over the captured range. With any, the Blend sweep goes:
@@ -840,7 +946,7 @@ Ptr Shell::BuildEffectPage()
     const auto cellFor = [this](const std::string& name) {
         const auto& label = mTheme.Controls().label;
         return std::max(kCellWidth,
-                        std::ceil(MeasureControlText(name, label, metrics::Readable(label.size + 1.0f))) + 4.0f);
+                        std::ceil(MeasureControlText(name, label, metrics::Readable(label.size))) + 4.0f);
     };
 
     // A control's cell, its width and the cell, named `shown`: a list's chip, a switch, an A-B
@@ -916,6 +1022,8 @@ Ptr Shell::BuildEffectPage()
             };
             auto slider = std::make_shared<ParamSlider>(mTheme, "");
             slider->AccessName(info.name);
+            // Its travel is the range's straight across, whatever the parameter's taper.
+            slider->Units({info.minValue, info.maxValue, 0.0, false});
             mLive.Bind(
                 slider, [valueOf, info] { return valueOf(info); },
                 [span, blendText](ParamSlider& sl, double v) { sl.Update(span(v), blendText(v)); });
@@ -972,6 +1080,7 @@ Ptr Shell::BuildEffectPage()
             auto knob = std::make_shared<ParamKnob>(mTheme, shown);
             knob->AccessName(info.name);
             knob->Large(true);
+            knob->Units({info.minValue, info.maxValue, 0.0, false}); // the display scale, straight across
             knob->onMenu = menu;
             mLive.Bind(
                 knob,
@@ -1065,6 +1174,7 @@ Ptr Shell::BuildEffectPage()
             auto knob = std::make_shared<ParamKnob>(mTheme, shown);
             knob->AccessName(info.name);
             knob->Large(true);
+            knob->Units(ParamUnitsOf(info));
             knob->onMenu = menu;
             mLive.Bind(
                 knob, [valueOf, info] { return valueOf(info); },
@@ -1165,6 +1275,9 @@ Ptr Shell::BuildEffectPage()
     // The middle column's width, and the knobs' widths in a card.
     float abCentre = 0.0f;
     float abKnobWidths[4] = {};
+    // The stock cab each card shows where its IR has no picture of its own (irAbPanel.ts).
+    const std::shared_ptr<artist::image> abStockArt =
+        irAb ? mImages.Find(mPresentation.EquipmentImage(node->type, category)) : nullptr;
 
     if (irAb)
     {
@@ -1408,9 +1521,33 @@ Ptr Shell::BuildEffectPage()
                 knobs.push_back({knob.second ? abKnobWidths[i] : 0.0f, std::move(knob.second)});
             }
 
-            std::vector<Ptr> rows{FixedHeight(kAbHeadHeight, Row(head)), VGap(8), FixedHeight(slotHeight, picker),
-                                  VGap(10)};
-            h = kAbPadTop + kAbHeadHeight + 8.0f + slotHeight + 10.0f + kAbPadBottom;
+            std::vector<Ptr> rows;
+            h = 0.0f;
+
+            // The slot's cab over the header (.ir-ab-slot-image): its IR's own picture, else the
+            // stock cab, faded while the slot is empty. Shorter on the compact stage.
+            const auto url =
+                empty ? std::string()
+                      : guitarfx::uiclient::NodeResourceSlotArtworkUrl(mState, *node, "ir", static_cast<int>(index));
+
+            if (abStockArt != nullptr || !url.empty())
+            {
+                const float pictureHeight = split ? 92.0f : 64.0f;
+                Ptr picture = std::make_shared<SlotPicture>(mTheme, artworkPicture(url), abStockArt);
+
+                if (empty)
+                {
+                    picture = Fade(0.35f, std::move(picture));
+                }
+
+                rows.push_back(FixedHeight(pictureHeight, picture));
+                rows.push_back(VGap(10));
+                h += pictureHeight + 10.0f;
+            }
+
+            rows.insert(rows.end(),
+                        {FixedHeight(kAbHeadHeight, Row(head)), VGap(8), FixedHeight(slotHeight, picker), VGap(10)});
+            h += kAbPadTop + kAbHeadHeight + 8.0f + slotHeight + 10.0f + kAbPadBottom;
 
             // Level, Pan, a rule, Radial and Proximity, wrapping as the card's width leaves room
             // (.ir-ab-slot-controls: 8 px apart, 10 px between lines, spread around each line).
@@ -1437,7 +1574,7 @@ Ptr Shell::BuildEffectPage()
                 }
             }
 
-            const float room = cardWidth - 2.0f * kGroupPadX;
+            const float room = cardWidth - 2.0f * kAbPadX;
             std::vector<std::vector<Item>> lines(1);
             float used = 0.0f;
 
@@ -1501,7 +1638,7 @@ Ptr Shell::BuildEffectPage()
             }
 
             rows.push_back(std::make_shared<el::element>());
-            return Over(Pad(kGroupPadX, kAbPadTop, kGroupPadX, kAbPadBottom, Col(rows)),
+            return Over(Pad(kAbPadX, kAbPadTop, kAbPadX, kAbPadBottom, Col(rows)),
                         std::make_shared<InsetBox>(mTheme));
         };
 
@@ -1620,49 +1757,118 @@ Ptr Shell::BuildEffectPage()
         g.title = repeats ? std::string() : g.name;
     }
 
+    // A backdrop layout spaces its groups as custom-layouts.css does: 18 between groups and between
+    // rows, 16 between a group's controls, 14 under a title, each group at least 220 wide. Without
+    // its group panels (defaultControlsPanels: false) a group has no box and no title, and keeps
+    // its padding so the controls stay where they were.
+    const float groupGap = backdrop ? 18.0f : kGroupGap;
+    const float rowGap = backdrop ? 18.0f : 8.0f;
+    const float cellGap = backdrop ? 16.0f : kCellGap;
+    const float titleGap = backdrop ? 14.0f : kGroupTitleGap;
+    const float minGroupWidth = backdrop ? 220.0f : 0.0f;
+    const bool groupPanels = !backdrop || layout->defaultControlsPanels;
+
     // Where any box has a title, every box keeps the room for one, so the knobs of boxes side by
     // side stay in line.
-    const bool titled = std::any_of(groups.begin(), groups.end(), [](const Group& g) { return !g.title.empty(); });
+    const bool titled =
+        groupPanels && std::any_of(groups.begin(), groups.end(), [](const Group& g) { return !g.title.empty(); });
 
     // A group's box: its title over its cells, as wide as they are; an untitled group alone in
     // its row stretches across it with its cells centred (as the Input's Gain and the Doubler's).
-    auto groupWidth = [](const Group& g) {
+    auto groupWidth = [cellGap, minGroupWidth](const Group& g) {
         float w = 2.0f * kGroupPadX;
 
         for (std::size_t i = 0; i < g.cells.size(); ++i)
         {
-            w += g.cells[i].first + (i > 0 ? kCellGap : 0.0f);
+            w += g.cells[i].first + (i > 0 ? cellGap : 0.0f);
         }
 
-        return w;
+        return std::max(w, minGroupWidth);
     };
-    // A titled group: 6 above its title, the 14 px title, 4, the cells, 8. An untitled one: 8
-    // above the cells and 4 below.
-    auto groupHeight = [titled](const Group&) {
-        return !titled ? 8.0f + kCellHeight + 4.0f : 6.0f + 14.0f + 4.0f + kCellHeight + 8.0f;
-    };
-    auto buildGroup = [&](const Group& g, bool stretch) -> Ptr {
-        std::vector<Ptr> row;
-
-        if (stretch)
-        {
-            row.push_back(Stretch());
-        }
+    // A group's box is padded 12 above and below; where any group has a title, every group keeps
+    // its line (12 px) and the 10 under it, so the knobs side by side stay in line.
+    const float groupTop = kGroupPadY + (titled ? kGroupTitle + titleGap : 0.0f);
+    // A group given less than its width wraps its cells onto more lines, as the web UI's
+    // .node-param-group-items wrap (10 px between lines): each line as many cells as fit.
+    constexpr float kCellLineGap = 10.0f;
+    auto cellLines = [cellGap](const Group& g, float width) {
+        std::vector<std::pair<std::size_t, std::size_t>> lines; // [first, end)
+        const float room = width - 2.0f * kGroupPadX;
+        std::size_t first = 0;
+        float used = 0.0f;
 
         for (std::size_t i = 0; i < g.cells.size(); ++i)
         {
-            if (i > 0)
+            const float w = g.cells[i].first;
+
+            if (i > first && used + cellGap + w > room)
             {
-                row.push_back(HGap(kCellGap));
+                lines.emplace_back(first, i);
+                first = i;
+                used = 0.0f;
             }
 
-            row.push_back(FixedWidth(g.cells[i].first, g.cells[i].second));
+            used += (i > first ? cellGap : 0.0f) + w;
         }
 
-        row.push_back(Stretch());
-        const float top = !titled ? 8.0f : 6.0f + 14.0f + 4.0f;
-        return Over(Pad(kGroupPadX, top, kGroupPadX, !titled ? 4.0f : 8.0f, FixedHeight(kCellHeight, Row(row))),
-                    std::make_shared<InsetBox>(mTheme, g.title));
+        if (first < g.cells.size() || lines.empty())
+        {
+            lines.emplace_back(first, g.cells.size());
+        }
+
+        return lines;
+    };
+    auto groupHeight = [groupTop, cellLines](const Group& g, float width) {
+        const auto lines = static_cast<float>(cellLines(g, width).size());
+        return groupTop + lines * kCellHeight + (lines - 1.0f) * kCellLineGap + kGroupPadY;
+    };
+    auto buildGroup = [&](const Group& g, bool stretch, float width) -> Ptr {
+        std::vector<Ptr> lines;
+
+        for (const auto& [first, end] : cellLines(g, width))
+        {
+            std::vector<Ptr> row;
+
+            if (stretch)
+            {
+                row.push_back(Stretch());
+            }
+
+            for (std::size_t i = first; i < end; ++i)
+            {
+                if (i > first)
+                {
+                    row.push_back(HGap(cellGap));
+                }
+
+                row.push_back(FixedWidth(g.cells[i].first, g.cells[i].second));
+            }
+
+            row.push_back(Stretch());
+
+            if (!lines.empty())
+            {
+                lines.push_back(VGap(kCellLineGap));
+            }
+
+            lines.push_back(FixedHeight(kCellHeight, Row(row)));
+        }
+
+        auto cells = Pad(kGroupPadX, groupTop, kGroupPadX, kGroupPadY, lines.size() == 1 ? lines.front() : Col(lines));
+
+        if (!groupPanels)
+        {
+            return cells;
+        }
+
+        if (backdrop)
+        {
+            return Over(cells, std::make_shared<BackdropGroupBox>(mTheme, g.title, kGroupPadY, kGroupTitle));
+        }
+
+        auto box = std::make_shared<InsetBox>(mTheme, g.title);
+        box->TitleAt(kGroupPadY, kGroupTitle);
+        return Over(cells, box);
     };
 
     // The panel's width: as wide as its groups (see panelWidth below).
@@ -1670,7 +1876,7 @@ Ptr Shell::BuildEffectPage()
 
     for (const auto& g : groups)
     {
-        groupsWidth += groupWidth(g) + (groupsWidth > 0.0f ? kGroupGap : 0.0f);
+        groupsWidth += groupWidth(g) + (groupsWidth > 0.0f ? groupGap : 0.0f);
     }
 
     // The graphic EQ asks for its bands in one row.
@@ -1694,21 +1900,13 @@ Ptr Shell::BuildEffectPage()
     std::string artUrl;
     const bool artColumn = split && stageWidth >= 860.0f;
 
-    if (split && !boundary && type != nullptr && layout == nullptr)
+    // The IR Cabinet's A/B cards each show their own cab instead, and take the column's width.
+    if (split && !boundary && type != nullptr && layout == nullptr && !irAb)
     {
         stockArt = mImages.Find(mPresentation.EquipmentImage(node->type, category));
-
-        for (const auto& ref : node->resources)
-        {
-            if ((ref.resourceType == "nam" || ref.resourceType == "ir") && !ref.resourceId.empty())
-            {
-                if (const auto* r = mState.FindLibraryResource(ref.resourceType, ref.resourceId);
-                    r != nullptr && artUrl.empty())
-                {
-                    artUrl = r->metadata.value("imageUrl", std::string());
-                }
-            }
-        }
+        // Each exposed slot first (a composite's amp or cab, a Custom Effect's files), then the
+        // type's own (getNodeResourceArtworkImage).
+        artUrl = guitarfx::uiclient::NodeResourceArtworkUrl(mState, *node);
     }
 
     const bool anyArt = stockArt != nullptr || !artUrl.empty();
@@ -1737,11 +1935,14 @@ Ptr Shell::BuildEffectPage()
     const float layoutWidth = layout != nullptr ? static_cast<float>(std::round(layout->dimensions.width)) : 0.0f;
     // The model slots take the stage when it is narrow (compact); split, half of it is room for
     // their stacked rows, so they size as any other panel.
+    // The IR Cabinet takes the stage up to a desktop's worth (ir-ab.css: min(100%, 1120px)), so
+    // its cards stand three abreast with the blend between them.
+    constexpr float kIrAbPanelWidth = 1120.0f;
     const float panelWidth =
-        ((hasSlots && !split) || hasPlugin || wideSection || layoutGrows)
-            ? maxPanel
-            : std::clamp(std::max(groupsWidth + artRoom, layoutWidth) + 2.0f * (kPanelPad + kSectionPad), minPanel,
-                         maxPanel);
+        ((hasSlots && !split) || hasPlugin || wideSection || layoutGrows) ? maxPanel
+        : irAb ? std::clamp(kIrAbPanelWidth, minPanel, maxPanel)
+               : std::clamp(std::max(groupsWidth + artRoom, layoutWidth) + 2.0f * (kPanelPad + kSectionPad), minPanel,
+                            maxPanel);
     const float sectionInner = panelWidth - 2.0f * (kPanelPad + kSectionPad) - artRoom;
 
     // ── Header ──
@@ -1759,8 +1960,12 @@ Ptr Shell::BuildEffectPage()
     const auto subtitleText = Upper(shownCategory + " \xC2\xB7 " + kind);
     const auto badgeText = boundary ? std::string() : NodeArchitectureBadge(mState, *node);
 
+    // The controls at the right, in the web UI's order (.default-effect-shell-meta): the meter,
+    // Presets, the calibration badge, the channel mode, the power switch, then the layout toggle.
+    // The effect menu, which the web UI has no button for, leads them.
     std::vector<Ptr> rightSide;
     float channelsWidth = 0.0f;
+    Ptr channelsControl, layoutControl;
 
     // Which channels the effect takes, where Settings shows the choice (paramsPanel/channelMode.ts).
     if (!boundary && !IsSplitterType(node->type) && !IsMixerType(node->type) &&
@@ -1790,8 +1995,7 @@ Ptr Shell::BuildEffectPage()
 
             OpenDropdown(c->Bounds(), std::move(items), 160.0f);
         };
-        rightSide.push_back(channels);
-        rightSide.push_back(HGap(8));
+        channelsControl = channels;
         channelsWidth = 84.0f + 8.0f;
     }
 
@@ -1800,10 +2004,8 @@ Ptr Shell::BuildEffectPage()
     {
         float chooserWidth = 0.0f;
 
-        if (auto chooser = BuildLayoutChooser(*node, layout != nullptr, chooserWidth))
+        if ((layoutControl = BuildLayoutChooser(*node, layout != nullptr, chooserWidth)))
         {
-            rightSide.push_back(chooser);
-            rightSide.push_back(HGap(8));
             channelsWidth += chooserWidth + 8.0f;
         }
     }
@@ -1811,6 +2013,16 @@ Ptr Shell::BuildEffectPage()
     // The meter shows the effect's status readout under the header, as the web UI's meter badge.
     if (!boundary)
     {
+        // The node's menu (move, replace, turn off, rename, remove), which is otherwise only a
+        // right click or a held press on its card away: a visible way to every one of them.
+        auto more = std::make_shared<IconButton>(mTheme, mIcons, "ui-more", IconButton::Look::Ghost);
+        more->Size(28, 26).IconSize(14).Ink(mTheme.TextSecondary());
+        more->AccessName("Effect menu");
+        more->onClick = [this, nodeId] { OpenNodeMenu(nodeId, true); };
+        rightSide.push_back(more);
+        rightSide.push_back(HGap(8));
+        channelsWidth += metrics::Hit(28.0f) + 8.0f;
+
         // The meter icon (.default-effect-shell-dsp-toggle), lit while the readout shows.
         auto dsp = std::make_shared<IconButton>(mTheme, mIcons, "meter", IconButton::Look::Ghost);
         dsp->Size(28, 26).IconSize(16).Ink(mShowDspStatus ? mTheme.Accent() : mTheme.TextSecondary());
@@ -1820,16 +2032,6 @@ Ptr Shell::BuildEffectPage()
             Mark(kPage);
         };
         rightSide.push_back(dsp);
-        rightSide.push_back(HGap(8));
-        channelsWidth += metrics::Hit(28.0f) + 8.0f;
-
-        // The node's menu (move, replace, turn off, rename, remove), which is otherwise only a
-        // right click or a held press on its card away: a visible way to every one of them.
-        auto more = std::make_shared<IconButton>(mTheme, mIcons, "ui-more", IconButton::Look::Ghost);
-        more->Size(28, 26).IconSize(14).Ink(mTheme.TextSecondary());
-        more->AccessName("Effect menu");
-        more->onClick = [this, nodeId] { OpenNodeMenu(nodeId, true); };
-        rightSide.push_back(more);
         rightSide.push_back(HGap(8));
         channelsWidth += metrics::Hit(28.0f) + 8.0f;
     }
@@ -1853,6 +2055,12 @@ Ptr Shell::BuildEffectPage()
             rightSide.push_back(std::make_shared<ArchBadge>(text, 9.0f, 22.0f));
             rightSide.push_back(HGap(8));
             channelsWidth += MeasureTextWidth(text, Font(Weight::SemiBold).size(9.0f)) + 21.0f + 8.0f;
+        }
+
+        if (channelsControl)
+        {
+            rightSide.push_back(channelsControl);
+            rightSide.push_back(HGap(8));
         }
 
         auto bypass = std::make_shared<PowerSwitch>(mTheme, node->enabled);
@@ -1884,6 +2092,12 @@ Ptr Shell::BuildEffectPage()
             },
             &PowerSwitch::Set);
         rightSide.push_back(bypass);
+
+        if (layoutControl)
+        {
+            rightSide.push_back(HGap(8));
+            rightSide.push_back(layoutControl);
+        }
     }
 
     float rightWidth = 0.0f;
@@ -1943,7 +2157,7 @@ Ptr Shell::BuildEffectPage()
 
     if (artThumb)
     {
-        auto thumb = std::make_shared<ArtworkPanel>(mTheme, [this, artUrl] { return RemoteImage(artUrl); }, stockArt);
+        auto thumb = std::make_shared<ArtworkPanel>(mTheme, artworkPicture(artUrl), stockArt);
         header.push_back(Middle(Sized(kThumbWidth, kThumbHeight, thumb)));
         header.push_back(HGap(10));
     }
@@ -2030,8 +2244,8 @@ Ptr Shell::BuildEffectPage()
         sectionHeight += height;
     };
 
-    auto tabs = [this, anyAdvanced]() -> Ptr {
-        if (!anyAdvanced)
+    auto tabs = [this, showTabs]() -> Ptr {
+        if (!showTabs)
         {
             return nullptr;
         }
@@ -2070,6 +2284,14 @@ Ptr Shell::BuildEffectPage()
         addToSection(Middle(note), 18.0f);
     }
 
+    // A NAM model's slot drawn among a backdrop layout's controls, above them, and the room it takes
+    // there (its row and the 8 under it).
+    const bool namSlotOnBackdrop =
+        backdrop && (node->type == guitarfx::EffectGuids::kAmpNamOptimized ||
+                     node->type == guitarfx::EffectGuids::kAmpNam || node->type == guitarfx::EffectGuids::kFxNam);
+    Ptr backdropSlot;
+    float backdropSlotsHeight = 0.0f;
+
     if (hasSlots && !layoutPlacesSlots)
     {
         const auto& rt = type->resourceType;
@@ -2103,12 +2325,23 @@ Ptr Shell::BuildEffectPage()
         }
         else
         {
-            addToSection(BuildResourceSlot(*node, rt, -1,
-                                           rt == "nam"  ? "Model"
-                                           : rt == "ir" ? "IR"
-                                                        : "Resource",
-                                           false, true),
-                         StackedSlot());
+            auto slot = BuildResourceSlot(*node, rt, -1,
+                                          rt == "nam"  ? "Model"
+                                          : rt == "ir" ? "IR"
+                                                       : "Resource",
+                                          false, true);
+
+            // A neural model's slot is the first of its default controls (panel.ts
+            // neural-model-resource-selector), so a backdrop layout draws it on itself.
+            if (namSlotOnBackdrop)
+            {
+                backdropSlot = std::move(slot);
+                backdropSlotsHeight = StackedSlot() + 8.0f;
+            }
+            else
+            {
+                addToSection(slot, StackedSlot());
+            }
         }
     }
 
@@ -2407,30 +2640,30 @@ Ptr Shell::BuildEffectPage()
             const auto& g = groups[i];
             const float w = std::min(groupWidth(g), inner);
 
-            if (!row.empty() && used + kGroupGap + w > inner)
+            if (!row.empty() && used + groupGap + w > inner)
             {
                 flush();
             }
 
             // The controls with no group, when nothing else is grouped, span their row.
             const bool alone = groups.size() == 1;
-            rowHeight = std::max(rowHeight, groupHeight(g));
+            rowHeight = std::max(rowHeight, groupHeight(g, w));
 
             if (!row.empty())
             {
-                row.push_back(HGap(kGroupGap));
-                used += kGroupGap;
+                row.push_back(HGap(groupGap));
+                used += groupGap;
             }
 
             if (alone && g.name.empty())
             {
-                row.push_back(buildGroup(g, true));
+                row.push_back(buildGroup(g, true, w));
                 used = inner;
                 spans = true;
             }
             else
             {
-                row.push_back(FixedWidth(w, buildGroup(g, false)));
+                row.push_back(FixedWidth(w, buildGroup(g, false, w)));
                 used += w;
             }
         }
@@ -2475,20 +2708,20 @@ Ptr Shell::BuildEffectPage()
                     {
                         const float w = std::min(groupWidth(g), width);
 
-                        if (any && used + kGroupGap + w > width)
+                        if (any && used + groupGap + w > width)
                         {
-                            total += rowHeight + 8.0f;
+                            total += rowHeight + rowGap;
                             used = 0.0f;
                             rowHeight = 0.0f;
                             any = false;
                         }
 
-                        used += (any ? kGroupGap : 0.0f) + w;
-                        rowHeight = std::max(rowHeight, groupHeight(g));
+                        used += (any ? groupGap : 0.0f) + w;
+                        rowHeight = std::max(rowHeight, groupHeight(g, w));
                         any = true;
                     }
 
-                    return total + rowHeight + (anyAdvanced ? tabRow + 1.0f + 8.0f : 0.0f);
+                    return total + rowHeight + (showTabs ? tabRow + 1.0f + 8.0f : 0.0f) + backdropSlotsHeight;
                 };
                 const auto drawnHeight = [&](float fit) { return heightAt(areaW / (scaleX * fit)) * scaleY * fit; };
 
@@ -2512,21 +2745,37 @@ Ptr Shell::BuildEffectPage()
             std::vector<Ptr> rows;
             float rowsHeight = 0.0f;
 
-            if (auto line = tabLine())
+            if (backdropSlot)
             {
-                rows.push_back(FixedHeight(tabRow + 1.0f, line));
-                rowsHeight += tabRow + 1.0f;
+                rows.push_back(FixedHeight(StackedSlot(), backdropSlot));
+                rowsHeight += StackedSlot();
             }
 
-            layRows(inner, [&rows, &rowsHeight](Ptr r, float h) {
+            if (auto line = tabLine())
+            {
                 if (!rows.empty())
                 {
                     rows.push_back(VGap(8));
                     rowsHeight += 8.0f;
                 }
 
+                rows.push_back(FixedHeight(tabRow + 1.0f, line));
+                rowsHeight += tabRow + 1.0f;
+            }
+
+            // 8 under the slot or the tabs, rowGap between rows of groups.
+            bool afterGroups = false;
+            layRows(inner, [&rows, &rowsHeight, &afterGroups, rowGap](Ptr r, float h) {
+                if (!rows.empty())
+                {
+                    const float gap = afterGroups ? rowGap : 8.0f;
+                    rows.push_back(VGap(gap));
+                    rowsHeight += gap;
+                }
+
                 rows.push_back(FixedHeight(h, std::move(r)));
                 rowsHeight += h;
+                afterGroups = true;
             });
             standard = FixedWidth(inner, FixedHeight(rowsHeight, Col(rows)));
             standardSize = {inner, rowsHeight};
@@ -2581,13 +2830,13 @@ Ptr Shell::BuildEffectPage()
 
     if (hasArt)
     {
-        auto art = std::make_shared<ArtworkPanel>(mTheme, [this, artUrl] { return RemoteImage(artUrl); }, stockArt);
+        auto art = std::make_shared<ArtworkPanel>(mTheme, artworkPicture(artUrl), stockArt);
         sectionElement = Row({FixedWidth(kArtWidth, art), HGap(kArtGap), sectionElement});
     }
 
     auto body = Col({FixedHeight(kHeaderHeight, Row(header)), VGap(10), FixedHeight(sectionBox, sectionElement)});
     auto panel =
-        Over(Pad(kPanelPad, kPanelPad, kPanelPad, kPanelPad, body), std::make_shared<EffectPanel>(mTheme, tint));
+        Over(Pad(kPanelPad, kPanelPad, kPanelPad, kPanelPad, body), std::make_shared<EffectPanel>(mTheme));
 
     Ptr unit = FixedWidth(panelWidth, FixedHeight(panelHeight, panel));
 

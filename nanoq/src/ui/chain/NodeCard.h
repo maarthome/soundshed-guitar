@@ -112,8 +112,8 @@ constexpr float kBranchPadY = 4.0f;
 // 1 px border, its padding and the branch's own.
 constexpr float kBranchReach = kBranchBoxMargin + 1.0f + kBranchBoxPadX + kBranchPadX;
 constexpr float kWireEndWidth = 14.0f; // where a line's cable turns down, or the next one's comes in
-// The cable back under a line: with each row's 10 px either side of its cards, wrapped rows sit
-// 28 apart as the web UI's (wrap.css row-gap).
+// The cable back under a line, at least: the lines' tallest boxes sit 28 apart as the web UI's
+// (wrap.css row-gap), the cable taking what the rows' own room leaves (ChainStrip.cpp).
 constexpr float kRouteHeight = 8.0f;
 constexpr float kSidePad = 12.0f;
 constexpr float kPowerSize = 16.0f;
@@ -121,6 +121,12 @@ constexpr float kPowerSize = 16.0f;
 // 48 px row.
 constexpr float kIconCardSize = 40.0f;
 constexpr float kIconRowHeight = 48.0f;
+// Vertical padding around the chain's lines: clears a card's overhanging artwork (-5 px) or a
+// tile's proud corner buttons (-1 px) at the top, and leaves room for the card shadow below.
+constexpr float kChainFullPadTop = 6.0f;
+constexpr float kChainFullPadBottom = 8.0f;
+constexpr float kChainIconPadTop = 2.0f;
+constexpr float kChainIconPadBottom = 6.0f;
 
 /// The card's name, its detail and its model's badge: 10, 8 and 8 px, or with touch sizes 11, 10
 /// and 10.
@@ -557,17 +563,26 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
                 const float w = size.y > 0.0f ? std::clamp(h * size.x / size.y, 24.0f, 64.0f) : h;
                 const el::rect picture{cx - w * 0.5f, r.top - 8.0f, cx + w * 0.5f, r.top - 8.0f + h};
                 {
-                    auto state = cnv.new_state();
-                    cnv.begin_path();
-                    cnv.add_round_rect(picture, 6.0f);
-                    cnv.clip();
-                    DrawImageCovering(cnv, image, picture);
-                    cnv.fill_style(mTheme.Bar().opacity(on ? 0.15f : 0.6f));
-                    cnv.fill_rect(picture);
+                    // At 85%, edge and all, as one layer (.node-layout-thumb); a bypassed card's
+                    // is veiled further.
+                    auto group = cnv.new_group(0.85f);
+                    {
+                        auto state = cnv.new_state();
+                        cnv.begin_path();
+                        cnv.add_round_rect(picture, 6.0f);
+                        cnv.clip();
+                        DrawImageCovering(cnv, image, picture);
+
+                        if (!on)
+                        {
+                            cnv.fill_style(mTheme.Bar().opacity(0.6f));
+                            cnv.fill_rect(picture);
+                        }
+                    }
+                    cnv.stroke_style(el::rgba(255, 255, 255, 31));
+                    cnv.line_width(1.0f);
+                    cnv.stroke_round_rect(picture.inset(0.5f, 0.5f), 6.0f);
                 }
-                cnv.stroke_style(el::rgba(255, 255, 255, 31));
-                cnv.line_width(1.0f);
-                cnv.stroke_round_rect(picture.inset(0.5f, 0.5f), 6.0f);
                 y += 24.0f + 4.0f;
             }
             else
@@ -995,6 +1010,8 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
         return corner.inset(-4.0f, -4.0f);
     }
 
+  public:
+    /// The card's own height in its row: a tile's, or a card's with or without artwork.
     [[nodiscard]] float CardHeight() const
     {
         if (mLook.iconOnly)
@@ -1005,6 +1022,7 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
         return mLook.thumbnail ? kThumbCardHeight : kPlainCardHeight;
     }
 
+  private:
     /// How far a tile's corner buttons stand out past the tile.
     static constexpr float kTileCornerProud = 5.0f;
 

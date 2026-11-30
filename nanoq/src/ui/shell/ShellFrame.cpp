@@ -162,11 +162,8 @@ Ptr Shell::BuildTopBar()
     edit->Disabled(!canModify);
     auto save = ToolButton(mTheme, mIcons, "ui-save", [this] { SaveActivePreset(false); });
     save->Disabled(!canModify);
-
-    if (dirty)
-    {
-        save->Ink(mTheme.Accent());
-    }
+    // Lit in the theme's unsaved colours, as the wide header's and the web's.
+    save->Unsaved(dirty && canModify);
 
     auto random = ToolButton(mTheme, mIcons, "ui-random", [this] { LoadRandomPreset(); });
     // Share (#preset-publish at the compact size): publishing is Soundshed Guitar's, and this says so.
@@ -475,17 +472,8 @@ Ptr Shell::BuildScenes()
 
 Ptr Shell::BuildChainStage()
 {
-    // The add button floats at the bottom right (.signal-path-add-menu-trigger): it adds at the
-    // end of the chain, before the output.
-    auto add = std::make_shared<RoundAdd>(mTheme, 24.0f);
-    add->onClick = [this, a = add.get()] { OpenAddMenu(a->Bounds()); };
-
-    // Touch sizes: hit over 40 px, in a row as tall with the gap under it (ChainStrip.cpp).
-    const bool touch = metrics::Touch();
-    auto body = Col({mSceneSlot, mChainSlot,
-                     FixedHeight(touch ? 40.0f : 24.0f, Row({Stretch(), add, HGap(touch ? 4.0f : 12.0f)})),
-                     VGap(touch ? 8.0f : 20.0f)});
-    return Over(body, std::make_shared<StageBackdrop>(mTheme));
+    // The add button floats over the chain's bottom right inside BuildChain().
+    return Over(Col({mSceneSlot, mChainSlot}), std::make_shared<StageBackdrop>(mTheme));
 }
 
 // ── The footer ──────────────────────────────────────────────────────────────────

@@ -8,8 +8,11 @@
  * design pixels from its top-left corner. The engine sends the whole library in
  * `layoutLibraryLoaded` and the list of images in `layoutImagesLoaded`; these are the fields the
  * web UI's renderer reads (core/ui/ts/layoutTypes.ts), parsed leniently by EffectLayouts.cpp.
- * Designing layouts stays in Soundshed Guitar; nothing here writes one.
+ * A layout's own JSON is kept too (LayoutState::rawLayouts), for an editor to change and save it
+ * whole (LayoutEditing.h).
  */
+
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <map>
@@ -31,6 +34,14 @@ struct LayoutSize
     double height = 0.0;
 };
 
+/// A smaller copy of a large layout image (layoutRenditions.ts): a WebP with this longest edge.
+struct LayoutImageRendition
+{
+    int edge = 0; // 1024, 2048 or 4096
+    int width = 0;
+    int height = 0;
+};
+
 /// One image a layout draws on: the engine resolves the id to a file in a layout's folder.
 struct LayoutImageRef
 {
@@ -40,6 +51,13 @@ struct LayoutImageRef
     std::string version; // the file's write time, which changes when the image does
     int width = 0;       // 0 when the engine could not read the size
     int height = 0;
+    std::uint64_t bytes = 0; // file size on disk in bytes
+    std::string category;    // "background", "knob", "switch", "general", or "" if unfiled
+    bool factory = false;    // shipped with the app (read-only category and credit)
+    std::string license;     // SPDX / custom licence id, empty when unset
+    std::string credit;      // attribution line, empty when unset
+    /// The copies the engine keeps for this version of the file, smallest first.
+    std::vector<LayoutImageRendition> renditions;
 };
 
 struct LayoutBackground
@@ -145,6 +163,8 @@ struct LayoutTextLabel
     LayoutPoint position;
     double fontSize = 12.0;
     bool bold = false;
+    int fontWeight = 400;   // 100 to 900 (LayoutFontWeight); bold when 600 or more
+    std::string fontFamily; // the CSS family list, kept only when safe (SafeLayoutCssValue)
     std::string color;
     std::string textAlign = "left";
 };
@@ -197,12 +217,18 @@ struct EffectLayout
     /// inside (layoutControlsArea.ts): they wrap at its width and shrink, keeping their scale's
     /// shape, until they are no taller than it. Unset: they wrap at the layout's width.
     std::optional<LayoutSize> defaultControlsArea;
+    /// Backdrop only (layoutDefaultControls.ts): only the Main tab's controls, with no tab bar.
+    bool defaultControlsMainOnly = false;
+    /// Backdrop only: false, the groups lose their box and title and the controls sit straight on
+    /// the background where they were (custom-layouts.css .no-group-panels).
+    bool defaultControlsPanels = true;
     std::string containerTheme; // "light", "dark", "classic", or empty for the app's theme
     std::string controlLabelColor;
     std::string controlValueColor;
     std::optional<double> controlLabelFontSize;
     std::optional<double> controlValueFontSize;
     double controlLabelMaxWidth = 0.0;                // 0: the 80 px every label is capped at
+    std::string controlFontFamily;                    // the controls' labels and values, a safe CSS list
     std::optional<LayoutKnobImage> knobImage;         // every default-style knob's, unless it has its own
     std::optional<LayoutSwitchImage> switchImage;     // every toggle's, unless it has its own
     std::optional<LayoutControlShadow> controlShadow; // the light the knobs and toggles cast shadows from
@@ -236,5 +262,57 @@ struct LayoutState
     bool imagesLoaded = false;
     /// Counts the library and image lists received, so a view can tell its pictures are stale.
     int revision = 0;
+
+    /// Each library layout's JSON as the engine sent it, by layoutId: what an editor opens, so a
+    /// save keeps the fields this client does not read.
+    std::map<std::string, nlohmann::json> rawLayouts;
+
+    /// The engine's answer to the last saveEffectLayout (layoutSaved / layoutSaveFailed).
+    struct SaveReply
+    {
+        int serial = 0; // counts the replies, so an editor can tell a new one from the last
+        bool ok = false;
+        std::string layoutId;
+        std::string message;
+    };
+
+    SaveReply lastSave;
+
+    /// The picture the last browseLayoutImage chose (layoutImageSelected); its image is in `images`.
+    struct ImagePick
+    {
+        int serial = 0;
+        std::string imageId;
+        std::string purpose; // "background", "knob", "switch", "general"...
+        int layerIndex = -1;
+        std::string paramKey;
+        std::string pickerId;
+    };
+
+    ImagePick lastImagePick;
+
+    /// The engine's answer to the last exportEffectLayout (layoutExportSaved / layoutExportFailed).
+    struct ExportReply
+    {
+        int serial = 0;
+        bool ok = false;
+        std::string path;
+        std::string message;
+    };
+
+    ExportReply lastExport;
+
+    /// The engine's answer to the last importEffectLayout (layoutImported / layoutImportFailed).
+    struct ImportReply
+    {
+        int serial = 0;
+        bool ok = false;
+        nlohmann::json layout;
+        int importedImages = 0;
+        int skippedImages = 0;
+        std::string message;
+    };
+
+    ImportReply lastImport;
 };
 } // namespace guitarfx::uiclient

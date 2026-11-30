@@ -26,6 +26,7 @@
 #include "ui/input/KeyRouter.h"
 #include "ui/widgets/Layout.h"
 #include "ui/effects/LayoutView.h"
+#include "uiclient/LayoutEditing.h"
 #include "ui/effects/MultibandPlot.h"
 #include "ui/effects/ResponsePlot.h"
 #include "ui/chain/EffectRows.h"
@@ -52,6 +53,7 @@
 #include "uiclient/PresetBrowse.h"
 #include "uiclient/PresetTrail.h"
 #include "uiclient/ScaleGuide.h"
+#include "uiclient/TonesBrowse.h"
 
 #include <chrono>
 #include <filesystem>
@@ -87,6 +89,7 @@ struct MenuItem
     std::string subtitle;  // a second, muted line under the label (a drop-down's description)
     bool disabled = false; // listed, greyed and not chosen (a drop-down's mode that cannot be had)
     bool note = false;     // a drop-down's closing remark: `label` wrapped, muted, over a rule
+    std::string tooltip;   // a drop-down row's tooltip (the web UI's title)
 };
 
 /// What a dialog holds, for Shell::ShowDialog: the web UI's modal, with its title and a close
@@ -148,6 +151,8 @@ class ProgressionTabView;
 class NodeCard;               // NodeCard.h
 struct ResourceBrowserMemory; // ResourceBrowser.cpp
 class Connector;              // ChainWires.h
+struct LayoutEditorState;     // LayoutEditor.h
+class LayoutEditorCanvas;     // LayoutEditor.h
 
 namespace chain
 {
@@ -280,15 +285,8 @@ class Shell
     /// page (Tones, Jam, Pads). `height` 0 takes what its column gives it.
     Ptr EmptyState(const std::string& title, const std::string& hint, float height = 0.0f);
 
-    /// The row under the split stage's chain that holds its round add button.
-    [[nodiscard]] float AddRowHeight() const
-    {
-        // Touch sizes in a compact split: the + is in the scene row (AddInSceneRow), so no row.
-        return AddInSceneRow() ? 0.0f : metrics::Touch() ? 46.0f : 30.0f;
-    }
-
     /// The compact split with touch sizes puts the chain's + at the end of the scene row, hit
-    /// over 44 px, as the web UI does, and gives the chain the row it had.
+    /// over 44 px, as the web UI does, instead of floating it over the chain's bottom right.
     [[nodiscard]] bool AddInSceneRow() const
     {
         return metrics::Touch() && mSplit && !mWide;
@@ -484,6 +482,10 @@ class Shell
     void OpenEffectPresets();
     /// An enum's flyout (EnumPicker.cpp): search, its groups as tiles, its choices; hung from `anchor`.
     void OpenEnumPicker(const std::string& nodeId, const guitarfx::uiclient::EffectParamInfo& info, el::rect anchor);
+    /// The same flyout for any value: `onChoose` gets the label chosen. `overOverlay`: it opens over
+    /// a flyout already up, as a drop-down list does, and only it closes.
+    void OpenEnumChooser(const guitarfx::uiclient::EffectParamInfo& info, el::rect anchor, double value,
+                         std::function<void(std::size_t index)> onChoose, bool overOverlay);
     [[nodiscard]] Ptr BuildResourceSlot(const guitarfx::GraphNode& node, const std::string& resourceType,
                                         int resourceIndex, const std::string& label, bool optional,
                                         bool stacked = false, bool allowBrowse = true);
@@ -505,23 +507,88 @@ class Shell
     [[nodiscard]] Ptr BuildEffectLayout(const guitarfx::GraphNode& node, const guitarfx::uiclient::EffectLayout& layout,
                                         float width, float availableHeight, Ptr defaultControls,
                                         el::extent controlsSize, float& height, float controlsFit = 1.0f);
-    /// The header's chooser between the standard controls and the layouts the effect can wear,
-    /// or null when it has none to choose; `width` is what it takes.
+    // LayoutPicker.cpp: choosing between the standard controls and the effect's layouts.
+    /// The header's split toggle (signalPath/layoutSwitch.ts): the standard controls in one tap
+    /// on its left half, the layout picker from its right; whichever is showing is lit. Null when
+    /// the effect has no layouts to choose; `width` is what it takes.
     [[nodiscard]] Ptr BuildLayoutChooser(const guitarfx::GraphNode& node, bool usingLayout, float& width);
 
-    /// The web's Effect layout picker (layoutPicker.ts): the layout, how widely it sticks (this
-    /// effect, this preset, or a make or model keyword), and the rules saved for the effect.
+    /// The web's Effect layout picker (layoutPicker.ts), a popover under the toggle: the layout,
+    /// how widely it sticks (this effect, this preset, or a make or model keyword), and the rules
+    /// saved for the effect.
     struct LayoutPickerDraft
     {
         std::string nodeId;
+        el::rect anchor; // the toggle it hangs from
         bool rulesTab = false;
         std::string layoutId; // empty: the one in use
         std::string scope = "effectType";
         std::string keyword;
         bool keywordTyped = false; // the keyword was chosen, so a reopen keeps it
+        bool listOpen = false;     // the custom layouts' list is dropped down
     };
 
     void OpenLayoutPicker(LayoutPickerDraft draft);
+
+    // EffectLayoutPage.cpp: what a layout's controls do on `nodeId`, and its model and IR slot
+    // rows (called while the layout is built: the node is held by reference).
+    [[nodiscard]] LayoutActions LayoutActionsFor(const std::string& nodeId);
+    [[nodiscard]] std::function<Ptr(const guitarfx::uiclient::LayoutResourceSlot&, const std::string&, float)>
+    LayoutSlotRows(const guitarfx::GraphNode& node);
+
+    // LayoutEditor*.cpp: the layout designer (layoutDesigner.ts), over the whole window.
+    enum class LayoutEditorStart
+    {
+        Edit,      // the layout itself; a factory layout as a copy of the user's own
+        Duplicate, // a copy of it, as a new layout
+        New,       // a new layout of the effect's controls
+    };
+    void OpenLayoutEditor(const std::string& nodeId, LayoutEditorStart start, const std::string& layoutId = {});
+    /// `ask`: unsaved changes are kept unless the user says to discard them.
+    void CloseLayoutEditor(bool ask);
+    /// Per tick: the engine's answers, and the parts an edit left to build again.
+    void SyncLayoutEditor();
+    bool LayoutEditorKey(const el::key_info& k);
+    void RebuildLayoutEditorCanvas();
+    [[nodiscard]] Ptr BuildLayoutEditorToolbar();
+    [[nodiscard]] Ptr BuildLayoutEditorStatus();
+    /// One edit of the draft: `edit` changes it and says whether it did. Recorded for undo under
+    /// `key` (an edit with the key of the last within a second joins its step); `structural`: the
+    /// panel is built again (an element added or gone), else it keeps its fields as typed in.
+    void EditLayoutDraft(const std::string& key, const std::function<bool(nlohmann::json&)>& edit,
+                         bool structural = false);
+    void SelectLayoutElement(const guitarfx::uiclient::layout_edit::Ref& ref);
+    void StepLayoutHistory(bool redo);
+    void SaveLayoutDraft();
+    void DeleteLayoutDraft();
+    void ResetLayoutDraft();
+    void DuplicateLayoutDraft();
+    void ExportLayoutDraft();
+    void ImportLayoutDraft();
+    void SetLayoutEditorZoom(double zoom, bool fitted = false);
+    void CopyLayoutElement(bool cut);
+    void PasteLayoutElement();
+    void DuplicateLayoutElement();
+    void DeleteLayoutElement();
+    void AlignLayoutElement(guitarfx::uiclient::layout_edit::AlignEdge edge);
+    void OpenLayoutElementMenu(const guitarfx::uiclient::layout_edit::Ref& ref, el::point at);
+    /// A small picture of the layout for the library's lists, as a PNG data URL ("" if it cannot).
+    [[nodiscard]] std::string LayoutThumbnail(const nlohmann::json& layout);
+    // LayoutEditorPanel.cpp, LayoutEditorMediaPanel.cpp, LayoutEditorImagePicker.cpp, LayoutEditorSizePreview.cpp
+    [[nodiscard]] Ptr BuildLayoutEditorPanel();
+    void OpenLayoutAddMenu(el::rect anchor);
+    void AddLayoutControls(bool all, const std::string& key = {});
+    void OpenLayoutImagePicker(const std::string& title, const std::string& purpose, const std::string& currentImageId,
+                               std::function<void(const std::string& imageId)> onPick, bool allowClear = true);
+    void BrowseLayoutImageFor(const std::string& purpose, std::function<void(const std::string& imageId)> onPick);
+    [[nodiscard]] Ptr BuildLayoutImagePickerRow(const std::string& label, const std::string& purpose,
+                                                const std::string& currentImageId,
+                                                std::function<void(const std::string& imageId)> onPick,
+                                                bool allowClear = true);
+    void BuildLayoutCanvasMediaSections(std::vector<Ptr>& rows);
+    void BuildLayoutControlMediaSections(const nlohmann::json& control, std::vector<Ptr>& rows);
+    void OpenLayoutSizePreview();
+    void CloseLayoutSizePreview();
 
     // EqPlot.cpp: the EQ curves, in the effect editor and the Global EQ dialog.
     struct EqPlotSource
@@ -589,6 +656,8 @@ class Shell
     /// One row per parameter: label | knob, switch or picker | value; the rows follow the values.
     [[nodiscard]] Ptr BuildFlyoutParamRows(const std::vector<guitarfx::uiclient::EffectParamInfo>& params,
                                            const FlyoutBinding& binding);
+    /// The rows' height: 38 each, a picker's 46.
+    [[nodiscard]] static float FlyoutParamRowsHeight(const std::vector<guitarfx::uiclient::EffectParamInfo>& params);
     [[nodiscard]] GateLearnTarget NodeGateLearnTarget(const guitarfx::GraphNode& node);
     [[nodiscard]] GateLearnTarget MultibandGateLearnTarget(const guitarfx::GraphNode& node);
     void OpenGlobalGate(el::rect anchor);
@@ -596,8 +665,21 @@ class Shell
     // InputLevelling.cpp: input levelling (the web UI's settings/inputCalibration.ts): the button
     // under the input meter, its flyout of profiles, and the training dialog.
     [[nodiscard]] Ptr BuildInputLevellingButton();
-    void OpenInputLevelling(el::rect anchor);
+    /// `pickupTab`: on its Pickup Match tab, where the feature flag shows one (PickupMatchTab.cpp).
+    void OpenInputLevelling(el::rect anchor, bool pickupTab = false);
     void OpenInputLevellingTraining();
+    // PickupMatchTab.cpp: the global chain's Pickup Match (the web UI's pickupMatchGlobal.ts): its
+    // tab in the input levelling flyout, with My Guitars, and the control bar's indicator.
+    /// The flyout's Levelling | Pickup Match strip, or null while the feature flag is off.
+    [[nodiscard]] Ptr BuildInputLevellingTabs(el::rect anchor, bool pickupTab);
+    void OpenPickupMatchFlyout(el::rect anchor);
+    /// The indicator beside IN: the target pickup's picture while Pickup Match is on.
+    [[nodiscard]] Ptr BuildPickupMatchIndicator();
+    /// The global chain, the settings or the saved guitars changed: switches Pickup Match off while
+    /// its flag is off, and brings an open tab up to date (rebuilt only when its layout changed).
+    void SyncPickupMatch();
+    struct PickupMatchFlyout;
+    std::shared_ptr<PickupMatchFlyout> mPickupFlyout; // the tab while it is open
     // DevicePage.cpp: the standalone app's audio and MIDI devices, at the top of Settings (the web
     // UI's settings/audioDevice.ts). SyncDevicePage runs every tick: the level lease, and a redraw
     // when a new device snapshot arrives. The meter is bound (mLive).
@@ -664,14 +746,28 @@ class Shell
     /// Pickup Match's design blocks (EqPlot.cpp): one per side set to Custom Design, its design
     /// controls made by `makeCell`, its summary from the curve's reply, and the note. Null when
     /// neither side is custom; `height` is what they take `width` wide.
+    /// `makeRows`: the design controls as a flyout's rows (the input flyout's tab) in place of
+    /// cells in their group's box; it gives their height. `overlay`: the flyout's, whose curve
+    /// replies describe its own node.
+    using PickupDesignRowMaker =
+        std::function<Ptr(const std::vector<guitarfx::uiclient::EffectParamInfo>& params, float& height)>;
     [[nodiscard]] Ptr BuildPickupDesignBlocks(const guitarfx::GraphNode& node, float width,
-                                              const ParamCellMaker& makeCell, float& height);
-    void NotePickupDesigns(const std::map<std::string, double>& summary);
+                                              const ParamCellMaker& makeCell, float& height,
+                                              const PickupDesignRowMaker& makeRows = nullptr, bool overlay = false);
+    void NotePickupDesigns(const std::map<std::string, double>& summary, bool overlay = false);
     /// A Pickup Match parameter its design blocks show, so the knob groups leave it out.
     [[nodiscard]] static bool IsPickupDesignParam(const std::string& key);
-    std::map<std::string, std::string> mPickupDesignText; // each side's summary, for mPickupDesignNodeId
-    std::string mPickupDesignNodeId;
-    std::vector<std::weak_ptr<el::element>> mPickupDesignPills;
+
+    /// What the design blocks show of a node: each side's summary, and the pills drawing it.
+    struct PickupDesignView
+    {
+        std::map<std::string, std::string> text;
+        std::string nodeId;
+        std::vector<std::weak_ptr<el::element>> pills;
+    };
+
+    PickupDesignView mPickupDesign;        // the effect page's
+    PickupDesignView mOverlayPickupDesign; // the input flyout's Pickup Match tab
     /// The graphic EQ's sliders over its curve (GraphicEq.cpp), `width` wide; `height` is what it takes.
     [[nodiscard]] Ptr BuildGraphicEq(const guitarfx::GraphNode& node, float width, float& height);
     /// The width the graphic EQ's bands stand in one row at their narrowest.
@@ -760,8 +856,30 @@ class Shell
     /// Puts a preset (`presetId`, else the one playing) on a pad of the active setlist, asking
     /// before it replaces another.
     void AssignSetlistPad(int index, const std::string& presetId = {});
-    void ClearSetlistPad(int index);
+    /// Empties a pad, asking first unless `confirm` is false (the setlist builder's ×).
+    void ClearSetlistPad(int index, bool confirm = true);
+    /// Pad `from` dragged onto pad `to` in the setlist builder: moved there in the setlist's order
+    /// onto a pad with a preset, put there (the one it left emptied) onto an empty one.
+    void MoveSetlistPad(int from, int to);
+    /// Add bank: the next setlist, opened in the bank editor once the engine has made it.
+    void AddSetlistBank();
+    /// The bank strip (the bank before, this one or its editor, the bank after); `compact` for the
+    /// setlist builder's column (TonesSetlist.cpp).
+    [[nodiscard]] Ptr BuildSetlistBankStrip(bool compact);
+    /// The active setlist's pads, `columns` across; the `builder`'s show every slot, take dragged
+    /// pads and clear with a × (TonesSetlist.cpp).
+    [[nodiscard]] Ptr BuildSetlistPadGrid(bool builder, int columns);
     void LeavePads(); // the pads give way to the editor: refill it, and unlight the footer's pads button
+
+    // EffectPadsView.cpp: the pads' Effects mode (behind the Effects Performance Pads feature)
+    /// The Active preset card, the effect pads `columns` across, and the assignment panel.
+    [[nodiscard]] Ptr BuildEffectPadsBody(int columns, bool short_);
+    void PressEffectPad(int padIndex);
+    void AssignEffectPad();
+    void ClearEffectPad();
+    /// The Setlist / Effects switch; Effects shows only while the feature is on, which it also
+    /// reads for turning off (the mode goes back to Setlist then, as the web UI's does).
+    [[nodiscard]] Ptr BuildPadModeSwitch();
 
     // PresetsPage.cpp
     Ptr BuildPresetListContent();
@@ -826,6 +944,13 @@ class Shell
     // down the side (tonesPanel/localPresets.ts).
     Ptr BuildTonesLocal();
     [[nodiscard]] std::string TonesLocalSignature() const;
+    // TonesSetlist.cpp: the setlist builder down the right of Your Presets.
+    [[nodiscard]] bool TonesSetlistShown() const;
+    /// The Tones tab's setlist builder, the given width across (TonesSetlist.cpp).
+    [[nodiscard]] Ptr BuildTonesSetlist(float width);
+    [[nodiscard]] std::string TonesSetlistSignature() const;
+    /// A card dropped on the builder but not on a pad: onto the first empty pad.
+    void AddPresetToSetlistBank(const std::string& presetId);
     void RefillTonesLocalGrid();
     // TonesTone3000.cpp: the Tone 3000 browser (tone3000Browser.ts, tones-tone3000.html).
     Ptr BuildTonesTone3000();
@@ -835,8 +960,29 @@ class Shell
     void BrowseTone3000(int page, bool refresh);
     /// Imports every model of a tone into the library (the card's Import).
     void ImportTone3000Tone(const guitarfx::uiclient::tone3000::Tone& tone);
-    /// The tone's details and its models, with Select All / None and Import Selected.
-    void OpenTone3000Details(const guitarfx::uiclient::tone3000::Tone& tone);
+    /// Discover, Search or Favourites; the same one again closes a tone page open over it.
+    void SetTone3000Mode(guitarfx::uiclient::Tone3000Mode mode);
+    /// Search kept to one creator's tones (Discover's creators, a tone page's "See all").
+    void BrowseTone3000Creator(const std::string& username, const std::string& label);
+    /// Search sorted by trending, from Discover's hot list.
+    void BrowseTone3000Trending();
+    /// A search from a tone page's tag, gear or Similar row, kept to the gear's category.
+    void SearchTone3000For(const std::string& query, const std::string& gear);
+    // TonesDiscover.cpp: Discover (tone3000Discover.ts): the trending hero and hot list, a
+    // suggestion, the top creators. Fetched only when what it has is over an hour old.
+    [[nodiscard]] Ptr BuildTone3000Discover(float width);
+    void LoadTone3000Discover(bool refresh);
+    /// Where a tone stands on this week's hot list (1 to 10), or 0.
+    [[nodiscard]] int Tone3000HotListRank(const std::string& toneId) const;
+    // TonesTonePage.cpp: a tone as a page of its own (tone3000TonePage.ts), over the list it was
+    // opened from; Back steps down the pages to it.
+    [[nodiscard]] Ptr BuildTone3000TonePage(float width);
+    void OpenTone3000TonePage(const guitarfx::uiclient::tone3000::Tone& tone);
+    void Tone3000TonePageBack();
+    [[nodiscard]] bool HasTone3000TonePage() const;
+    void CloseTone3000TonePages();
+    void ImportTone3000PageSelection();
+    void LoadTone3000PageRow(bool similar);
     // SectionNav.cpp
     [[nodiscard]] Ptr WithSectionNav(SectionNav nav, Ptr content);
     /// Says where publishing is (Soundshed Guitar), with a way to My Content.
@@ -888,6 +1034,9 @@ class Shell
     void AddPracticeLinkInline();
     /// An audio file dropped on the Practice Tool loads as its track.
     bool DropPracticeTrack(const std::vector<std::string>& paths);
+    /// A file dragged over the window (`leaving`: gone, or dropped): lights the Practice Tool's
+    /// waveform while it is a track it would take.
+    void TrackPracticeDrop(const std::vector<std::string>& paths, bool leaving);
     [[nodiscard]] Ptr BuildBackingTracks(float width);
     // ScaleGuidePage.cpp: the Scales section, the Scale Guide drawn from the engine's view model
     // with the web UI's own settings (uiclient/ScaleGuide.h), and its LISTEN.
@@ -974,6 +1123,7 @@ class Shell
     Ptr mJamSearchElement;
     std::weak_ptr<el::port_base> mJamScroll; // where the open section is scrolled to
     std::unique_ptr<guitarfx::uiclient::PracticeTool> mPractice;
+    bool mPracticeDragOver = false; // a track held over the Practice Tool (TrackPracticeDrop)
     // The Practice Tool's fields, kept over the section's rebuilds as the web's inputs are.
     std::shared_ptr<el::basic_input_box> mPracticeNameBox, mPracticeLoopName, mPracticeLoopStart, mPracticeLoopEnd,
         mPracticeLinkTitle, mPracticeLinkUrl;
@@ -1001,9 +1151,10 @@ class Shell
     /// A library row's menu: details, rename, recategorise, copy the path, delete.
     void OpenLibraryResourceMenu(const std::string& resourceType, const std::string& resourceId, el::rect anchor);
     /// A library row's details under it (libraryDetails.ts): its Tone3000 card, a way to its
-    /// tone (`onOpenTone`, when given), its description, id, file, tags and metadata.
+    /// tone (`onOpenTone`, when given), Find on Tone3000 (`redraw` draws the panel again as its
+    /// lookup starts and ends), its description, id, file, tags and metadata.
     [[nodiscard]] Ptr LibraryDetailsPanel(const std::string& resourceType, const std::string& resourceId, float width,
-                                          std::function<void()> onOpenTone);
+                                          std::function<void()> onOpenTone, std::function<void()> redraw = {});
     /// A library entry's name, category and tags (the web UI's row edit dialog).
     void EditLibraryResource(const std::string& resourceType, const std::string& resourceId, el::rect anchor);
     /// The Edit resource popover over `anchor`: name, category (an IR's offering cab and reverb) and
@@ -1168,7 +1319,8 @@ class Shell
     void SaveLooperWithPrompt();
 
     void OpenConfirm(const std::string& title, const std::string& detail, const std::string& confirmLabel,
-                     std::function<void()> onYes);
+                     std::function<void()> onYes, const std::string& cancelLabel = "Cancel",
+                     std::function<void()> onNo = {});
     /// Adds the chosen effect after `afterNodeId`, or, with `replaceNodeId`, puts it in that
     /// node's place.
     /// From a cable's + (`plus`), the small Add Effect flyout there, as the web UI's
@@ -1199,6 +1351,9 @@ class Shell
     void EditActivePreset();
     /// Imports a preset archive: `path`, or one the user picks when it is empty (Menus.cpp).
     void ImportPresetArchive(const std::string& path);
+    /// A preset archive dropped on the window: imported, or opened as a session-only library
+    /// (Menus.cpp).
+    void OfferPresetArchiveDrop(const std::string& path);
 
     // Menus.cpp
     void OpenPresetMenu(std::optional<el::rect> anchor = std::nullopt);
@@ -1340,6 +1495,7 @@ class Shell
     double mHistoryCommitAt = 0.0;    // when to compare the chain again, 0 for no pending edit
     double mHistorySettleUntil = 0.0; // the engine's echo of a restore is not a new edit until then
     std::string mSelectedNode;
+    std::string mSelectionPresetId; // the preset mSelectedNode was chosen in; a new one re-picks it
     bool mShowAdvanced = false;
     std::string mShowAdvancedFor; // the node the tab was picked on: each other node opens on Main
     bool mShowIrList = false;     // the IR Cabinet's list between its slots, for every cabinet
@@ -1359,6 +1515,8 @@ class Shell
     Ptr mSearchElement;
     SlotPtr mPresetListSlot;
     SlotPtr mChooserSlot; // the preset chooser's content, rebuilt as the library changes
+    // The playing preset's card and the chosen folder's row, last built: scrolled into view as it opens.
+    std::weak_ptr<el::element> mChooserActiveCard, mChooserActiveFolder;
     bool mChooserOpen = false;
     bool mChooserSetlistsOpen = false;                    // its Setlists section unfolded
     std::string mLoadingPresetId;                         // the card clicked, dimmed until it is the one playing
@@ -1371,6 +1529,8 @@ class Shell
     std::optional<std::string> mPadsEditAfterCreate;   // Add bank: edit the new one, not this one, once made
     std::shared_ptr<el::basic_input_box> mPadsNameBox; // the bank editor's name, kept across rebuilds
     Ptr mPadsNameElement;
+    guitarfx::uiclient::EffectPadDraft mPadsDraft; // the Effects mode's assignment panel: pad, type, node
+    std::optional<bool> mPadsEffectsFeature;       // the feature as last seen, to notice it turned off
 
     std::string mEffectSignature;
     std::string mSceneSignature;
@@ -1387,6 +1547,11 @@ class Shell
     float mZoomStored = 1.0f;
     Ptr mToast;
     Ptr mFilePickerLayer; // over everything: a dialog may be what asked for the file
+    // The layout designer, while it is open (LayoutEditor.cpp): over the page, under dialogs.
+    std::shared_ptr<LayoutEditorState> mLayoutEditor;
+    std::shared_ptr<LayoutEditorCanvas> mLayoutCanvas;
+    Ptr mLayoutEditorLayer;
+    SlotPtr mLayoutToolbarSlot, mLayoutPanelSlot, mLayoutStatusSlot;
     std::shared_ptr<FilePickerState> mFilePicker;
     std::filesystem::path mLastPickedFolder; // where the next picker opens
     std::shared_ptr<bool> mAlive = std::make_shared<bool>(true);

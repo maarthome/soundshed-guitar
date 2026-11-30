@@ -1,15 +1,18 @@
 // InputLevelling.cpp - input levelling (the web UI's settings/inputCalibration.ts): the flyout
 // under the input meter, with the profiles (choose one, or none; delete one) and Train, and the
 // training dialog, which shows the raw input's live and captured peaks and the trim saving
-// would apply, and saves a profile under a name.
+// would apply, and saves a profile under a name. With the Pickup Match feature on, the flyout
+// has a second tab, Pickup Match's (PickupMatchTab.cpp).
 //
 // The engine owns all of it (PluginControllerInputLevelling.cpp): the profiles, the peak hold on
 // the raw input and the trim maths. This only draws what it reports and sends commands.
 
 #include "ui/dialogs/DialogChrome.h"
 #include "ui/shell/Shell.h"
+#include "ui/widgets/TextArea.h"
 
 #include "uiclient/InputLevelling.h"
+#include "uiclient/PickupMatch.h"
 
 #include <algorithm>
 #include <memory>
@@ -134,8 +137,14 @@ Ptr Shell::BuildInputLevellingButton()
     return button;
 }
 
-void Shell::OpenInputLevelling(el::rect anchor)
+void Shell::OpenInputLevelling(el::rect anchor, bool pickupTab)
 {
+    if (pickupTab && guitarfx::uiclient::pickup_match::TabShown(mState))
+    {
+        OpenPickupMatchFlyout(anchor);
+        return;
+    }
+
     auto body = MakeSlot();
     auto rebuild = std::make_shared<std::function<void()>>();
     *rebuild = [this, body] {
@@ -202,8 +211,19 @@ void Shell::OpenInputLevelling(el::rect anchor)
 
     const auto& levelling = mState.inputLevelling;
     const float rowCount = static_cast<float>(levelling.profiles.size() + 2);
-    const float height = std::min(16.0f + 6.0f + rowCount * kLevellingRowHeight + 6.0f + 20.0f, ViewSize().y - 40.0f);
-    ShowPopover(Pad(12, 10, 12, 10, VScroll(body)), anchor, std::min(430.0f, ViewSize().x - 24.0f), height);
+    // The tab strip over the profiles while the Pickup Match feature shows its tab.
+    auto tabs = BuildInputLevellingTabs(anchor, false);
+    const float tabsHeight = tabs ? 26.0f + 4.0f : 0.0f;
+    const float height =
+        std::min(tabsHeight + 16.0f + 6.0f + rowCount * kLevellingRowHeight + 6.0f + 20.0f, ViewSize().y - 40.0f);
+    Ptr content = VScroll(body);
+
+    if (tabs)
+    {
+        content = Col({FixedHeight(26, tabs), VGap(4), content});
+    }
+
+    ShowPopover(Pad(12, 10, 12, 10, content), anchor, std::min(430.0f, ViewSize().x - 24.0f), height);
 
     // After ShowPopover, which ends what an earlier panel listened to. A change from anywhere
     // (another editor, a sync) redraws the list; drawn on the next turn, never under a click.
@@ -215,6 +235,22 @@ void Shell::OpenInputLevelling(el::rect anchor)
             }
         });
     }));
+    // The Pickup Match feature switched on or off: the tab strip comes or goes.
+    const auto layer = std::weak_ptr<el::element>(mOverlay);
+    mInstrumentSubs.push_back(
+        mSession.Client().Subscribe(Topic::Session, [this, anchor, layer, strip = tabs != nullptr] {
+            if (guitarfx::uiclient::pickup_match::TabShown(mState) == strip)
+            {
+                return;
+            }
+
+            mSession.View().post([this, anchor, layer, alive = mAlive] {
+                if (*alive && mOverlay != nullptr && mOverlay == layer.lock())
+                {
+                    OpenInputLevelling(anchor);
+                }
+            });
+        }));
 }
 
 void Shell::OpenInputLevellingTraining()
@@ -263,9 +299,15 @@ void Shell::OpenInputLevellingTraining()
     };
 
     auto [nameElement, nameBox] = el::input_box("Guitar X, Interface Gain at 0", Font(Weight::Regular), 1.0f);
-    auto [descriptionElement, descriptionBox] =
-        el::input_box("Single coils, bridge pickup, interface knob at 12 o'clock", Font(Weight::Regular), 1.0f);
-    std::shared_ptr<el::basic_input_box> name = nameBox, description = descriptionBox;
+    // The description is three rows (a textarea, rows=3, maxlength=200), and Enter starts a new line in it.
+    auto description = std::make_shared<TextArea>(std::string_view{}, Font(Weight::Regular),
+                                                  "Single coils, bridge pickup, interface knob at 12 o'clock", 200);
+    const auto descriptionPad = Font(Weight::Regular)._size * 0.3f; // the name field's inset
+    auto descriptionElement = el::share(el::layer(
+        el::hold(VScroll(el::share(el::margin(el::rect{descriptionPad, descriptionPad, descriptionPad, descriptionPad},
+                                              el::hold(description))))),
+        el::frame{}));
+    std::shared_ptr<el::basic_input_box> name = nameBox;
 
     auto submit = [this, name, description] {
         const auto text = Trimmed(name->get_utf8());
@@ -308,7 +350,7 @@ void Shell::OpenInputLevellingTraining()
                       !Trimmed(name->get_utf8()).empty());
         mSession.View().refresh();
     };
-    // The web's maxlength: 80 for the name, 200 for the description.
+    // The web's maxlength: 80 for the name (the description's 200 is its box's own cap).
     name->on_text = [sync, weak = std::weak_ptr<el::basic_input_box>(name)](std::string_view text) {
         if (text.size() > 80)
         {
@@ -320,21 +362,11 @@ void Shell::OpenInputLevellingTraining()
 
         sync();
     };
-    description->on_text = [weak = std::weak_ptr<el::basic_input_box>(description)](std::string_view text) {
-        if (text.size() > 200)
-        {
-            if (auto box = weak.lock())
-            {
-                box->set_text(Capped(std::string(text), 200));
-            }
-        }
-    };
     name->on_enter = [submit](std::string_view) {
         submit();
         return true;
     };
     name->on_escape = [this] { CloseOverlay(); };
-    description->on_escape = [this] { CloseOverlay(); };
 
     auto intro = std::make_shared<Paragraph>(
         mTheme,
@@ -354,11 +386,11 @@ void Shell::OpenInputLevellingTraining()
                              FixedHeight(18, label("Profile Name")), VGap(6),
                              FixedHeight(40, PadXY(0, 2, el::share(std::move(nameElement)))), VGap(10),
                              FixedHeight(18, label("Description")), VGap(6),
-                             FixedHeight(40, PadXY(0, 2, el::share(std::move(descriptionElement))))}),
+                             FixedHeight(64, PadXY(0, 2, descriptionElement))}),
                 .actions = {cancel, save},
                 .width = width,
                 .height = kDialogHeaderHeight + kDialogFooterHeight + 10.0f + introHeight + 18.0f + metricsHeight +
-                          18.0f + 60.0f + 18.0f + 24.0f + 40.0f + 10.0f + 24.0f + 40.0f});
+                          18.0f + 60.0f + 18.0f + 24.0f + 40.0f + 10.0f + 24.0f + 64.0f});
 
     mInstrumentSubs.push_back(mSession.Client().Subscribe(Topic::InputLevelling, sync));
     // Closed by Cancel, a save or a tap outside: training stops (after a save it already has).

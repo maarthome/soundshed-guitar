@@ -60,6 +60,18 @@ class Theme
         return Argb(T().accent);
     }
 
+    /// --color-accent-dark: the foot of an accent gradient and its edge.
+    [[nodiscard]] el::color AccentDark() const noexcept
+    {
+        return Argb(T().accentDark);
+    }
+
+    /// --color-accent-hover.
+    [[nodiscard]] el::color AccentHover() const noexcept
+    {
+        return Argb(T().accentHover);
+    }
+
     [[nodiscard]] el::color Background() const noexcept
     {
         return Argb(T().bgPrimary);
@@ -238,6 +250,18 @@ class Theme
     [[nodiscard]] el::color PresetFavorite() const noexcept
     {
         return Argb(T().presetFavorite);
+    }
+
+    /// Save with changes to keep, on a theme's own key (--preset-unsaved-ink and -border): the
+    /// legend and rim its web UI lights it in, the error red where the theme names none.
+    [[nodiscard]] el::color PresetUnsavedInk() const noexcept
+    {
+        return Argb(T().presetUnsavedInk);
+    }
+
+    [[nodiscard]] el::color PresetUnsavedBorder() const noexcept
+    {
+        return Argb(T().presetUnsavedBorder);
     }
 
     /// How the theme draws the effect editor's controls: a knob's face, pointer and picture, a

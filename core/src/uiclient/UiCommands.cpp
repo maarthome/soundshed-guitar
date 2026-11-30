@@ -3,10 +3,14 @@
  */
 
 #include "uiclient/UiCommands.h"
+#include "uiclient/PresetBrowse.h"
 #include "uiclient/VisualizerBackground.h"
 
 #include "dsp/FiniteCheck.h"
 #include "presets/PresetStorage.h"
+#include "util/Base64.h"
+#include "util/FileIO.h"
+#include "util/PathEncoding.h"
 
 #include <algorithm>
 #include <cmath>
@@ -782,6 +786,24 @@ void UiCommands::SaveEffectPreset(const std::string& nodeId, const std::string& 
                  {{"effectType", node->type}, {"nodeId", nodeId}, {"name", name}, {"parameters", parameters}});
 }
 
+void UiCommands::SaveEffectPreset(const std::string& effectType, const std::string& name,
+                                  const std::map<std::string, double>& parameters)
+{
+    if (effectType.empty() || name.empty())
+    {
+        return;
+    }
+
+    nlohmann::json values = nlohmann::json::object();
+
+    for (const auto& [key, value] : parameters)
+    {
+        values[key] = value;
+    }
+
+    mClient.Send("saveEffectPreset", {{"effectType", effectType}, {"name", name}, {"parameters", values}});
+}
+
 // ── Global chain and output ───────────────────────────────────────────────
 
 namespace
@@ -1173,6 +1195,92 @@ void UiCommands::OpenUrl(const std::string& url)
     mClient.Send("openUrl", {{"url", url}});
 }
 
+// ── Effect layouts ───────────────────────────────────────────────────────────
+
+void UiCommands::SaveEffectLayout(const std::string& effectType, const std::string& blendId,
+                                  const std::string& layoutId, const nlohmann::json& layout)
+{
+    mClient.Send("saveEffectLayout",
+                 {{"effectType", effectType}, {"blendId", blendId}, {"layoutId", layoutId}, {"layout", layout}});
+}
+
+void UiCommands::DeleteEffectLayout(const std::string& effectType, const std::string& blendId,
+                                    const std::string& layoutId)
+{
+    mClient.Send("deleteLayout", {{"effectType", effectType}, {"blendId", blendId}, {"layoutId", layoutId}});
+}
+
+void UiCommands::BrowseLayoutImage(const std::string& layoutId, const std::string& purpose, int layerIndex,
+                                   const std::string& paramKey, const std::string& pickerId)
+{
+    nlohmann::json payload = {
+        {"layoutId", layoutId}, {"purpose", purpose}, {"layerIndex", layerIndex}, {"paramKey", paramKey}};
+
+    if (!pickerId.empty())
+    {
+        payload["pickerId"] = pickerId;
+    }
+
+    mClient.Send("browseLayoutImage", std::move(payload));
+}
+
+void UiCommands::SetLayoutImageCategory(const std::string& imageId, const std::string& category)
+{
+    if (imageId.empty())
+    {
+        return;
+    }
+
+    auto& images = mClient.MutableState().layouts.images;
+
+    if (const auto it = images.find(imageId); it != images.end() && !it->second.factory)
+    {
+        it->second.category = category;
+        ++mClient.MutableState().layouts.revision;
+        mClient.Notify(Topic::EffectLayouts);
+    }
+
+    mClient.Send("setLayoutImageCategory", {{"imageId", imageId}, {"category", category}});
+}
+
+void UiCommands::SetLayoutImageCredit(const std::string& imageId, const std::string& license, const std::string& credit)
+{
+    if (imageId.empty())
+    {
+        return;
+    }
+
+    auto& images = mClient.MutableState().layouts.images;
+
+    if (const auto it = images.find(imageId); it != images.end() && !it->second.factory)
+    {
+        it->second.license = license;
+        it->second.credit = credit;
+        ++mClient.MutableState().layouts.revision;
+        mClient.Notify(Topic::EffectLayouts);
+    }
+
+    mClient.Send("setLayoutImageCredit", {{"imageId", imageId}, {"license", license}, {"credit", credit}});
+}
+
+void UiCommands::ExportEffectLayout(const nlohmann::json& layout, const std::string& fileName)
+{
+    mClient.Send("exportEffectLayout", {{"layout", layout}, {"fileName", fileName}});
+}
+
+void UiCommands::ImportEffectLayout(const std::string& layoutId, const std::string& effectType,
+                                    const std::string& blendId)
+{
+    nlohmann::json payload = {{"layoutId", layoutId}, {"effectType", effectType}};
+
+    if (!blendId.empty())
+    {
+        payload["blendId"] = blendId;
+    }
+
+    mClient.Send("importEffectLayout", std::move(payload));
+}
+
 // ── Tone sharing ─────────────────────────────────────────────────────────────
 
 void UiCommands::InstallPresetArchives(const nlohmann::json& entry, const std::string& folder, nlohmann::json archives)
@@ -1219,6 +1327,44 @@ void UiCommands::ExportPresetArchive(const std::vector<std::string>& presetIds, 
     }
 
     mClient.Send("exportPresetArchive", std::move(payload));
+}
+
+bool UiCommands::StartPresetArchiveSession(const std::string& path)
+{
+    // The engine takes the archive's bytes, as the web UI's drop sends them (archive.ts).
+    const auto file = util::PathFromUtf8(path);
+    const auto bytes = util::ReadFileBytes(file);
+
+    if (bytes.empty())
+    {
+        return false;
+    }
+
+    mClient.Send("startPresetArchiveSession",
+                 {{"fileName", util::PathToUtf8(file.filename())}, {"data", util::EncodeBase64(bytes)}});
+    return true;
+}
+
+void UiCommands::EndPresetArchiveSession()
+{
+    mClient.Send("endPresetArchiveSession");
+}
+
+void UiCommands::ExportPresetArchiveSession()
+{
+    const auto& state = mClient.State();
+    std::vector<std::string> ids;
+
+    for (const auto& preset : state.presetList)
+    {
+        ids.push_back(preset.id);
+    }
+
+    // The engine takes an archive suffix (.soundshed.presets, .zip) off the name itself.
+    const std::string name = state.presetArchiveSession && !state.presetArchiveSession->archiveName.empty()
+                                 ? state.presetArchiveSession->archiveName
+                                 : std::string("Preset-Archive-Session");
+    ExportPresetArchive(ids, name, kPresetFolderAll, true);
 }
 
 void UiCommands::DeleteInstalledPresetArchive(const std::string& entryId)
