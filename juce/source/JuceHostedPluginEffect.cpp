@@ -833,7 +833,7 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
 {
   public:
     HostedPluginEditorWindow(const juce::String& title, juce::AudioProcessorEditor* editor,
-                             std::function<void()> onClose)
+                             std::function<void()> onClose, const juce::String& formatName = {})
         : DocumentWindow(title,
                          juce::Desktop::getInstance().getDefaultLookAndFeel().findColour(
                              juce::ResizableWindow::backgroundColourId),
@@ -842,18 +842,30 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
     {
         setUsingNativeTitleBar(true);
         setContentOwned(editor, true);
-        const int rawWidth = getWidth() > 0 ? getWidth() : 360;
-        const int rawHeight = getHeight() > 0 ? getHeight() : 220;
-        const auto displayArea =
-            juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()
-                ? juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.toNearestInt()
-                : juce::Rectangle<int>{0, 0, 1920, 1080};
-        const int clampedWidth = std::min(rawWidth, std::max(360, displayArea.getWidth() - 40));
-        const int clampedHeight = std::min(rawHeight, std::max(220, displayArea.getHeight() - 40));
-        centreWithSize(clampedWidth, clampedHeight);
         setResizable(editor != nullptr && editor->isResizable(), true);
+        // my_gui: zoom the plugin's own interface to the screen, keeping its proportions, so it
+        // never runs past the screen in width or height (the Pi's 800x480 screen).
+        if (editor != nullptr)
+        {
+            ZoomEditorToScreen(*editor, formatName);
+        }
+        FitToScreen();
         setVisible(true);
         toFront(true);
+
+        // A plugin answers a new scale with a new size of its own, a little later.
+        juce::Component::SafePointer<HostedPluginEditorWindow> safeThis(this);
+        for (const int delayMs : {250, 800})
+        {
+            juce::Timer::callAfterDelay(delayMs,
+                                        [safeThis]
+                                        {
+                                            if (safeThis != nullptr)
+                                            {
+                                                safeThis->FitToScreen();
+                                            }
+                                        });
+        }
     }
 
     void closeButtonPressed() override
@@ -873,6 +885,62 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
     }
 
   private:
+    // The screen area a plugin window may use: the display, less a margin and its title bar.
+    static juce::Rectangle<int> UsableArea()
+    {
+        const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int>{0, 0, 1920, 1080};
+        constexpr int kMargin = 4;
+        constexpr int kTitleBar = 32;
+        return area.withTrimmedTop(kTitleBar).reduced(kMargin);
+    }
+
+    // Scales the plugin's interface so it fills the usable area as far as its proportions allow,
+    // between a quarter and twice its own size. LV2 and VST3 interfaces are told the scale and
+    // redraw at it (when they support scaling); Soundshed's generic editor is a JUCE component,
+    // which JUCE scales itself. An interface that cannot scale but can be resized is resized.
+    static void ZoomEditorToScreen(juce::AudioProcessorEditor& editor, const juce::String& formatName)
+    {
+        const int width = editor.getWidth();
+        const int height = editor.getHeight();
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+        const auto area = UsableArea();
+        const float scale = juce::jlimit(0.25f, 2.0f,
+                                         std::min(static_cast<float>(area.getWidth()) / static_cast<float>(width),
+                                                  static_cast<float>(area.getHeight()) / static_cast<float>(height)));
+        if (std::abs(scale - 1.0f) < 0.02f)
+        {
+            return;
+        }
+
+        const bool isGeneric = dynamic_cast<juce::GenericAudioProcessorEditor*>(&editor) != nullptr;
+        const bool hostCanScale = isGeneric || formatName.equalsIgnoreCase("LV2") || formatName.equalsIgnoreCase("VST3");
+        if (hostCanScale)
+        {
+            editor.setScaleFactor(scale);
+        }
+
+        // An interface that did not take the scale but may be resized gets the zoomed size.
+        if (editor.isResizable() && editor.getWidth() == width && editor.getHeight() == height && !isGeneric)
+        {
+            editor.setSize(juce::roundToInt(static_cast<float>(width) * scale),
+                           juce::roundToInt(static_cast<float>(height) * scale));
+        }
+    }
+
+    // Keeps the window inside the usable area and centred in it; a plugin that is still too big
+    // (it could not scale) is cut off at the edges rather than running past the screen.
+    void FitToScreen()
+    {
+        const auto area = UsableArea();
+        const int width = std::min(std::max(getWidth(), 120), area.getWidth());
+        const int height = std::min(std::max(getHeight(), 80), area.getHeight());
+        setBounds(juce::Rectangle<int>(width, height).withCentre(area.getCentre()));
+    }
+
     std::function<void()> mOnClose;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(HostedPluginEditorWindow)
@@ -2494,7 +2562,8 @@ void JuceHostedPluginEffect::OpenPluginEditor()
             }
 
             const auto title = mPluginDescription.name.isNotEmpty() ? mPluginDescription.name : mPlugin->getName();
-            mEditorWindow = std::make_unique<HostedPluginEditorWindow>(title, editor, MakeEditorClosedCallback());
+            mEditorWindow = std::make_unique<HostedPluginEditorWindow>(title, editor, MakeEditorClosedCallback(),
+                                                                      mPluginDescription.pluginFormatName);
             sActiveHostedPluginEditorOwner = this;
         }
         catch (const std::exception& ex)
