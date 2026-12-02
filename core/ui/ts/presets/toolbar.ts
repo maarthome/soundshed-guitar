@@ -47,6 +47,37 @@ export function isActivePresetNewDraft(): boolean {
 }
 
 // Update preset action button states
+/**
+ * The unsaved-changes state the status shows. The UI flags a preset unsaved as soon as a value
+ * is sent, and the engine re-checks against the saved preset a moment later and may clear it,
+ * so the flag can flip on and off while a value is edited. The status follows it only once it
+ * has held for DIRTY_SETTLE_MS (my_gui), so it does not flicker.
+ */
+const DIRTY_SETTLE_MS = 500;
+let shownDirty = false;
+let dirtySettleTimer: number | null = null;
+
+function settledPresetDirty(): boolean {
+  const actual = Boolean(uiState.presetDirty);
+  if (actual === shownDirty) {
+    if (dirtySettleTimer !== null) {
+      window.clearTimeout(dirtySettleTimer);
+      dirtySettleTimer = null;
+    }
+    return shownDirty;
+  }
+  if (dirtySettleTimer === null) {
+    dirtySettleTimer = window.setTimeout(() => {
+      dirtySettleTimer = null;
+      if (Boolean(uiState.presetDirty) !== shownDirty) {
+        shownDirty = Boolean(uiState.presetDirty);
+        updatePresetActionButtons();
+      }
+    }, DIRTY_SETTLE_MS);
+  }
+  return shownDirty;
+}
+
 export function updatePresetActionButtons(): void {
   const editBtn = document.getElementById("preset-edit-btn") as HTMLButtonElement | null;
   const saveBtn = document.getElementById("preset-save-btn") as HTMLButtonElement | null;
@@ -76,7 +107,7 @@ export function updatePresetActionButtons(): void {
     saveBtn.title = canModify
       ? (isNewPresetDraft ? "Save preset details first" : "Save changes to this preset")
       : "Factory presets cannot be overwritten. Use Save As to keep your own copy.";
-    saveBtn.classList.toggle("preset-action-btn-unsaved", Boolean(uiState.presetDirty));
+    saveBtn.classList.toggle("preset-action-btn-unsaved", settledPresetDirty());
   }
   for (const button of [saveAsBtn, saveAsToolbarBtn]) {
     if (button) {
@@ -125,7 +156,7 @@ export function updatePresetActionButtons(): void {
   }
 
   if (presetSelector) {
-    presetSelector.classList.toggle("has-unsaved-changes", Boolean(activePreset && uiState.presetDirty));
+    presetSelector.classList.toggle("has-unsaved-changes", Boolean(activePreset && settledPresetDirty()));
   }
   if (presetSelectorStatus) {
     let status = "No preset";
@@ -151,7 +182,7 @@ export function updatePresetActionButtons(): void {
         statusTitle = "Factory preset. Use Save As to edit.";
       }
 
-      if (uiState.presetDirty) {
+      if (settledPresetDirty()) {
         status += " • Unsaved";
         statusTitle += " Unsaved changes.";
         presetSelectorStatus.classList.add("is-dirty");
