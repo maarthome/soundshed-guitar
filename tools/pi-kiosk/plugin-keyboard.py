@@ -40,7 +40,11 @@ DOUBLE_TAP_SECONDS = 0.5    # the second tap of a double tap comes within this
 DOUBLE_TAP_PIXELS = 30      # and this close to the first
 MAIN_WINDOW_HINTS = ("soundshed guitar",)   # Soundshed's own window (lower case)
 KEYBOARD_TITLE = "Plugin keyboard"
-KEYBOARD_HEIGHT = 230
+KEYBOARD_WIDTH = 440
+KEYBOARD_HEIGHT = 165
+# Around a double tap: the value field there, and a knob above it. The keyboard stays clear.
+KEEP_LEFT, KEEP_RIGHT, KEEP_ABOVE, KEEP_BELOW = 80, 80, 90, 30
+MARGIN = 8
 CLEAR_AFTER_MS = 200        # wait this long after the double tap before emptying the field
 
 LOG_PATH = os.path.expanduser("~/.cache/soundshed-plugin-keyboard.log")
@@ -161,7 +165,7 @@ def watch_taps(events_out):
         ):
             last_tap = None
             target = deepest_window_at(window, x, y)
-            events_out.put(("show", target, y, f"double tap in '{name}' at {x},{y}"))
+            events_out.put(("show", target, x, y, f"double tap in '{name}' at {x},{y}"))
         else:
             last_tap = (now, x, y)
 
@@ -178,6 +182,44 @@ ROWS = [
 WIDE = {"Space": 4, "Enter": 3, "Esc": 2, "Tab": 2, "Clear": 3}
 
 
+def place_keyboard(tap_x, tap_y, screen_w, screen_h):
+    """Where the keyboard goes: fully on screen and clear of the value field and knob around the
+    tap; below them, else above, else to the right or left; where none fits, where it covers
+    the least."""
+    keep = (tap_x - KEEP_LEFT, tap_y - KEEP_ABOVE, tap_x + KEEP_RIGHT, tap_y + KEEP_BELOW)
+    max_x = screen_w - KEYBOARD_WIDTH - MARGIN
+    max_y = screen_h - KEYBOARD_HEIGHT - MARGIN
+
+    def clamp(x, y):
+        return max(MARGIN, min(x, max_x)), max(MARGIN, min(y, max_y))
+
+    centre_x = tap_x - KEYBOARD_WIDTH // 2
+    centre_y = (keep[1] + keep[3]) // 2 - KEYBOARD_HEIGHT // 2
+    candidates = [
+        (centre_x, keep[3] + MARGIN),
+        (centre_x, keep[1] - KEYBOARD_HEIGHT - MARGIN),
+        (keep[2] + MARGIN, centre_y),
+        (keep[0] - KEYBOARD_WIDTH - MARGIN, centre_y),
+    ]
+
+    def overlap(x, y):
+        width = max(0, min(x + KEYBOARD_WIDTH, keep[2]) - max(x, keep[0]))
+        height = max(0, min(y + KEYBOARD_HEIGHT, keep[3]) - max(y, keep[1]))
+        return width * height
+
+    best, best_overlap = None, None
+    for index, (x, y) in enumerate(candidates):
+        # Below and above may slide sideways to stay on screen; right and left may slide up and down.
+        x, y = (clamp(x, y)[0], y) if index < 2 else (x, clamp(x, y)[1])
+        if MARGIN <= x <= max_x and MARGIN <= y <= max_y:
+            return x, y
+        x, y = clamp(x, y)
+        covered = overlap(x, y)
+        if best_overlap is None or covered < best_overlap:
+            best, best_overlap = (x, y), covered
+    return best
+
+
 class Keyboard:
     def __init__(self, tk):
         self.root = tk.Tk()
@@ -190,10 +232,10 @@ class Keyboard:
         self.letter_buttons = []
         self.shift_button = None
         self.events = queue.Queue()
-        self.width = self.root.winfo_screenwidth()
+        self.width = self.root.winfo_screenwidth()  # the screen's
         self.screen_h = self.root.winfo_screenheight()
 
-        font = ("DejaVu Sans", 16, "bold")
+        font = ("DejaVu Sans", 12, "bold")
         for row_keys in ROWS:
             row = tk.Frame(self.root, bg="#1b1b1f")
             row.pack(fill="both", expand=True, padx=2, pady=1)
@@ -213,7 +255,7 @@ class Keyboard:
                     activeforeground="#ffffff",
                     command=lambda k=key: self.press(k),
                 )
-                button.pack(side="left", fill="both", expand=True, padx=2, ipadx=WIDE.get(key, 1) * 6)
+                button.pack(side="left", fill="both", expand=True, padx=1, ipadx=WIDE.get(key, 1) * 4)
                 if len(key) == 1 and key.isalpha():
                     self.letter_buttons.append(button)
                 if key == "⇧":
@@ -280,12 +322,11 @@ class Keyboard:
             self.shift_button.configure(bg="#2e6bd6" if on else "#3a3a42")
 
     # Showing and hiding.
-    def show(self, target, tap_y, why):
+    def show(self, target, tap_x, tap_y, why):
         self.target = target
         self.ensure_focus()
-        # Bottom of the screen, or the top when the field is down there.
-        y = 0 if tap_y > self.screen_h - KEYBOARD_HEIGHT - 20 else self.screen_h - KEYBOARD_HEIGHT
-        self.root.geometry(f"{self.width}x{KEYBOARD_HEIGHT}+0+{y}")
+        x, y = place_keyboard(tap_x, tap_y, self.width, self.screen_h)
+        self.root.geometry(f"{KEYBOARD_WIDTH}x{KEYBOARD_HEIGHT}+{x}+{y}")
         self.root.deiconify()
         self.root.lift()
         self.set_shift(False)
@@ -306,7 +347,7 @@ class Keyboard:
             while True:
                 event = self.events.get_nowait()
                 if event[0] == "show":
-                    self.show(event[1], event[2], event[3])
+                    self.show(event[1], event[2], event[3], event[4])
                 else:
                     self.hide(event[1])
         except queue.Empty:

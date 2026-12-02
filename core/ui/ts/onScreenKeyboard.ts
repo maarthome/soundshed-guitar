@@ -306,8 +306,25 @@ function ensureKeyboard(): HTMLElement {
 /** Where the user dragged the keyboard to, kept until it closes. */
 let draggedTo: { left: number; top: number } | null = null;
 
-/** Places the floating keyboard below the field, or above it when there is no room below,
- *  clamped to the window; or where the user dragged it. */
+/** The area the keyboard must leave free: the field and, for a knob's value, the whole control
+ *  (knob and label) around it. */
+function protectedRect(field: Field): DOMRect {
+  const control = field.closest(".node-param-group, .knob-container, .param-control");
+  const fieldRect = field.getBoundingClientRect();
+  if (!control) {
+    return fieldRect;
+  }
+  const controlRect = control.getBoundingClientRect();
+  const left = Math.min(fieldRect.left, controlRect.left);
+  const top = Math.min(fieldRect.top, controlRect.top);
+  const right = Math.max(fieldRect.right, controlRect.right);
+  const bottom = Math.max(fieldRect.bottom, controlRect.bottom);
+  return new DOMRect(left, top, right - left, bottom - top);
+}
+
+/** Places the floating keyboard fully on screen and clear of the field and its control: below
+ *  it, else above, else to the right or left; where none fits, where it covers the least.
+ *  Where the user dragged it, it stays. */
 function measure(): void {
   if (!keyboard || keyboard.hidden) {
     return;
@@ -315,27 +332,49 @@ function measure(): void {
   const margin = 8;
   const width = keyboard.offsetWidth;
   const height = keyboard.offsetHeight;
+  const maxLeft = window.innerWidth - width - margin;
+  const maxTop = window.innerHeight - height - margin;
+  const clampLeft = (value: number): number => Math.max(margin, Math.min(value, maxLeft));
+  const clampTop = (value: number): number => Math.max(margin, Math.min(value, maxTop));
+
   let left: number;
   let top: number;
   if (draggedTo) {
-    ({ left, top } = draggedTo);
+    left = clampLeft(draggedTo.left);
+    top = clampTop(draggedTo.top);
   } else {
-    const rect = target?.getBoundingClientRect();
-    if (!rect) {
+    if (!target) {
       return;
     }
-    left = rect.left + rect.width / 2 - width / 2;
-    top = rect.bottom + margin;
-    if (top + height > window.innerHeight - margin) {
-      top = rect.top - height - margin;
+    const keep = protectedRect(target);
+    const centreX = clampLeft(keep.left + keep.width / 2 - width / 2);
+    const centreY = clampTop(keep.top + keep.height / 2 - height / 2);
+    const candidates: Array<[number, number]> = [
+      [centreX, keep.bottom + margin],
+      [centreX, keep.top - height - margin],
+      [keep.right + margin, centreY],
+      [keep.left - width - margin, centreY],
+    ];
+    const overlap = (x: number, y: number): number =>
+      Math.max(0, Math.min(x + width, keep.right) - Math.max(x, keep.left)) *
+      Math.max(0, Math.min(y + height, keep.bottom) - Math.max(y, keep.top));
+    let best: [number, number] | null = null;
+    let bestOverlap = Infinity;
+    for (const [x, y] of candidates) {
+      const fits = x >= margin && x <= maxLeft && y >= margin && y <= maxTop;
+      if (fits) {
+        best = [x, y];
+        break;
+      }
+      const clamped: [number, number] = [clampLeft(x), clampTop(y)];
+      const covered = overlap(...clamped);
+      if (covered < bestOverlap) {
+        bestOverlap = covered;
+        best = clamped;
+      }
     }
-    if (top < margin) {
-      // No room above or below: the side with more room, overlapping the field's edge least.
-      top = window.innerHeight - height - margin;
-    }
+    [left, top] = best ?? [clampLeft(0), clampTop(0)];
   }
-  left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
-  top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
   keyboard.style.left = `${left}px`;
   keyboard.style.top = `${top}px`;
 }
