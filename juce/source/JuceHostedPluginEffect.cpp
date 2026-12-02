@@ -9,6 +9,8 @@
 #include "util/SessionLog.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <map>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -829,6 +831,30 @@ std::string SummarizePluginSnapshot(juce::AudioPluginInstance& plugin)
     return summary.str();
 }
 
+// my_gui: the screen area a plugin window may use: the display, less a margin and its title bar.
+juce::Rectangle<int> UsablePluginWindowArea()
+{
+    const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int>{0, 0, 1920, 1080};
+    constexpr int kMargin = 4;
+    constexpr int kTitleBar = 32;
+    return area.withTrimmedTop(kTitleBar).reduced(kMargin);
+}
+
+// my_gui: the scale that fits an interface of width x height into the usable area, with its
+// proportions kept, between a quarter and twice its size.
+float ScaleToFitPluginWindow(int width, int height)
+{
+    if (width <= 0 || height <= 0)
+    {
+        return 1.0f;
+    }
+    const auto area = UsablePluginWindowArea();
+    return juce::jlimit(0.25f, 2.0f,
+                        std::min(static_cast<float>(area.getWidth()) / static_cast<float>(width),
+                                 static_cast<float>(area.getHeight()) / static_cast<float>(height)));
+}
+
 class HostedPluginEditorWindow final : public juce::DocumentWindow
 {
   public:
@@ -885,20 +911,11 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
     }
 
   private:
-    // The screen area a plugin window may use: the display, less a margin and its title bar.
-    static juce::Rectangle<int> UsableArea()
-    {
-        const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-        const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int>{0, 0, 1920, 1080};
-        constexpr int kMargin = 4;
-        constexpr int kTitleBar = 32;
-        return area.withTrimmedTop(kTitleBar).reduced(kMargin);
-    }
-
     // Scales the plugin's interface so it fills the usable area as far as its proportions allow,
     // between a quarter and twice its own size. LV2 and VST3 interfaces are told the scale and
     // redraw at it (when they support scaling); Soundshed's generic editor is a JUCE component,
-    // which JUCE scales itself. An interface that cannot scale but can be resized is resized.
+    // which JUCE scales itself. An LV2 interface that only reads its scale when it is created is
+    // opened again at it before it gets here (CreateEditorScaledToScreen).
     static void ZoomEditorToScreen(juce::AudioProcessorEditor& editor, const juce::String& formatName)
     {
         const int width = editor.getWidth();
@@ -907,10 +924,7 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
         {
             return;
         }
-        const auto area = UsableArea();
-        const float scale = juce::jlimit(0.25f, 2.0f,
-                                         std::min(static_cast<float>(area.getWidth()) / static_cast<float>(width),
-                                                  static_cast<float>(area.getHeight()) / static_cast<float>(height)));
+        const float scale = ScaleToFitPluginWindow(width, height);
         if (std::abs(scale - 1.0f) < 0.02f)
         {
             return;
@@ -923,8 +937,10 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
             editor.setScaleFactor(scale);
         }
 
-        // An interface that did not take the scale but may be resized gets the zoomed size.
-        if (editor.isResizable() && editor.getWidth() == width && editor.getHeight() == height && !isGeneric)
+        // An interface that did not take the scale but may be resized gets more room when the
+        // screen has it. Never less: its layout does not shrink with it and would be cut off.
+        if (scale > 1.0f && editor.isResizable() && editor.getWidth() == width && editor.getHeight() == height &&
+            !isGeneric)
         {
             editor.setSize(juce::roundToInt(static_cast<float>(width) * scale),
                            juce::roundToInt(static_cast<float>(height) * scale));
@@ -935,7 +951,7 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
     // (it could not scale) is cut off at the edges rather than running past the screen.
     void FitToScreen()
     {
-        const auto area = UsableArea();
+        const auto area = UsablePluginWindowArea();
         const int width = std::min(std::max(getWidth(), 120), area.getWidth());
         const int height = std::min(std::max(getHeight(), 80), area.getHeight());
         setBounds(juce::Rectangle<int>(width, height).withCentre(area.getCentre()));
@@ -2552,7 +2568,7 @@ void JuceHostedPluginEffect::OpenPluginEditor()
 
             auto* editor =
                 mPlugin->hasEditor()
-                    ? mPlugin->createEditorAndMakeActive()
+                    ? CreateEditorScaledToScreen()
                     : static_cast<juce::AudioProcessorEditor*>(new juce::GenericAudioProcessorEditor(*mPlugin));
 
             if (!editor)
@@ -2589,6 +2605,67 @@ void JuceHostedPluginEffect::OpenPluginEditor()
             SetError("Failed to schedule hosted plugin editor open on the message thread");
         }
     }
+}
+
+// my_gui: the plugin's interface, at the scale that fits the screen. An LV2 interface often reads
+// its scale only when it is created, so one that does not fit at its own size is created again
+// with the fitting scale passed in (SOUNDSHED_LV2_UI_SCALE, juce/patches/juce-lv2-initial-scale.patch).
+// The scale is kept per plugin, so the next time it opens at it straight away.
+juce::AudioProcessorEditor* JuceHostedPluginEffect::CreateEditorScaledToScreen()
+{
+    static std::map<std::string, float> sLv2Scales;
+    const bool isLv2 = mPluginDescription.pluginFormatName.equalsIgnoreCase("LV2");
+    const std::string key = mPluginDescription.fileOrIdentifier.toStdString();
+
+    const auto createAt = [this](float scale) -> juce::AudioProcessorEditor*
+    {
+        const bool scaled = std::abs(scale - 1.0f) >= 0.02f;
+#if JUCE_WINDOWS
+        // LV2 interfaces are scaled this way on Linux and macOS; Windows keeps its own scaling.
+        juce::ignoreUnused(scaled);
+        return mPlugin->createEditorAndMakeActive();
+#else
+        if (scaled)
+        {
+            setenv("SOUNDSHED_LV2_UI_SCALE", juce::String(scale, 3).toRawUTF8(), 1);
+        }
+        auto* created = mPlugin->createEditorAndMakeActive();
+        if (scaled)
+        {
+            unsetenv("SOUNDSHED_LV2_UI_SCALE");
+        }
+        return created;
+#endif
+    };
+
+    if (!isLv2)
+    {
+        return mPlugin->createEditorAndMakeActive();
+    }
+
+    if (const auto known = sLv2Scales.find(key); known != sLv2Scales.end())
+    {
+        return createAt(known->second);
+    }
+
+    auto* editor = createAt(1.0f);
+    if (editor == nullptr)
+    {
+        return nullptr;
+    }
+
+    const float scale = ScaleToFitPluginWindow(editor->getWidth(), editor->getHeight());
+    sLv2Scales[key] = scale;
+    if (std::abs(scale - 1.0f) < 0.02f)
+    {
+        return editor;
+    }
+
+    // Created again at the fitting scale. If the interface ignores it, the window code still
+    // tries the scale while it runs (ZoomEditorToScreen).
+    delete editor;
+    auto* rescaled = createAt(scale);
+    return rescaled != nullptr ? rescaled : createAt(1.0f);
 }
 
 bool JuceHostedPluginEffect::ClosePluginEditor()

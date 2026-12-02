@@ -165,6 +165,7 @@ class JuceHostedPluginEffect final : public EffectProcessor,
     void PublishCapturedPluginState(const std::string& capturedState, bool forceNotify = false);
     void EnsurePluginStateBaseline();
     void OpenPluginEditor();
+    juce::AudioProcessorEditor* CreateEditorScaledToScreen();
     bool ClosePluginEditor();
     void SetError(const std::string& message, const std::string& code = "unknown");
     void parameterValueChanged(int parameterIndex, float newValue) override;

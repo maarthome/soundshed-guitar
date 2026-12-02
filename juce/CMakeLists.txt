@@ -391,6 +391,32 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
+# my_gui: lets the host open an LV2 plugin's interface at a scale (SOUNDSHED_LV2_UI_SCALE), so a
+# plugin window can be zoomed to the Pi's screen (JuceHostedPluginEffect). Applied like the patch
+# above; without it plugin windows simply open at their own size.
+find_package(Git QUIET)
+set(_lv2_scale_patch "${CMAKE_CURRENT_SOURCE_DIR}/patches/juce-lv2-initial-scale.patch")
+if(GIT_FOUND AND EXISTS "${_lv2_scale_patch}")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${_lv2_scale_patch}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/JUCE"
+        RESULT_VARIABLE _lv2_scale_already
+        OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _lv2_scale_already EQUAL 0)
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" apply "${_lv2_scale_patch}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/JUCE"
+            RESULT_VARIABLE _lv2_scale_applied
+            OUTPUT_QUIET ERROR_QUIET)
+        if(_lv2_scale_applied EQUAL 0)
+            message(STATUS "Applied juce/patches/juce-lv2-initial-scale.patch to JUCE")
+        else()
+            message(STATUS "juce/patches/juce-lv2-initial-scale.patch could not be applied: "
+                           "LV2 plugin windows open at their own size")
+        endif()
+    endif()
+endif()
+
 add_subdirectory(JUCE)
 
 # Optional legacy (.dll / .vst / .so) plugin hosting via FST (GPLv3+ header).

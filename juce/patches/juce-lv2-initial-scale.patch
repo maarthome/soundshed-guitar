@@ -1,0 +1,22 @@
+diff --git a/modules/juce_audio_processors/format_types/juce_LV2PluginFormat.cpp b/modules/juce_audio_processors/format_types/juce_LV2PluginFormat.cpp
+index afd893169b..1882c22bad 100644
+--- a/modules/juce_audio_processors/format_types/juce_LV2PluginFormat.cpp
++++ b/modules/juce_audio_processors/format_types/juce_LV2PluginFormat.cpp
+@@ -762,6 +762,17 @@ public:
+         setSize (10, 10);
+         setOpaque (true);
+ 
++        // Soundshed: a host may ask for the plugin's interface to open at a scale
++        // (SOUNDSHED_LV2_UI_SCALE), passed as its initial ui:scaleFactor. Many interfaces read
++        // the scale only when they are created, not when it changes later.
++        if (const auto* requestedScale = std::getenv ("SOUNDSHED_LV2_UI_SCALE"))
++        {
++            const auto scale = (float) std::atof (requestedScale);
++
++            if (scale > 0.1f && scale < 8.0f)
++                userScaleFactor = scale;
++        }
++
+         createView (instanceIn);
+ 
+         channel.addUi (*this);
