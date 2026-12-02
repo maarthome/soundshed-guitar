@@ -5,11 +5,13 @@ Every hosted plugin (LV2, VST3, CLAP) draws its own window, which Soundshed's on
 cannot reach, and the plugin does not tell the system when one of its fields is being edited.
 This helper shows a simple keyboard of its own:
 
-  * a double tap inside any plugin window shows it (that is how a value is opened for editing),
+  * a double tap inside any plugin window shows it (that is how a value is opened for editing)
+    and empties the field, so what is typed replaces the value,
   * keys: 1-0, a-z with Shift, minus, point, comma, Space, Backspace, Clear (empties the field),
     Tab, Esc and Enter,
-  * Enter or Esc is sent to the plugin and hides the keyboard; so does a tap in Soundshed's own
-    window.
+  * Enter is sent to the plugin, which takes the new value and closes its field, and the
+    keyboard hides; Esc is sent, the plugin closes its field keeping the old value, and the
+    keyboard hides. A tap in Soundshed's own window hides it too.
 
 The keyboard is an X11 window that never takes the keyboard focus (override-redirect). On a double
 tap the plugin's own innermost window under the tap gets the X focus, and each key is typed into
@@ -39,6 +41,7 @@ DOUBLE_TAP_PIXELS = 30      # and this close to the first
 MAIN_WINDOW_HINTS = ("soundshed guitar",)   # Soundshed's own window (lower case)
 KEYBOARD_TITLE = "Plugin keyboard"
 KEYBOARD_HEIGHT = 230
+CLEAR_AFTER_MS = 200        # wait this long after the double tap before emptying the field
 
 LOG_PATH = os.path.expanduser("~/.cache/soundshed-plugin-keyboard.log")
 
@@ -221,10 +224,28 @@ class Keyboard:
         self.root.after(50, self.poll)
 
     # Sending keys to the plugin.
-    def send(self, *args):
-        if self.target:
+    def ensure_focus(self):
+        """Give the plugin's window the X focus again only if it lost it: setting it when it is
+        already there can make an input field end its edit."""
+        if not self.target:
+            return
+        focused = run(["xdotool", "getwindowfocus"]).strip()
+        try:
+            same = int(focused or "0", 0) == int(self.target, 0)
+        except ValueError:
+            same = False
+        if not same:
             run(["xdotool", "windowfocus", self.target])
+
+    def send(self, *args):
+        self.ensure_focus()
         run(["xdotool", *args])
+
+    def clear_field(self):
+        # The field may open with its text selected or not; End then Backspaces empties it
+        # either way.
+        self.send("key", "--clearmodifiers", "End")
+        self.send("key", "--clearmodifiers", "--repeat", "40", "--delay", "0", "BackSpace")
 
     def press(self, key):
         if key == "⇧":
@@ -232,17 +253,17 @@ class Keyboard:
         elif key == "⌫":
             self.send("key", "--clearmodifiers", "BackSpace")
         elif key == "Clear":
-            # A field opens with its text selected; End then Backspaces empties it either way.
-            self.send("key", "--clearmodifiers", "End")
-            self.send("key", "--clearmodifiers", "--repeat", "40", "--delay", "0", "BackSpace")
+            self.clear_field()
         elif key == "Tab":
             self.send("key", "--clearmodifiers", "Tab")
         elif key == "Space":
             self.send("key", "--clearmodifiers", "space")
         elif key == "Enter":
+            # Return makes the plugin take the typed value and close its field.
             self.send("key", "--clearmodifiers", "Return")
             self.hide("Enter")
         elif key == "Esc":
+            # Escape makes the plugin close its field and keep the value it had.
             self.send("key", "--clearmodifiers", "Escape")
             self.hide("Esc")
         else:
@@ -261,8 +282,7 @@ class Keyboard:
     # Showing and hiding.
     def show(self, target, tap_y, why):
         self.target = target
-        if target:
-            run(["xdotool", "windowfocus", target])
+        self.ensure_focus()
         # Bottom of the screen, or the top when the field is down there.
         y = 0 if tap_y > self.screen_h - KEYBOARD_HEIGHT - 20 else self.screen_h - KEYBOARD_HEIGHT
         self.root.geometry(f"{self.width}x{KEYBOARD_HEIGHT}+0+{y}")
@@ -272,6 +292,8 @@ class Keyboard:
         if not self.visible:
             log(f"show: {why} (focus {target})")
         self.visible = True
+        # Empty the field once the plugin has opened it, so what is typed replaces the value.
+        self.root.after(CLEAR_AFTER_MS, self.clear_field)
 
     def hide(self, why):
         if self.visible:
