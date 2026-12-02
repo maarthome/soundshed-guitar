@@ -367,6 +367,11 @@ export class GenericKnob {
 
     // Only preview while typing — do NOT rewrite input.value so the user can type freely
     input.addEventListener("input", () => {
+      // my_gui: with the on-screen keyboard the value is set once, on Done or Enter: a live
+      // preview of each digit (5, 55, 555...) would jump the effect through every one of them.
+      if (isOnScreenKeyboardEnabled()) {
+        return;
+      }
       const parsedValue = Number.parseFloat(input.value);
       if (!Number.isFinite(parsedValue)) {
         return;
