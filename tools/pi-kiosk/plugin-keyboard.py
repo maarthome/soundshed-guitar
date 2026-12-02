@@ -53,7 +53,9 @@ class Keyboard:
             # Numbers first: a plugin's fields are mostly values. landscapespecial (the 800x480
             # screen is landscape) has 1-0, "-", ".", Backspace, Enter and Esc; Abc on it goes
             # to the letters. special is the same for a portrait screen.
-            [
+            # stdbuf -oL: wvkbd prints with stdio, which holds its output back when it goes to a
+            # pipe, so Enter and Escape would never reach watch_keys.
+            (["stdbuf", "-oL"] if shutil.which("stdbuf") else []) + [
                 "wvkbd-mobintl", "--hidden", "-L", "190", "-o",
                 "--landscape-layers", "landscapespecial,landscape",
                 "-l", "special,full",
@@ -84,6 +86,8 @@ class Keyboard:
         """wvkbd -o prints each key it sends; Enter or Escape ends the edit."""
         for line in self.process.stdout:
             key = line.strip().lower()
+            if len(key) > 1:
+                log("key: " + key)
             if key in ("enter", "return", "\n", "esc", "escape") or key.startswith(("enter", "esc", "return")):
                 # Let the key reach the plugin before the keyboard goes.
                 time.sleep(0.15)
