@@ -527,6 +527,14 @@ build_for_arch() {
             echo "  Using ccache ($(ccache --version | head -n1))"
         else
             configure_args+=( -UCMAKE_C_COMPILER_LAUNCHER -UCMAKE_CXX_COMPILER_LAUNCHER )
+            # JUCE configures its juceaide helper in a build tree of its own and only passes a
+            # launcher on, never clears one, so a tree built with ccache before keeps calling
+            # it. Drop that small tree; it is rebuilt in a few seconds.
+            local tools_cache="${build_dir}/JUCE/tools/CMakeCache.txt"
+            if [[ -f "$tools_cache" ]] && grep -q "COMPILER_LAUNCHER.*ccache" "$tools_cache"; then
+                echo "  Clearing JUCE's helper build, which still used ccache"
+                rm -rf "${build_dir}/JUCE/tools"
+            fi
         fi
 
         cmake "${configure_args[@]}"
