@@ -216,7 +216,7 @@ function render(): void {
   }
   keyboard.dataset.layout = layout;
   // The field can sit under the keyboard (a knob's value low in its panel), so what is typed
-  // also shows on a line of the keyboard's own.
+  // also shows on a line of the keyboard's own, which is also the handle to drag it by.
   keyboard.innerHTML = `<div class="osk-preview" aria-hidden="true"><span class="osk-preview-label"></span><span class="osk-preview-value"></span></div>` + LAYOUTS[layout]
     .map(
       (row) =>
@@ -282,6 +282,10 @@ function ensureKeyboard(): HTMLElement {
     } else if (Date.now() - pointerPressAt < 400) {
       return;
     }
+    if ((event.target as HTMLElement).closest(".osk-preview")) {
+      startDrag(event as MouseEvent);
+      return;
+    }
     const key = (event.target as HTMLElement).closest<HTMLElement>("[data-osk-key]")?.dataset.oskKey;
     if (key) {
       press(key);
@@ -299,19 +303,64 @@ function ensureKeyboard(): HTMLElement {
 }
 
 /** Tells the page how much of the screen the keyboard covers, and brings the field above it. */
+/** Where the user dragged the keyboard to, kept until it closes. */
+let draggedTo: { left: number; top: number } | null = null;
+
+/** Places the floating keyboard below the field, or above it when there is no room below,
+ *  clamped to the window; or where the user dragged it. */
 function measure(): void {
   if (!keyboard || keyboard.hidden) {
     return;
   }
-  document.documentElement.style.setProperty("--osk-height", `${keyboard.offsetHeight}px`);
-  const field = target;
-  if (!field) {
+  const margin = 8;
+  const width = keyboard.offsetWidth;
+  const height = keyboard.offsetHeight;
+  let left: number;
+  let top: number;
+  if (draggedTo) {
+    ({ left, top } = draggedTo);
+  } else {
+    const rect = target?.getBoundingClientRect();
+    if (!rect) {
+      return;
+    }
+    left = rect.left + rect.width / 2 - width / 2;
+    top = rect.bottom + margin;
+    if (top + height > window.innerHeight - margin) {
+      top = rect.top - height - margin;
+    }
+    if (top < margin) {
+      // No room above or below: the side with more room, overlapping the field's edge least.
+      top = window.innerHeight - height - margin;
+    }
+  }
+  left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+  top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
+  keyboard.style.left = `${left}px`;
+  keyboard.style.top = `${top}px`;
+}
+
+/** Drags the keyboard by its display line, with pointer or mouse events (the Pi's web view
+ *  sends mouse events only). */
+function startDrag(event: MouseEvent): void {
+  if (!keyboard) {
     return;
   }
-  const rect = field.getBoundingClientRect();
-  if (rect.bottom > window.innerHeight - keyboard.offsetHeight - 8) {
-    field.scrollIntoView({ block: "center", inline: "nearest" });
-  }
+  event.preventDefault();
+  const startX = event.clientX;
+  const startY = event.clientY;
+  const startLeft = keyboard.offsetLeft;
+  const startTop = keyboard.offsetTop;
+  const move = (e: MouseEvent): void => {
+    draggedTo = { left: startLeft + e.clientX - startX, top: startTop + e.clientY - startY };
+    measure();
+  };
+  const end = (): void => {
+    document.removeEventListener("mousemove", move, true);
+    document.removeEventListener("mouseup", end, true);
+  };
+  document.addEventListener("mousemove", move, true);
+  document.addEventListener("mouseup", end, true);
 }
 
 function open(field: Field): void {
@@ -328,7 +377,7 @@ function open(field: Field): void {
   const bar = ensureKeyboard();
   layout = wantsNumberPad(field) ? "numeric" : "lower";
   bar.hidden = false;
-  document.documentElement.classList.add("osk-open");
+  draggedTo = null;
   render();
   updatePreview();
   measure();
@@ -366,8 +415,7 @@ function close(): void {
   if (keyboard) {
     keyboard.hidden = true;
   }
-  document.documentElement.classList.remove("osk-open");
-  document.documentElement.style.removeProperty("--osk-height");
+  draggedTo = null;
   target = null;
 }
 
