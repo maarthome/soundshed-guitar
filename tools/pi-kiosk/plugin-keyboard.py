@@ -50,7 +50,14 @@ def log(message):
 class Keyboard:
     def __init__(self):
         self.process = subprocess.Popen(
-            ["wvkbd-mobintl", "--hidden", "-L", "190", "-o"],
+            # Numbers first: a plugin's fields are mostly values. landscapespecial (the 800x480
+            # screen is landscape) has 1-0, "-", ".", Backspace, Enter and Esc; Abc on it goes
+            # to the letters. special is the same for a portrait screen.
+            [
+                "wvkbd-mobintl", "--hidden", "-L", "190", "-o",
+                "--landscape-layers", "landscapespecial,landscape",
+                "-l", "special,full",
+            ],
             stdout=subprocess.PIPE,
             text=True,
             bufsize=1,
