@@ -1083,18 +1083,17 @@ function bindNodeClickHandlers(preset: Preset): void {
       }
     });
 
+    // A press selects the node through focus and the compact panel slides in under the finger,
+    // so the release (and any click) lands there: a hosted plugin's window opens here instead.
+    let pressedAt = 0;
+    el.addEventListener("mousedown", () => (pressedAt = Date.now()));
     el.addEventListener("focus", () => {
-      const nodeId = el.dataset.nodeId;
-      if (!nodeId || !preset.graph) {
-        return;
-      }
-
-      const node = preset.graph.nodes.find((n) => n.id === nodeId);
+      const node = el.dataset.nodeId ? preset.graph?.nodes.find((n) => n.id === el.dataset.nodeId) : undefined;
       if (!node || getSelectedNodeId() === node.id) {
         return;
       }
-
       selectNodeElement(node, el, false);
+      if (Date.now() - pressedAt < 600) openHostedPluginEditorOnClick(node);
     });
 
     el.addEventListener("dblclick", () => {

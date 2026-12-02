@@ -10,6 +10,7 @@ import { postMessage } from "./bridge.js";
 const TAP_PX = 12;
 const TAP_MS = 700;
 const CLICK_AFTER_TAP_MS = 700;
+const TWIN_MS = 250;
 
 /** Writes a line to the app's session log (logs/session-log.txt), to trace touch on a device. */
 export function logUiDiagnostic(message: string): void {
@@ -32,30 +33,35 @@ export function onTapOrClick(element: HTMLElement, action: (event: Event) => voi
   let tappedAt = 0;
 
   // Every pointer type: the Pi's touchscreen reaches the web view as a mouse, and the click
-  // that should follow its release does not always come.
-  element.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) {
-      downId = null;
-      return;
-    }
-    downId = event.pointerId;
-    downX = event.clientX;
-    downY = event.clientY;
+  // that should follow its release does not always come. Its WebKitGTK sends no pointer events
+  // at all, so mouse presses count too; whichever arrives first acts, the other is ignored.
+  const press = (id: number, button: number, x: number, y: number): void => {
+    downId = button === 0 ? id : null;
+    downX = x;
+    downY = y;
     downAt = Date.now();
-  });
-
-  element.addEventListener("pointerup", (event) => {
-    if (downId === null || event.pointerId !== downId) {
+  };
+  const release = (id: number, x: number, y: number, event: Event): void => {
+    if (downId === null || id !== downId) {
       return;
     }
     downId = null;
-    const moved = Math.hypot(event.clientX - downX, event.clientY - downY);
-    if (moved > TAP_PX || Date.now() - downAt > TAP_MS) {
+    if (Math.hypot(x - downX, y - downY) > TAP_PX || Date.now() - downAt > TAP_MS) {
       return;
+    }
+    if (Date.now() - tappedAt < TWIN_MS) {
+      return; // the mouse twin of a pointer release just handled
     }
     tappedAt = Date.now();
     action(event);
+  };
+  const MOUSE_ID = -1;
+  element.addEventListener("pointerdown", (e) => press(e.pointerId, e.button, e.clientX, e.clientY));
+  element.addEventListener("pointerup", (e) => release(e.pointerId, e.clientX, e.clientY, e));
+  element.addEventListener("mousedown", (e) => {
+    if (downId === null) press(MOUSE_ID, e.button, e.clientX, e.clientY);
   });
+  element.addEventListener("mouseup", (e) => release(MOUSE_ID, e.clientX, e.clientY, e));
 
   element.addEventListener("pointercancel", () => {
     downId = null;
