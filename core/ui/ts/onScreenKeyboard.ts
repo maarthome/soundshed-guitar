@@ -119,6 +119,7 @@ function insert(text: string): void {
   const end = field.selectionEnd ?? field.value.length;
   field.setRangeText(text, start, end, "end");
   announce(field);
+  updatePreview();
 }
 
 function backspace(): void {
@@ -135,6 +136,7 @@ function backspace(): void {
     field.setRangeText("", start - 1, start, "end");
   }
   announce(field);
+  updatePreview();
 }
 
 /** An edit made in a number field becomes an input event only while it reads as a number. */
@@ -213,7 +215,9 @@ function render(): void {
     return;
   }
   keyboard.dataset.layout = layout;
-  keyboard.innerHTML = LAYOUTS[layout]
+  // The field can sit under the keyboard (a knob's value low in its panel), so what is typed
+  // also shows on a line of the keyboard's own.
+  keyboard.innerHTML = `<div class="osk-preview" aria-hidden="true"><span class="osk-preview-label"></span><span class="osk-preview-value"></span></div>` + LAYOUTS[layout]
     .map(
       (row) =>
         `<div class="osk-row">${row
@@ -231,7 +235,29 @@ function render(): void {
 function setLayout(next: Layout): void {
   layout = next;
   render();
+  updatePreview();
   measure();
+}
+
+/** The name of the setting `field` edits: a knob's label, else the field's own name. */
+function fieldLabel(field: Field): string {
+  const own = field.getAttribute("aria-label") || field.placeholder || field.title;
+  if (own) {
+    return own;
+  }
+  const label = field.closest(".node-param-group, .node-param, .knob-container, .param-control, label")?.querySelector(".node-param-label, .knob-label, .param-label");
+  return label?.textContent?.trim() ?? "";
+}
+
+function updatePreview(): void {
+  const preview = keyboard?.querySelector<HTMLElement>(".osk-preview");
+  if (!preview || !target) {
+    return;
+  }
+  const label = preview.querySelector<HTMLElement>(".osk-preview-label");
+  const value = preview.querySelector<HTMLElement>(".osk-preview-value");
+  if (label) label.textContent = fieldLabel(target);
+  if (value) value.textContent = target.type === "password" ? "•".repeat(target.value.length) : target.value;
 }
 
 function ensureKeyboard(): HTMLElement {
@@ -304,6 +330,7 @@ function open(field: Field): void {
   bar.hidden = false;
   document.documentElement.classList.add("osk-open");
   render();
+  updatePreview();
   measure();
 }
 

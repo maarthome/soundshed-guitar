@@ -23,6 +23,34 @@
   display: none;
 }
 
+/* What is being typed, with the setting's name: the field itself may be under the keyboard. */
+.osk-preview {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-medium);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.osk-preview-label {
+  color: var(--text-secondary);
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.osk-preview-value {
+  flex: 1 1 auto;
+  color: var(--text-primary);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .osk-row {
   display: flex;
   justify-content: center;
@@ -75,8 +103,10 @@
   align-items: center;
 }
 
-.osk[data-layout="numeric"] .osk-row {
+.osk[data-layout="numeric"] .osk-row,
+.osk[data-layout="numeric"] .osk-preview {
   width: min(420px, 100%);
+  box-sizing: border-box;
 }
 
 .osk[data-layout="numeric"] .osk-key {
