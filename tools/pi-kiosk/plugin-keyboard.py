@@ -144,6 +144,38 @@ def window_name(window):
     return ""
 
 
+def deepest_window_at(window, x, y):
+    """The innermost child of `window` that covers the screen point x, y: a plugin draws in a
+    window of its own inside the one Soundshed opens, and only that one takes its keys."""
+    for _ in range(12):
+        tree = run(["xwininfo", "-children", "-id", window])
+        hit = None
+        # Child lines read: 0x... "name": ("res" "class")  WxH+x+y  +absx+absy
+        for line in tree.splitlines():
+            match = re.match(r"\s+(0x[0-9a-fA-F]+) .*?(\d+)x(\d+)[+-]-?\d+[+-]-?\d+\s+\+(-?\d+)\+(-?\d+)", line)
+            if not match:
+                continue
+            child, width, height, left, top = match.group(1), *map(int, match.groups()[1:])
+            if left <= x < left + width and top <= y < top + height:
+                hit = child  # later children are drawn above earlier ones
+        if not hit:
+            return window
+        window = hit
+    return window
+
+
+def focus_plugin_window(x, y):
+    """Give X keyboard focus to the plugin's own window under x, y, so typed keys reach it."""
+    shell = run(["xdotool", "getmouselocation", "--shell"])
+    values = dict(line.split("=", 1) for line in shell.splitlines() if "=" in line)
+    top = values.get("WINDOW", "")
+    if not top:
+        return
+    target = deepest_window_at(top, x, y)
+    run(["xdotool", "windowfocus", target])
+    log(f"focus {target} (window {top})")
+
+
 def pointer_and_window():
     """The pointer position and the name of the window under it."""
     shell = run(["xdotool", "getmouselocation", "--shell"])
@@ -195,6 +227,7 @@ def watch_taps(keyboard):
                 and abs(x - last_tap[1]) + abs(y - last_tap[2]) <= DOUBLE_TAP_PIXELS
             ):
                 last_tap = None
+                focus_plugin_window(x, y)
                 keyboard.show(f"double tap in '{name}' at {x},{y}")
             else:
                 last_tap = (now, x, y)
