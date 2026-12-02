@@ -41,8 +41,8 @@ The full list of my changes is in `CHANGELOG.md` under **Unreleased**: every ent
   `GUITARFX_NO_CCACHE=1` turns it off.
 - **Kiosk screen keyboard for plugin windows.** Every hosted plugin (LV2, VST3, CLAP) draws its
   own window, which the app's keyboard cannot reach. Double-tap in a plugin window (where you
-  edit a value) and a system keyboard appears. Enter, Escape or a tap back in Soundshed hides
-  it. This is `tools/pi-kiosk/plugin-keyboard.py`, started by the kiosk; its log is
+  edit a value) and a simple keyboard appears: numbers, letters, Backspace, Clear, Tab, Esc and
+  Enter. Enter, Esc or a tap back in Soundshed hides it. This is `tools/pi-kiosk/plugin-keyboard.py`, started by the kiosk; its log is
   `~/.cache/soundshed-plugin-keyboard.log`.
 
 ## Updating and building on the Pi
@@ -73,7 +73,7 @@ git pull
 One-time packages:
 
 ```
-sudo apt install ccache wvkbd xinput xdotool x11-utils
+sudo apt install ccache python3-tk xinput xdotool x11-utils
 ```
 
 ## Kiosk

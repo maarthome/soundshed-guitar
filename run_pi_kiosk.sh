@@ -23,9 +23,9 @@
 #   SOUNDSHED_AUDIO_PRIO
 #                   Realtime priority of the app's audio thread, 1 to 95 (default: 70)
 #
-# If wvkbd is installed a screen keyboard is started hidden, for typing into a hosted plugin's
-# own window: a double tap in the plugin window shows it, Enter or Escape hides it again.
-# Packages: sudo apt install wvkbd xinput xdotool x11-utils
+# A screen keyboard for typing into a hosted plugin's own window: a double tap in the plugin
+# window shows it, Enter or Esc hides it again (tools/pi-kiosk/plugin-keyboard.py).
+# Packages: sudo apt install python3-tk xinput xdotool x11-utils
 #
 # Starting also sets the CPU governor to "performance". Left to save power, the Pi slows its
 # clock when the load is low and is then late with an audio block now and then. It stays
@@ -74,20 +74,18 @@ start() {
     # rather than leaving an empty screen; `labwc --exit` finds this labwc through LABWC_PID.
     local app_cmd keyboard_cmd=""
     # The screen keyboard for windows Soundshed does not draw itself: every hosted plugin's own
-    # window. tools/pi-kiosk/plugin-keyboard.py runs wvkbd hidden, shows it on a double tap in a
-    # plugin window and hides it after Enter or Escape, or on a tap back in Soundshed. A double
-    # tap on a window's title bar also toggles it (tools/pi-kiosk/labwc/rc.xml).
-    if command -v wvkbd-mobintl >/dev/null 2>&1; then
+    # window. tools/pi-kiosk/plugin-keyboard.py shows a simple keyboard on a double tap in a
+    # plugin window and types into it; Enter, Esc or a tap back in Soundshed hides it.
+    local tool missing=""
+    for tool in xinput xdotool xwininfo; do
+        command -v "$tool" >/dev/null 2>&1 || missing+=" $tool"
+    done
+    python3 -c "import tkinter" >/dev/null 2>&1 || missing+=" python3-tk"
+    if [[ -z "$missing" ]]; then
         keyboard_cmd="python3 $(printf '%q' "${SCRIPT_DIR}/tools/pi-kiosk/plugin-keyboard.py") & "
-        local tool missing=""
-        for tool in xinput xdotool xwininfo; do
-            command -v "$tool" >/dev/null 2>&1 || missing+=" $tool"
-        done
-        if [[ -n "$missing" ]]; then
-            echo "  (Plugin keyboard by double tap needs:${missing}. sudo apt install xinput xdotool x11-utils)"
-        fi
     else
-        echo "  (No screen keyboard for plugin windows: sudo apt install wvkbd xinput xdotool x11-utils)"
+        echo "  (No screen keyboard for plugin windows, missing:${missing}."
+        echo "   sudo apt install python3-tk xinput xdotool x11-utils)"
     fi
     # labwc splits its startup command into plain arguments and starts no shell, so a
     # line with "&" or ";" must be handed to sh explicitly.
