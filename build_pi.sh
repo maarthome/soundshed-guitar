@@ -22,6 +22,9 @@
 # Environment:
 #   SWAP_SIZE_GB   Size of the temporary swap file in GB (default: 4)
 #   SWAP_FILE      Where to put it (default: /var/tmp/soundshed-build.swap)
+#   GUITARFX_CPU_FLAGS  Compiler CPU tuning. On a Pi 5 the default is -mcpu=cortex-a76, which
+#                  makes the app faster there but stops it running on a Pi 4. Set it empty
+#                  (GUITARFX_CPU_FLAGS= ./build_pi.sh) for a build that runs on any 64-bit Pi.
 #
 # Run it as your normal user, not with sudo: the script calls sudo itself for
 # the swap commands only, so the build output stays owned by you.
@@ -55,6 +58,11 @@ for argument in "$@"; do
         BUILD_ARGS+=("$argument")
     fi
 done
+
+# Tune for the Pi 5's Cortex-A76 when building on one, unless GUITARFX_CPU_FLAGS says otherwise.
+if [[ -z "${GUITARFX_CPU_FLAGS+set}" ]] && grep -qa "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null; then
+    export GUITARFX_CPU_FLAGS="-mcpu=cortex-a76"
+fi
 
 if [[ "$NATIVE_UI" == false ]]; then
     BUILD_ARGS=(--no-native-ui "${BUILD_ARGS[@]}")

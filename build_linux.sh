@@ -506,6 +506,17 @@ build_for_arch() {
             configure_args+=( -DCMAKE_TOOLCHAIN_FILE="$toolchain_file" )
         fi
 
+        # GUITARFX_CPU_FLAGS tunes the compile for one CPU (build_pi.sh sets -mcpu=cortex-a76 on
+        # a Pi 5). The binary then runs only on that CPU or newer. Unset, the flags are cleared,
+        # so a build tree that had them goes back to a generic build.
+        configure_args+=(
+            "-DCMAKE_C_FLAGS=${GUITARFX_CPU_FLAGS:-}"
+            "-DCMAKE_CXX_FLAGS=${GUITARFX_CPU_FLAGS:-}"
+        )
+        if [[ -n "${GUITARFX_CPU_FLAGS:-}" ]]; then
+            echo "  CPU tuning: ${GUITARFX_CPU_FLAGS}"
+        fi
+
         # ccache, when installed, reuses the result of any compile it has seen before: after a
         # merge or a clean build only what really changed is compiled again. The cache is
         # capped by ccache itself (default 5 GB; "ccache -M 2G" lowers it). GUITARFX_NO_CCACHE=1
