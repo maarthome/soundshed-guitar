@@ -2,8 +2,9 @@
 # With SOUNDSHED_NANOQ_UI (on by default for every desktop build, juce/CMakeLists.txt) the JUCE
 # app can draw itself with Nano Q's native UI (nanoq/src/ui, drawn with Cycfi's Elements) beside
 # the WebView editor: source/NanoQUiEditor.cpp hosts it in a child window, and the
-# "ui.nativeEditor" setting picks which editor PluginProcessorAdapter::createEditor builds. The UI
-# sources are Nano Q's own, compiled here; nothing of QPlug comes along.
+# "ui.nativeEditor" setting picks which editor PluginProcessorAdapter::createEditor builds (on
+# Linux always this one). The UI sources are Nano Q's own, compiled here; nothing of QPlug comes
+# along.
 #
 # Elements' host per platform: Win32 with Direct2D, Cocoa with Quartz, and on Linux X11 with
 # Cairo (x11, xcursor, xrandr, cairo, cairo-xlib, cairo-ft, fontconfig, harfbuzz and libwebp from
@@ -51,6 +52,11 @@ elseif(APPLE)
 else()
     # A child of the plugin host's X11 window, as QPlug's Linux view is.
     set(ELEMENTS_HOST_UI_LIBRARY "x11" CACHE STRING "" FORCE)
+    # Drawn with Cairo, as nanoq/CMakeLists.txt pins it: Elements picks Cairo by itself only on a
+    # first configure. On the next (build_linux.sh configures every run) the cached ARTIST_CAIRO
+    # stops it choosing, its X11 host goes the OpenGL way and drops libXext, and the link fails
+    # on XShmQueryExtension.
+    set(ELEMENTS_CAIRO ON CACHE BOOL "" FORCE)
 endif()
 add_subdirectory("${cycfi_elements_SOURCE_DIR}" "${cycfi_elements_BINARY_DIR}" EXCLUDE_FROM_ALL)
 
@@ -59,10 +65,40 @@ add_subdirectory("${cycfi_elements_SOURCE_DIR}" "${cycfi_elements_BINARY_DIR}" E
 if(MSVC AND TARGET artist)
     target_compile_options(artist PRIVATE /wd4714)
     if(NOT GUITARFX_ENABLE_MSVC_LTO)
-        # artist/lib/CMakeLists.txt appends /GL to CMAKE_CXX_FLAGS_RELEASE; even one /GL
-        # object in artist.lib forces link.exe to restart into /LTCG for every format.
-        target_compile_options(artist PRIVATE $<$<CONFIG:Release>:/GL->)
+        # artist/lib/CMakeLists.txt turns on INTERPROCEDURAL_OPTIMIZATION in Release; even one /GL
+        # object in artist.lib forces link.exe to restart into /LTCG for every format. Turning IPO
+        # off on the target avoids passing /GL at all (and avoids D9025 overriding /GL with /GL-).
+        set_target_properties(artist PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
     endif()
+endif()
+if(MSVC AND TARGET elements)
+    # Third-party noise from Quill (alignas padding C4324, unused params C4100) and
+    # Cycfi Elements itself (shadowing C4458/C4459, deprecated enum bitwise op C5054) under /W4.
+    target_compile_options(elements PRIVATE /wd4324 /wd4100 /wd4458 /wd4459 /wd5054)
+    if(NOT GUITARFX_ENABLE_MSVC_LTO)
+        set_target_properties(elements PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+    endif()
+endif()
+
+# Elements and Artist turn on LTO for themselves in Release. With GCC that put Artist's Cairo code
+# (the system harfbuzz headers) and juce_graphics' bundled harfbuzz in one LTO link (-Wodr
+# warnings about hb_script_t), and GCC 13's LTO stage crashed linking the Linux Standalone. GCC
+# builds use no LTO at all now (GUITARFX_ENABLE_GCC_LTO, juce/CMakeLists.txt), these included.
+#
+# Without LTO their objects must be PIC in their own right, or the Linux VST3 and CLAP shared
+# objects fail to link (R_X86_64_TPOFF32 / R_AARCH64_ADR_PREL_PG_HI21 "recompile with -fPIC").
+# LTO had hidden that: the code was generated at the .so's link, with its flags.
+foreach(_nanoq_lib elements artist libunibreak)
+    if(TARGET ${_nanoq_lib})
+        set_target_properties(${_nanoq_lib} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    endif()
+endforeach()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    foreach(_nanoq_lib elements artist)
+        if(TARGET ${_nanoq_lib})
+            set_target_properties(${_nanoq_lib} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+        endif()
+    endforeach()
 endif()
 
 # The UI and the platform helpers it uses (the file picker's folder listing, paths, the log, the
@@ -84,6 +120,29 @@ if(APPLE)
         TARGET_DIRECTORY SoundshedNanoQUi PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     target_link_libraries(SoundshedNanoQUi PRIVATE "-framework Cocoa")
 endif()
+if(APPLE)
+    # And the Jam tab's web pages in a WKWebView, as in Nano Q.
+    target_sources(SoundshedNanoQUi PRIVATE "${_nanoq_dir}/src/WebView_mac.mm")
+    set_source_files_properties("${_nanoq_dir}/src/WebView_mac.mm"
+        TARGET_DIRECTORY SoundshedNanoQUi PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(SoundshedNanoQUi PRIVATE "-framework WebKit")
+    target_compile_definitions(SoundshedNanoQUi PRIVATE NANOQ_WEBVIEW_NATIVE=1)
+endif()
+# Windows: the Jam tab's YouTube player and scale explorer show in a WebView2 child window
+# (nanoq/src/WebView.cpp), from the SDK the WebView editor already uses (cmake/FindWebView2.cmake,
+# static loader). Without NANOQ_WEBVIEW2 WebView::Create gives nothing and those pages open in
+# the browser.
+if(WIN32)
+    if(NOT TARGET juce_webview2)
+        find_package(WebView2 QUIET)
+    endif()
+    if(TARGET juce_webview2)
+        target_link_libraries(SoundshedNanoQUi PRIVATE juce_webview2 version)
+        target_compile_definitions(SoundshedNanoQUi PRIVATE NANOQ_WEBVIEW2=1)
+    else()
+        message(WARNING "SOUNDSHED_NANOQ_UI: no WebView2 SDK, so the Nano UI's Jam tab opens its web pages in the browser")
+    endif()
+endif()
 target_include_directories(SoundshedNanoQUi PUBLIC "${_nanoq_dir}/src")
 target_compile_definitions(SoundshedNanoQUi PRIVATE
     ELEMENTS_CLASS_PREFIX=SoundshedGuitar
@@ -91,7 +150,8 @@ target_compile_definitions(SoundshedNanoQUi PRIVATE
     NANOQ_ID="${BUNDLE_ID}"
     NANOQ_VERSION="${CURRENT_VERSION}")
 target_link_libraries(SoundshedNanoQUi PRIVATE elements SoundshedGuitarCore SoundshedUiClient)
-set_target_properties(SoundshedNanoQUi PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+# PIC: the VST3 and CLAP are shared objects on Linux, and this library is linked into them.
+set_target_properties(SoundshedNanoQUi PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
 
 # As Nano Q: Elements and ui/shell/Shell.h precompiled, for the sources that include Shell.h.
 target_precompile_headers(SoundshedNanoQUi PRIVATE <elements.hpp> "${_nanoq_dir}/src/ui/shell/Shell.h")

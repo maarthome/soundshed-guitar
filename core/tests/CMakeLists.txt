@@ -90,6 +90,7 @@ set(TEST_SOURCES
     LooperClickTests.cpp
     MixerLooperTests.cpp
     PracticeToolCrossfadeTests.cpp
+    PracticeToolStemsAndBeatGridTests.cpp
     PracticeTabMessagesTests.cpp
     MessageDispatchTypeErrorTests.cpp
     MessageHandlerRegistryTests.cpp
@@ -128,6 +129,7 @@ set(TEST_SOURCES
     PitchTrackerTests.cpp
     PitchTrackerRealGuitarTests.cpp
     Lv2PluginSelectorTests.cpp
+    PluginBinaryInfoTests.cpp
     PluginPathUtilsTests.cpp
     PresetDSPLoadingTests.cpp
     PresetArchiveInstallTests.cpp
@@ -209,6 +211,7 @@ set(TEST_SOURCES
     WahEffectTests.cpp
     WahEnvelopeTests.cpp
     WahLegacyMigrationTests.cpp
+    Tone3000OAuthTests.cpp
 )
 
 if(GUITARFX_CORE_ENABLE_WASM_EFFECTS)
@@ -370,6 +373,7 @@ target_link_libraries(ToneSharingLinkTests PRIVATE SoundshedUiClient)
 target_link_libraries(TonesBrowseTests PRIVATE SoundshedUiClient)
 # The Jam tab's backing tracks and Practice Tool (uiclient/Jam.h, uiclient/PracticeTool.h).
 target_link_libraries(JamPracticeToolTests PRIVATE SoundshedUiClient)
+target_link_libraries(PracticeToolStemsAndBeatGridTests PRIVATE SoundshedUiClient)
 # The Scale Guide's engine half, and the native UIs' half (uiclient/ScaleGuide.h).
 target_link_libraries(ScaleGuideTests PRIVATE SoundshedUiClient)
 target_link_libraries(ScaleGuideUiClientTests PRIVATE SoundshedUiClient)
@@ -379,6 +383,7 @@ target_link_libraries(TunerIntonationTests PRIVATE SoundshedUiClient)
 target_link_libraries(FolderToneGroupTests PRIVATE SoundshedUiClient)
 # A library entry's Find on Tone3000 and a tone's models of one architecture (FolderToneLookup.h, ToneService).
 target_link_libraries(Tone3000EntryLookupTests PRIVATE SoundshedUiClient)
+target_link_libraries(Tone3000OAuthTests PRIVATE SoundshedUiClient)
 # Settings > Library's tag chips (uiclient/LibraryManager.h), against libraryData.ts.
 target_link_libraries(LibraryManagerTagTests PRIVATE SoundshedUiClient)
 # The save dialog's preset inspector (uiclient/PresetInspect.h), against the web UI's validate.ts.

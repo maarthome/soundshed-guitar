@@ -268,7 +268,7 @@ class MainWindow : public juce::DocumentWindow
         {
             auto* editor =
                 processor->hasEditor()
-                    ? processor->createEditorIfNeeded()
+                    ? processor->createEditorAndMakeActive()
                     : static_cast<juce::AudioProcessorEditor*>(new juce::GenericAudioProcessorEditor(*processor));
 
             if (auto* adapter = getAdapter())
@@ -479,20 +479,20 @@ class MainWindow : public juce::DocumentWindow
         // A USB interface that AAudio's MMAP path mangles came or went (AndroidUsbAudioPath):
         // reopen the device so its streams take the path now allowed. If it was ruled out
         // before this window existed, a device the holder already opened is reopened now.
-        soundshed::android_audio::SetUsbAudioPathHandler(
-            [safe = juce::Component::SafePointer<MainWindow>(this)] {
-                juce::MessageManager::callAsync([safe] {
-                    if (safe != nullptr)
-                    {
-                        safe->reopenAudioDevice();
-                    }
-                });
+        soundshed::android_audio::SetUsbAudioPathHandler([safe = juce::Component::SafePointer<MainWindow>(this)] {
+            juce::MessageManager::callAsync([safe] {
+                if (safe != nullptr)
+                {
+                    safe->reopenAudioDevice();
+                }
             });
+        });
 
         if (!soundshed::android_audio::UsbMMapAllowed())
         {
             reopenAudioDevice();
         }
+
 #endif
 
 #if !SOUNDSHED_MOBILE
@@ -525,7 +525,7 @@ class MainWindow : public juce::DocumentWindow
         // Note this deliberately does not call setFullScreen(). On Android that
         // collapses the window to 0x0 — the peer already covers the activity, so
         // there is no separate full-screen state to ask for.
-        setBounds(juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea);
+        setBounds(juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.toNearestInt());
 #elif JUCE_IOS
         // The opposite of Android: on iOS full screen is exactly what is wanted. The peer
         // takes the display's user area (the screen less the safe-area insets, so the UI
@@ -627,9 +627,11 @@ class MainWindow : public juce::DocumentWindow
 
         if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         {
-            if (isVisible() && getBounds() != display->userArea)
+            const auto userBounds = display->userBounds.toNearestInt();
+
+            if (isVisible() && getBounds() != userBounds)
             {
-                setBounds(display->userArea);
+                setBounds(userBounds);
             }
         }
     }
@@ -691,6 +693,9 @@ class MainWindow : public juce::DocumentWindow
         int width = soundshed::product::defaultWindowWidth;
         int height = soundshed::product::defaultWindowHeight;
         bool maximized = false;
+        // The editor shown when the window last closed: the launch's guess at the next one,
+        // made before the controller has read the setting (launchWarmsUpWebView).
+        bool nativeEditor = false;
         std::optional<soundshed::WindowChromeColours> chrome;
     };
 
@@ -714,12 +719,22 @@ class MainWindow : public juce::DocumentWindow
             return {state.width, state.height};
         }
 
+        const auto userBounds = primary->userBounds.toNearestInt();
+
         if (state.maximized || hasCommandLineFlag("--fullscreen"))
         {
-            return primary->userArea;
+            return userBounds;
         }
 
-        return juce::Rectangle<int>(state.width, state.height).withCentre(primary->userArea.getCentre());
+        return juce::Rectangle<int>(state.width, state.height).withCentre(userBounds.getCentre());
+    }
+
+    // Whether the curtain should boot the WebView's browser process: not for a native UI,
+    // which would leave six browser processes (~145 MB, measured) running through the launch
+    // for nothing. If the guess is wrong either way, the launch just takes a little longer.
+    static bool launchWarmsUpWebView()
+    {
+        return !PluginProcessorAdapter::expectsNativeEditorAtLaunch(loadWindowState().nativeEditor);
     }
 #endif
 
@@ -780,7 +795,7 @@ class MainWindow : public juce::DocumentWindow
         mShowsNativeEditor = adapter->wantsNativeEditor();
         updateTitle();
 
-        if (auto* editor = processor->createEditorIfNeeded())
+        if (auto* editor = processor->createEditorAndMakeActive())
         {
             setContentOwned(editor, true);
             setResizable(editor->isResizable(), true);
@@ -852,6 +867,8 @@ class MainWindow : public juce::DocumentWindow
                     state.maximized = static_cast<bool>(obj->getProperty(maximizedId));
                 }
 
+                state.nativeEditor = static_cast<bool>(obj->getProperty("nativeEditor"));
+
                 state.chrome = soundshed::WindowChromeColours::fromVar(obj->getProperty("chrome"));
             }
         }
@@ -864,9 +881,9 @@ class MainWindow : public juce::DocumentWindow
 
         if (auto* primary = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         {
-            const auto userArea = primary->userArea;
-            state.width = juce::jmin(state.width, userArea.getWidth());
-            state.height = juce::jmin(state.height, userArea.getHeight());
+            const auto userBounds = primary->userBounds.toNearestInt();
+            state.width = juce::jmin(state.width, userBounds.getWidth());
+            state.height = juce::jmin(state.height, userBounds.getHeight());
         }
 
         return state;
@@ -887,6 +904,7 @@ class MainWindow : public juce::DocumentWindow
         state->setProperty("width", mLastNonMaximizedBounds.getWidth());
         state->setProperty("height", mLastNonMaximizedBounds.getHeight());
         state->setProperty("maximized", isFullScreen());
+        state->setProperty("nativeEditor", mShowsNativeEditor);
 
         if (mWindowChrome.has_value())
         {
@@ -1005,10 +1023,11 @@ class SoundshedGuitarApplication : public juce::JUCEApplication
 
 #endif
 
-#if !SOUNDSHED_MOBILE
+#if !SOUNDSHED_MOBILE && !JUCE_LINUX
         // --native-ui (or --nano) opens the native UI and --web-ui the standard one, and the
-        // choice stays, as Settings' switch would keep it: a way in where the WebView cannot run
-        // (a Linux desktop without WebKitGTK, say). Read when the first editor is built.
+        // choice stays, as the theme flyout's App UI would keep it. Read when the first editor
+        // is built. Not on Linux, where the native UI is the only one
+        // (IPluginHost::NativeEditorOnly): the flags are accepted and do nothing.
         const auto arguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
 
         if (arguments.contains("--native-ui") || arguments.contains("--nano"))
@@ -1025,8 +1044,9 @@ class SoundshedGuitarApplication : public juce::JUCEApplication
 #if !SOUNDSHED_MOBILE
         // Before the plugin holder, whose constructor initialises the engine and opens the
         // audio device on this thread: a window now, and (Windows) the WebView's browser
-        // process booting meanwhile.
-        auto launchCurtain = std::make_unique<LaunchCurtain>(MainWindow::launchCurtainBounds(), true);
+        // process booting meanwhile, unless the window will show the native UI.
+        auto launchCurtain =
+            std::make_unique<LaunchCurtain>(MainWindow::launchCurtainBounds(), MainWindow::launchWarmsUpWebView());
         mMainWindow =
             std::make_unique<MainWindow>(getApplicationName(), createPluginHolder(), std::move(launchCurtain));
 #else

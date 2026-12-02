@@ -23,6 +23,7 @@ export const Features = {
   DebugStateCapture: "debugStateCapture",
   EffectsPerformancePads: "effectsPerformancePads",
   Looper: "looper",
+  PracticeStems: "practiceStems",
 } as const;
 
 export type FeatureId = typeof Features[keyof typeof Features];
@@ -198,12 +199,20 @@ FEATURE_DEFINITIONS.push({
   defaultEnabled: false,
 });
 
+FEATURE_DEFINITIONS.push({
+  id: Features.PracticeStems,
+  key: "features.practiceStems.enabled",
+  label: "Practice Stems & Smart Metronome",
+  description: "Split Practice Tool backing tracks into 6 mixable stems (Drums, Bass, Guitar, Piano, Vocals, Other) using a local neural model (~55 MB one-time download) and sync the app metronome and tempo-aware effects to the track's detected BPM and time signature.",
+  defaultEnabled: true,
+});
+
 export const FEATURE_GROUPS: FeatureGroupDefinition[] = [
   {
     id: "core",
     title: "Core Features",
     description: "These are the default features enabled in the app which you can optionally switch off.",
-    featureIds: [Features.FactoryPresetPacks, Features.Tone3000, Features.ResourceLibrary, Features.RiffLibrary, Features.ToneSharing, Features.Jam, Features.PracticeTool, Features.MultiRig],
+    featureIds: [Features.FactoryPresetPacks, Features.Tone3000, Features.ResourceLibrary, Features.RiffLibrary, Features.ToneSharing, Features.Jam, Features.PracticeTool, Features.PracticeStems, Features.MultiRig],
   },
   {
     id: "power",

@@ -33,7 +33,9 @@
 #include "controller/PracticeTabMessages.h"
 #include "controller/PracticeToolService.h"
 #include "controller/RiffRecorder.h"
+#include "controller/Tone3000OAuthService.h"
 #include "controller/internal/ControllerUtils.h"
+#include "controller/internal/SettingsKeys.h"
 #include "dsp/EffectRegistry.h"
 #include "dsp/NamModelCache.h"
 #include "dsp/effects/BuiltinEffects.h"
@@ -115,6 +117,12 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
     mDemoPreview = std::make_unique<DemoPreviewService>(mHost, mPresetMixer, mDSPMutex, mSignalTest->ActiveFlag(),
                                                         onError, sendToUI);
     mPracticeTool = std::make_unique<PracticeToolService>(mHost, mDSPMutex, onError, sendToUI);
+    mPracticeTool->SetMetronomeSyncCallback([this](double bpm, int timeSigNum, int timeSigDen) {
+        if (mMetronome && mMetronome->ApplySmartSyncTempo(bpm, timeSigNum, timeSigDen))
+        {
+            mPendingStateBroadcast = true;
+        }
+    });
     mRiffRecorder = std::make_unique<RiffRecorder>();
     CreateLooper(sendToUI);
     mPracticeTool->RegisterMessageHandlers(mMessageHandlers);
@@ -123,6 +131,59 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
                                mHost.BrowseFileAsync(BrowseFileType::TablatureFile, "Open Tablature", std::move(done));
                            },
                            [this]() -> storage::JsonStore& { return Store(); }, sendToUI, onError});
+    mTone3000OAuth = std::make_unique<Tone3000OAuthService>(
+        Tone3000OAuthService::Callbacks{
+            [this](std::function<void()> fn) {
+                std::weak_ptr<const bool> alive = mAliveForPostedTasks;
+                mHost.RunOnMainThread([alive = std::move(alive), fn = std::move(fn)]() mutable {
+                    if (!alive.expired() && fn)
+                    {
+                        fn();
+                    }
+                });
+            },
+            sendToUI,
+            [this](const std::string& line) { AppendSessionLog(line); },
+            [this](const std::string& key) -> std::optional<nlohmann::json> {
+                if (mAppSettings.is_object() && mAppSettings.contains(key))
+                {
+                    return mAppSettings[key];
+                }
+                return std::nullopt;
+            },
+            [this](const net::Tone3000OAuthTokens& tokens, const std::string& username) {
+                if (!mAppSettings.is_object())
+                {
+                    mAppSettings = nlohmann::json::object();
+                }
+                mAppSettings[controller_detail::kTone3000OAuthAccessTokenSettingKey] = tokens.accessToken;
+                if (!tokens.refreshToken.empty())
+                {
+                    mAppSettings[controller_detail::kTone3000OAuthRefreshTokenSettingKey] = tokens.refreshToken;
+                }
+                mAppSettings[controller_detail::kTone3000OAuthExpiresAtSettingKey] = tokens.expiresAtMs;
+                if (!username.empty())
+                {
+                    mAppSettings[controller_detail::kTone3000OAuthUsernameSettingKey] = username;
+                }
+                SaveAppSettings();
+                nlohmann::json syncMsg = {{"type", "sharedSyncState"}, {"appSettings", mAppSettings}};
+                SendMessageToUI(syncMsg.dump());
+            },
+            [this]() {
+                if (mAppSettings.is_object())
+                {
+                    mAppSettings.erase(controller_detail::kTone3000OAuthAccessTokenSettingKey);
+                    mAppSettings.erase(controller_detail::kTone3000OAuthRefreshTokenSettingKey);
+                    mAppSettings.erase(controller_detail::kTone3000OAuthExpiresAtSettingKey);
+                    mAppSettings.erase(controller_detail::kTone3000OAuthUsernameSettingKey);
+                    SaveAppSettings();
+                    nlohmann::json syncMsg = {{"type", "sharedSyncState"}, {"appSettings", mAppSettings}};
+                    SendMessageToUI(syncMsg.dump());
+                }
+            },
+        });
+    mTone3000OAuth->RegisterMessageHandlers(mMessageHandlers);
     mHostStateRelay = std::make_unique<HostStateRelay>(mHost);
 }
 
@@ -155,6 +216,17 @@ PluginController::~PluginController()
 
     // Likewise the level meter's worker, whose graphs read the resource library.
     mPresetLevelMeter->Shutdown();
+
+    // Stop the looper worker before the riff library mutex/index declared after mLooper tear down.
+    if (mLooper)
+    {
+        mLooper->Shutdown();
+    }
+
+    if (mTone3000OAuth)
+    {
+        mTone3000OAuth->Shutdown();
+    }
 
     // Close after the workers are done, since they can still write through it.
     // This checkpoints the WAL so the -wal file does not grow across sessions.
@@ -279,7 +351,7 @@ void PluginController::Initialize()
         [this]() { return GetSetlistBankBase(); },
         [this](int bankNumber) { mControlSurface->RequestSetlistBankSelect(bankNumber); },
         [this]() { return GetSetlistBankNumber(); }, [this](int index) { mControlSurface->RequestScene(index); },
-        [this]() { return GetActiveSceneIndex(); });
+        [this]() { return GetActiveSceneIndex(); }, [this](int delta) { mControlSurface->AddPresetDelta(delta); });
 
     // Load automation.json
     const auto automationData = LoadUiStorageJson("automation.json", nlohmann::json::object());
@@ -441,6 +513,16 @@ void PluginController::ProcessAudioLocked(float** inputs, float** outputs, int n
     // Main DSP processing
     mPresetMixer.Process(inputs, outputs, numSamples);
     mLooper->AfterMixer(); // a looper count-in or Bars wrap restarts this block's click
+
+    // When the looper isn't owning the click, let the Practice Tool's Smart Metronome
+    // phase-lock the click to the backing track's beat grid.
+    if (mPracticeTool && !mMetronome->HasLoopClickSync())
+    {
+        if (const auto sync = mPracticeTool->BuildClickSync(); sync.following)
+        {
+            mMetronome->SetLoopClickSync(sync);
+        }
+    }
 
     // Add metronome click on top of processed audio (standalone only)
     mMetronome->Render(outputs, numSamples);
@@ -729,6 +811,9 @@ void PluginController::DrainControlSurfaceRequests()
             break;
         case Kind::Scene:
             SelectSceneByIndexDirect(request.value);
+            break;
+        case Kind::PresetDelta:
+            StepPresetDirect(request.value);
             break;
         }
     }

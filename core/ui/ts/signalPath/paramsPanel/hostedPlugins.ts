@@ -8,7 +8,19 @@ import { showNotification } from "../../notifications.js";
 import { getLibraryResource } from "../../resourceLibrary.js";
 import type { GraphNode } from "../../types.js";
 import { sendNodeResourceUpdate, sendSignalPathNodeConfigUpdate } from "../commands.js";
-import { buildHostedPluginWarningMarkup, buildUnsupportedPluginWarningMarkup, clearInlineHostedPluginLoadError, hostedPluginLoadFailures, isBlockedHostedPluginLibraryEntry, markHostedPluginLoadPending, renderHostedPluginWarningIntoOpenPanel, toggleHostedPluginFavorite } from "../hostedPlugins.js";
+import {
+  buildHostedPluginWarningMarkup,
+  buildUnsupportedPluginWarningMarkup,
+  clearInlineHostedPluginLoadError,
+  hostedPluginLoadFailures,
+  isBlockedHostedPluginLibraryEntry,
+  markHostedPluginLoadPending,
+  renderHostedPluginWarningIntoOpenPanel,
+  requestHostedPluginEditorOnPendingLoad,
+  setHostedPluginListFilter,
+  toggleHostedPluginFavorite,
+  type HostedPluginListFilter,
+} from "../hostedPlugins.js";
 import { getNodeResourceAtIndex } from "../nodeResources.js";
 import { requestNodeParamsRefresh } from "../render.js";
 import { nodeParamsPanelElement } from "../state.js";
@@ -21,6 +33,17 @@ export function bindHostedPluginActionControls(node: GraphNode): void {
 }
 
 export function bindHostedPluginListControls(node: GraphNode): void {
+  const filterButtons = nodeParamsPanelElement?.querySelectorAll<HTMLButtonElement>(
+    ".plugin-host-filter-btn[data-plugin-filter]",
+  );
+  filterButtons?.forEach((button) => {
+    button.addEventListener("click", () => {
+      const next = button.dataset.pluginFilter === "favorites" ? "favorites" : "all";
+      setHostedPluginListFilter(next as HostedPluginListFilter);
+      requestNodeParamsRefresh();
+    });
+  });
+
   const lists = nodeParamsPanelElement?.querySelectorAll<HTMLElement>(".plugin-host-list");
   lists?.forEach((list) => {
     const nodeId = list.dataset.nodeId;
@@ -91,6 +114,57 @@ export function bindHostedPluginListControls(node: GraphNode): void {
       }
     });
 
+    const selectHostedPluginItem = (item: HTMLElement, openEditorAfterLoad: boolean): void => {
+      const resourceId = item.dataset.resourceId;
+      if (!resourceId) {
+        return;
+      }
+
+      if (isBlockedHostedPluginLibraryEntry(resourceId)) {
+        showNotification(
+          "Blocked plugin",
+          "Soundshed plugins cannot be loaded in the hosted plugin slot. Remove this entry if it is invalid.",
+        );
+        renderHostedPluginWarningIntoOpenPanel(
+          nodeId,
+          resourceIndex,
+          buildHostedPluginWarningMarkup(
+            "Blocked Plugin",
+            "Soundshed plugins cannot be loaded in the hosted plugin slot.",
+          ),
+        );
+        return;
+      }
+
+      hostedPluginLoadFailures.delete(nodeId);
+      clearInlineHostedPluginLoadError(list);
+      renderHostedPluginWarningIntoOpenPanel(
+        nodeId,
+        resourceIndex,
+        buildUnsupportedPluginWarningMarkup(getLibraryResource("plugin", resourceId)),
+      );
+
+      list.querySelectorAll(".plugin-host-item").forEach((el) => el.classList.toggle("is-selected", el === item));
+      const openButtons = nodeParamsPanelElement?.querySelectorAll<HTMLButtonElement>(
+        `.plugin-host-open-btn[data-node-id="${nodeId}"]`,
+      );
+      openButtons?.forEach((button) => {
+        button.disabled = false;
+      });
+      item.scrollIntoView({ block: "nearest" });
+      markHostedPluginLoadPending(nodeId, resourceIndex, resourceId, false);
+      sendNodeResourceUpdate(
+        nodeId,
+        "plugin",
+        resourceId,
+        "",
+        resourceIndex,
+        undefined,
+        exposedResourceId,
+        openEditorAfterLoad,
+      );
+    };
+
     list.querySelectorAll<HTMLElement>(".plugin-host-item[data-resource-id]").forEach((item) => {
       item.addEventListener("click", () => {
         if (list.classList.contains("is-loading")) {
@@ -100,41 +174,28 @@ export function bindHostedPluginListControls(node: GraphNode): void {
         if (!resourceId || item.classList.contains("is-selected")) {
           return;
         }
-
-        if (isBlockedHostedPluginLibraryEntry(resourceId)) {
-          showNotification(
-            "Blocked plugin",
-            "Soundshed plugins cannot be loaded in the hosted plugin slot. Remove this entry if it is invalid.",
-          );
-          renderHostedPluginWarningIntoOpenPanel(
-            nodeId,
-            resourceIndex,
-            buildHostedPluginWarningMarkup(
-              "Blocked Plugin",
-              "Soundshed plugins cannot be loaded in the hosted plugin slot.",
-            ),
-          );
+        selectHostedPluginItem(item, false);
+      });
+      item.addEventListener("dblclick", (event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("button")) {
           return;
         }
-
-        hostedPluginLoadFailures.delete(nodeId);
-        clearInlineHostedPluginLoadError(list);
-        renderHostedPluginWarningIntoOpenPanel(
-          nodeId,
-          resourceIndex,
-          buildUnsupportedPluginWarningMarkup(getLibraryResource("plugin", resourceId)),
-        );
-
-        list.querySelectorAll(".plugin-host-item").forEach((el) => el.classList.toggle("is-selected", el === item));
-        const openButtons = nodeParamsPanelElement?.querySelectorAll<HTMLButtonElement>(
-          `.plugin-host-open-btn[data-node-id="${nodeId}"]`,
-        );
-        openButtons?.forEach((button) => {
-          button.disabled = false;
-        });
-        item.scrollIntoView({ block: "nearest" });
-        markHostedPluginLoadPending(nodeId, resourceIndex);
-        sendNodeResourceUpdate(nodeId, "plugin", resourceId, "", resourceIndex, undefined, exposedResourceId, false);
+        const resourceId = item.dataset.resourceId;
+        if (!resourceId) {
+          return;
+        }
+        if (list.classList.contains("is-loading")) {
+          // Click #1 of a double-click on an unselected item starts loading it;
+          // upgrade that in-flight load to open the plugin UI once it completes.
+          requestHostedPluginEditorOnPendingLoad(nodeId, resourceIndex, resourceId);
+          return;
+        }
+        if (item.classList.contains("is-selected")) {
+          sendSignalPathNodeConfigUpdate(nodeId, "showPluginEditor", "1", false);
+          return;
+        }
+        selectHostedPluginItem(item, true);
       });
       item.addEventListener("keydown", (event) => {
         const target = event.target as HTMLElement | null;
@@ -167,6 +228,15 @@ export function bindHostedPluginListControls(node: GraphNode): void {
           event.preventDefault();
           item.click();
         }
+      });
+    });
+
+    list.querySelectorAll<HTMLElement>(".plugin-host-item.is-custom").forEach((item) => {
+      item.addEventListener("dblclick", () => {
+        if (list.classList.contains("is-loading")) {
+          return;
+        }
+        sendSignalPathNodeConfigUpdate(nodeId, "showPluginEditor", "1", false);
       });
     });
 

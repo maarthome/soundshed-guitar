@@ -55,6 +55,7 @@
 #include "uiclient/ScaleGuide.h"
 #include "uiclient/TonesBrowse.h"
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -142,10 +143,11 @@ struct SectionNav
     bool scrollItems = false;       // the rows scroll in the column (a long list)
 };
 
-class WebViewSlot;    // JamPage.cpp
-class ScaleNeck;      // ScaleGuideDraw.h
-class ChordWheelView; // ScaleGuideDraw.h
-class TonePill;       // ScaleGuideDraw.h
+class WebViewSlot;     // JamPage.cpp
+class PracticeTabSlot; // PracticeToolPage.cpp
+class ScaleNeck;       // ScaleGuideDraw.h
+class ChordWheelView;  // ScaleGuideDraw.h
+class TonePill;        // ScaleGuideDraw.h
 class RunTabView;
 class ProgressionTabView;
 class NodeCard;               // NodeCard.h
@@ -418,6 +420,8 @@ class Shell
     void SetChainSlot(guitarfx::uiclient::ChainHistory::Slot slot);
     void CopyChainSlot();
     void ShowPage(Page page);
+    /// Leaves Settings for the page it was opened from, as the web UI's closeSettings (navigation.ts).
+    void CloseSettings();
     void SelectNode(const std::string& nodeId);
     void EnsureSelection();
     void SelectAddedNode();
@@ -898,7 +902,6 @@ class Shell
     void OpenFolderMenu(const std::string& folderId);
     void SelectPresetBrowserFolder(const std::string& folderId);
     [[nodiscard]] Ptr BuildFolderColumn();
-    [[nodiscard]] Ptr BuildSetlistsView(Ptr tabs);
 
     /// How a prompt asks, as the web UI's showPrompt.
     struct PromptOptions
@@ -1023,7 +1026,14 @@ class Shell
     void OpenPracticeProjects(el::rect anchor);
     /// The song sections a loop being named can take (the web's name datalist).
     void OpenPracticeLoopNames(el::rect anchor);
+    void OpenPracticeMix();
     void OpenPracticeEq();
+    [[nodiscard]] bool PracticeTabAvailable() const;
+    [[nodiscard]] nanoq::WebView* EnsurePracticeTabWebView();
+    void SyncPracticeTabWebView(bool covered, float scale, float dpi);
+    void PushPracticeTabScore();
+    void OpenPracticeTabTrackMenu(el::rect anchor);
+    void OpenPracticeTabStavesMenu(el::rect anchor);
     /// Save in the project bar: under the typed name, asking first over a project of that name.
     void SavePracticeProject();
     void DeletePracticeProject();
@@ -1122,6 +1132,12 @@ class Shell
     std::shared_ptr<el::basic_input_box> mJamSearchBox;
     Ptr mJamSearchElement;
     std::weak_ptr<el::port_base> mJamScroll; // where the open section is scrolled to
+    std::weak_ptr<el::port_base> mEffectPageScroll;
+    std::string mEffectPageScrollNodeId;
+    std::weak_ptr<el::port_base> mPluginHostScroll;
+    std::string mPluginHostScrollNodeId;
+    std::string mPluginHostOpenEditorAfterLoadNode;
+    bool mPluginHostFavouritesOnly = false;
     std::unique_ptr<guitarfx::uiclient::PracticeTool> mPractice;
     bool mPracticeDragOver = false; // a track held over the Practice Tool (TrackPracticeDrop)
     // The Practice Tool's fields, kept over the section's rebuilds as the web's inputs are.
@@ -1129,6 +1145,23 @@ class Shell
         mPracticeLinkTitle, mPracticeLinkUrl;
     Ptr mPracticeNameField, mPracticeLoopNameField, mPracticeLoopStartField, mPracticeLoopEndField,
         mPracticeLinkTitleField, mPracticeLinkUrlField;
+    enum class PracticeSubTab
+    {
+        Loops,
+        Tab,
+        Stems,
+        Links,
+    };
+    PracticeSubTab mPracticeSubTab = PracticeSubTab::Loops;
+    std::unique_ptr<nanoq::WebView> mPracticeTabView;
+    std::weak_ptr<PracticeTabSlot> mPracticeTabSlot;
+    bool mPracticeTabPageReady = false;
+    bool mPracticeTabClosed = false;
+    int mPracticeTabLoadedGen = 0;
+    std::vector<std::string> mPracticeTabTracks;
+    int mPracticeTabTrackIdx = 0;
+    std::string mPracticeTabStaves = "tab";
+    long mPracticeTabLastPosMs = -1;
     std::string mPracticeNameFor = "-"; // the project the name box shows
     bool mPracticeIncludePreset = false;
     std::string mPracticeEditingLoop;
@@ -1407,6 +1440,7 @@ class Shell
     void ShowBar(const SlotPtr& slot, Ptr bar);
 
     Page mPage = Page::Chain;
+    Page mPageBeforeSettings = Page::Chain;
     bool mWide = false;               // the full layout is in force
     bool mSplit = false;              // compact, with the chain over the editor (WantsSplit)
     bool mStack = false;              // compact, its bars stacked with no rail (WantsStack)
@@ -1428,7 +1462,7 @@ class Shell
     std::string mLooperShape;
     std::shared_ptr<class Waveform> mLooperWave;
     std::shared_ptr<Button> mLooperMain;
-    std::shared_ptr<Text> mLooperStatus, mLooperTime, mLooperBar;
+    std::shared_ptr<Text> mLooperStatus, mLooperTime, mLooperBar, mLooperDirtyDot;
     std::shared_ptr<class LooperDisplayFace> mLooperFace; // the progress bar and the count-in
     bool mLooperLayersOpen = false;
     std::vector<guitarfx::uiclient::Subscription> mLooperLayerSubs; // the Layers panel's feed
@@ -1502,7 +1536,8 @@ class Shell
     unsigned mDirty = kAll;
     bool mShowingStarting = false;
     std::string mAppliedTheme;
-    std::uint32_t mChromeCaption = 0xffffffffu; // the caption colour last applied, none yet
+    // The caption, text and frame colours last applied, and whether they went to the host's window.
+    std::array<std::uint32_t, 4> mChromeSent{0xffffffffu, 0u, 0u, 0u}; // none yet
     std::string mChainSignature;
     guitarfx::uiclient::SignalFlow mSignalFlow; // what lights the cables, updated per tick
     std::shared_ptr<chain::HitMap> mHitMap;     // where the chain's cards and cables are, for drops
@@ -1518,12 +1553,8 @@ class Shell
     // The playing preset's card and the chosen folder's row, last built: scrolled into view as it opens.
     std::weak_ptr<el::element> mChooserActiveCard, mChooserActiveFolder;
     bool mChooserOpen = false;
-    bool mChooserSetlistsOpen = false;                    // its Setlists section unfolded
-    std::string mLoadingPresetId;                         // the card clicked, dimmed until it is the one playing
-    std::shared_ptr<el::basic_input_box> mFolderNameBox;  // its New Folder Name, kept across rebuilds
-    std::shared_ptr<el::basic_input_box> mSetlistNameBox; // its Setlists' new name and bank, kept across rebuilds
-    std::shared_ptr<el::basic_input_box> mSetlistBankBox;
-    Ptr mSetlistNameElement, mSetlistBankElement;
+    std::string mLoadingPresetId;                        // the card clicked, dimmed until it is the one playing
+    std::shared_ptr<el::basic_input_box> mFolderNameBox; // its New Folder Name, kept across rebuilds
     Ptr mFolderNameElement;
     std::string mPadsEditingId;                        // the setlist the pads' bank editor is open on
     std::optional<std::string> mPadsEditAfterCreate;   // Add bank: edit the new one, not this one, once made
@@ -1570,11 +1601,16 @@ class Shell
     std::optional<SuspendedOverlay> mSuspendedOverlay;
     bool mNextOverlayInterrupts = false;                           // the next ShowOverlay is a confirm or prompt
     std::vector<guitarfx::uiclient::Subscription> mInstrumentSubs; // an open dialog's live feeds
-    // The Riff Library's folder as typed, kept while the section is rebuilt; the engine's path is
-    // put back in it when that changes.
+    // The Riff Library's folder as typed (in Settings -> General), kept while the page is rebuilt;
+    // the engine's path is put back in it when that changes.
     std::shared_ptr<el::basic_input_box> mRiffPathBox;
     Ptr mRiffPathField;
     std::string mRiffPathShown;
+    // The Riff Library's search and filter controls, kept while the list is rebuilt.
+    std::shared_ptr<el::basic_input_box> mRiffSearchBox;
+    Ptr mRiffSearchField;
+    std::string mRiffQuery;
+    int mRiffFilter = 0;             // 0 = All, 1 = Favourites, 2 = Unused
     bool mRiffImportWaiting = false; // Import Audio asked for a file: New Riff opens on its take
     int mRiffImportSerial = 0;
     guitarfx::uiclient::Subscription mImportWatch; // a preset archive import, until it answers

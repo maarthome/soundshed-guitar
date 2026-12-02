@@ -11,6 +11,7 @@
 
 #include "uiclient/UiClient.h"
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <utility>
@@ -288,6 +289,10 @@ class UiCommands
     /// Takes the effect panel's picture away, and the engine's copy of it.
     void ClearUiBackgroundImage();
     void OpenUrl(const std::string& url);
+    /// The colours for the window's title bar and frame, each 0xRRGGBB, as the web UI sends them
+    /// from its header (core/ui/ts/windowChrome.ts). Soundshed Guitar's standalone window takes
+    /// them; anywhere else nothing does.
+    void SetWindowChrome(std::uint32_t caption, std::uint32_t text, std::uint32_t border);
 
     // ── Effect layouts ──────────────────────────────────────────────────────────
     /// Saves `layout` (its whole JSON) into the library as the default for its effect, answered
@@ -457,6 +462,16 @@ class UiCommands
     void SetPracticeToolLooping(bool enabled);
     /// The backing-track EQ: any of ParametricEQEffect's parameters, and/or the switch.
     void SetPracticeToolEq(const std::optional<bool>& enabled, const nlohmann::json& params = nlohmann::json::object());
+    /// Experimental: stem separation, 6-stem mixer, and Smart Metronome sync.
+    void SeparatePracticeToolStems();
+    void CancelPracticeToolStems();
+    void SetPracticeToolStem(const std::string& stemId, std::optional<double> gain, std::optional<bool> muted,
+                             std::optional<bool> solo);
+    void ResetPracticeToolStems();
+    void SetPracticeToolSmartMetronome(const nlohmann::json& payload);
+    /// Tablature: opens the engine's file dialog or recalls a stored score by id.
+    void BrowsePracticeToolTab();
+    void LoadPracticeToolTab(const std::string& id);
 
     // ── Input levelling (Topic::InputLevelling) ─────────────────────────────────────────
     /// Answered by "inputLevelling" (the profiles) and "inputLevellingTraining".

@@ -184,6 +184,17 @@ inline el::color Mix(el::color a, el::color b, float amount)
                      a.blue * amount + b.blue * (1.0f - amount), a.alpha * amount + b.alpha * (1.0f - amount)};
 }
 
+/// `c` through CSS's saturate(amount) filter: its colour drained toward the grey of the same
+/// luminance, so a dark colour stays dark (a mix toward mid grey would lighten it).
+inline el::color Saturate(el::color c, float amount)
+{
+    const float s = amount;
+    const float r = (0.213f + 0.787f * s) * c.red + (0.715f - 0.715f * s) * c.green + (0.072f - 0.072f * s) * c.blue;
+    const float g = (0.213f - 0.213f * s) * c.red + (0.715f + 0.285f * s) * c.green + (0.072f - 0.072f * s) * c.blue;
+    const float b = (0.213f - 0.213f * s) * c.red + (0.715f - 0.715f * s) * c.green + (0.072f + 0.928f * s) * c.blue;
+    return el::color{std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), c.alpha};
+}
+
 /// The card's bounds inside whatever height the row gives it: centred, so every card and cable
 /// in a row shares one centre line.
 inline el::rect CardRect(const el::rect& bounds, float height = kPlainCardHeight)
@@ -397,16 +408,17 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
         constexpr float kRadius = 10.0f;
         const el::color face = mTheme.Card();
 
-        // A bypassed card fades and greys (opacity .45, saturate .35): drawn here by mixing each
-        // colour toward the stage behind it.
+        // A bypassed card fades and greys (.signal-node.bypassed: opacity .45, saturate .35): drawn
+        // here by draining each colour as the filter does, then mixing it toward the stage behind.
         const float fade = on ? 1.0f : 0.45f;
-        const auto ghost = [&](el::color c) {
-            return on ? c : Mix(Mix(c, el::color{0.5f, 0.5f, 0.55f, c.alpha}, 0.35f), mTheme.Bar(), fade);
-        };
+        const auto ghost = [&](el::color c) { return on ? c : Mix(Saturate(c, 0.35f), mTheme.Bar(), fade); };
+        // The same for a translucent colour (the OFF tag, the power, the model's badge): drained,
+        // and its own alpha faded rather than mixed toward the tray.
+        const auto dim = [&](el::color c) { return on ? c : Saturate(c, 0.35f).opacity(c.alpha * fade); };
 
-        // A theme that draws its own modules (Studio 1973's cream caps): the cap as its web UI's,
-        // standing its wall proud of the tray, its border the category's unless the theme sets
-        // its own. Otherwise the shared look below.
+        // A theme that draws its own modules (the light themes' pale boxes, Studio 1973's cream
+        // caps): the cap as its web UI's, standing its wall proud of the tray, its border the
+        // category's unless the theme sets its own. Otherwise the shared look below.
         const auto& skin = mTheme.Controls();
         const NodeSkin& nodeSkin = mLook.selected ? skin.nodes.selected : skin.nodes.plain;
         const bool skinned = nodeSkin.face.drawn;
@@ -419,21 +431,44 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
             const el::color capFace = (faceArgb >> 24) != 0 ? Theme::Argb(faceArgb) : face;
             const el::color category = mLook.missing    ? el::rgba(232, 76, 76, 153)
                                        : mLook.selected ? tint
-                                                        : Mix(tint, capFace, mHover ? 0.12f : 0.28f);
+                                                        : Mix(tint, capFace, mHover ? 0.88f : 0.72f);
             const bool own = !nodeSkin.fixedBorder || mLook.missing;
             const std::uint32_t border = own ? Theme::ArgbOf(ghost(category)) : 0u;
             const std::uint32_t ring =
                 own ? Theme::ArgbOf(tint.opacity(Theme::Argb(nodeSkin.face.box.ringColour).alpha)) : 0u;
             const el::rect cap{r.left, r.top, r.right, r.bottom + nodeSkin.face.wall};
-            DrawKey(cnv, mTheme, cap, nodeSkin.face,
-                    mLook.selected ? skin.backdrops.nodeSelected : skin.backdrops.nodePlain, mHover && !mLook.selected,
-                    false, border, ring);
+            // Bypassed, its border is dashed (.signal-node.bypassed): drawn after the fade below.
+            KeySkin capSkin = nodeSkin.face;
+
+            if (!on)
+            {
+                capSkin.box.border = 0.0f;
+            }
+
+            const el::rect top = DrawKey(cnv, mTheme, cap, capSkin,
+                                         mLook.selected ? skin.backdrops.nodeSelected : skin.backdrops.nodePlain,
+                                         mHover && !mLook.selected, false, border, ring);
+            const float capRadius = std::min(nodeSkin.face.box.radius, std::min(top.width(), top.height()) * 0.5f);
 
             if (!on)
             {
                 // Bypassed: faded toward the tray, as the web UI's opacity.
                 cnv.fill_style(mTheme.Bar().opacity(1.0f - fade));
                 cnv.fill_round_rect(cap, nodeSkin.face.box.radius);
+                // At 72% chosen or not (.signal-node.bypassed comes after :hover and .selected).
+                const el::color edgeColour = mLook.missing ? category : Mix(tint, capFace, 0.72f);
+                const el::color dashed = ghost(own ? edgeColour : Theme::Argb(nodeSkin.face.box.borderColour));
+                cnv.stroke_style(dashed);
+                cnv.line_width(1.0f);
+                StrokeDashedRoundRect(cnv, top.inset(0.5f, 0.5f), std::max(0.0f, capRadius - 0.5f), 4.0f, 3.0f);
+            }
+
+            if (mLook.missing && !mLook.selected)
+            {
+                // Its file is missing: a red line just outside it, as the shared look's.
+                cnv.stroke_style(el::rgba(232, 76, 76, 89));
+                cnv.line_width(1.0f);
+                cnv.stroke_round_rect(top.inset(-0.5f, -0.5f), capRadius + 0.5f);
             }
         }
         else
@@ -462,10 +497,11 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
             }
 
             // The border: the category colour 72% into the face, 88% under the pointer, full when
-            // chosen with a 2 px halo of it outside; red when its file is missing. Dashed when off.
+            // chosen with a 2 px halo of it outside; red when its file is missing. Dashed when off,
+            // and kept at 72% under the pointer then (.signal-node.bypassed comes after :hover).
             const el::color border = mLook.missing    ? el::rgba(232, 76, 76, 153)
                                      : mLook.selected ? tint
-                                                      : Mix(tint, face, mHover ? 0.88f : 0.72f);
+                                                      : Mix(tint, face, mHover && on ? 0.88f : 0.72f);
             cnv.stroke_style(ghost(border));
             cnv.line_width(1.0f);
 
@@ -564,8 +600,8 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
                 const el::rect picture{cx - w * 0.5f, r.top - 8.0f, cx + w * 0.5f, r.top - 8.0f + h};
                 {
                     // At 85%, edge and all, as one layer (.node-layout-thumb); a bypassed card's
-                    // is veiled further.
-                    auto group = cnv.new_group(0.85f);
+                    // fades with the card and is veiled a little for the colour it would lose.
+                    auto group = cnv.new_group(0.85f * fade);
                     {
                         auto state = cnv.new_state();
                         cnv.begin_path();
@@ -575,7 +611,7 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
 
                         if (!on)
                         {
-                            cnv.fill_style(mTheme.Bar().opacity(0.6f));
+                            cnv.fill_style(mTheme.Bar().opacity(0.35f));
                             cnv.fill_rect(picture);
                         }
                     }
@@ -643,12 +679,12 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
                 const auto badgeFont = Font(Weight::SemiBold).size(CardBadgeSize());
                 const float w = el::measure_text(cnv, mLook.badge, badgeFont).x + 12.0f;
                 const el::rect pill{cx - w * 0.5f, y, cx + w * 0.5f, y + 13.0f};
-                cnv.fill_style(el::rgba(56, 118, 98, 71));
+                cnv.fill_style(dim(el::rgba(56, 118, 98, 71)));
                 cnv.fill_round_rect(pill, 6.5f);
-                cnv.stroke_style(el::rgba(128, 230, 188, 92));
+                cnv.stroke_style(dim(el::rgba(128, 230, 188, 92)));
                 cnv.line_width(1.0f);
                 cnv.stroke_round_rect(pill.inset(0.5f, 0.5f), 6.5f);
-                FillText(cnv, mLook.badge, badgeFont, el::rgba(186, 255, 226, 255), pill, HAlign::Centre);
+                FillText(cnv, mLook.badge, badgeFont, ghost(el::rgba(186, 255, 226, 255)), pill, HAlign::Centre);
             }
         }
 
@@ -705,8 +741,8 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
         // Off: a red OFF at the top right, under the power (.node-bypass-badge).
         if (!on && !mLook.iconOnly && !boundary)
         {
-            tag("OFF", 7.0f, r.right - 2.0f, r.top + 20.0f, el::rgba(255, 102, 102, 255), el::rgba(255, 102, 102, 51),
-                el::rgba(0, 0, 0, 0), 4.0f, 2.0f);
+            tag("OFF", 7.0f, r.right - 2.0f, r.top + 20.0f, ghost(el::rgba(255, 102, 102, 255)),
+                dim(el::rgba(255, 102, 102, 51)), el::rgba(0, 0, 0, 0), 4.0f, 2.0f);
         }
 
         // Its file is missing: a red boxed warning sign at the top right, or on a tile at the
@@ -739,10 +775,10 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
         {
             // Red under the pointer (.signal-node-delete:hover).
             const auto x = RemoveRect(r);
-            corner(x, mHoverRemove ? el::rgba(255, 80, 80, 64) : el::rgba(0, 0, 0, 64),
-                   mHoverRemove ? el::rgba(255, 80, 80, 89) : el::rgba(255, 255, 255, 38));
+            corner(x, dim(mHoverRemove ? el::rgba(255, 80, 80, 64) : el::rgba(0, 0, 0, 64)),
+                   dim(mHoverRemove ? el::rgba(255, 80, 80, 89) : el::rgba(255, 255, 255, 38)));
             const auto c = artist::center_point(x);
-            cnv.stroke_style(mHoverRemove ? el::rgba(255, 255, 255, 242) : el::rgba(255, 255, 255, 205));
+            cnv.stroke_style(dim(mHoverRemove ? el::rgba(255, 255, 255, 242) : el::rgba(255, 255, 255, 205)));
             cnv.line_width(1.4f);
             cnv.begin_path();
             cnv.move_to(c.x - 3.0f, c.y - 3.0f);
@@ -762,9 +798,10 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
             const el::color ring = !on           ? el::rgba(255, 80, 80, 89)
                                    : mHoverPower ? el::rgba(116, 228, 158, 102)
                                                  : el::rgba(255, 255, 255, 38);
-            corner(p, fill, ring);
+            // Off, it fades with the card, as the web UI's sits inside the faded node.
+            corner(p, dim(fill), dim(ring));
             mIcons.Draw(cnv, "output", p.inset(3.0f, 3.0f),
-                        !on           ? el::rgba(255, 170, 170, 250)
+                        !on           ? ghost(el::rgba(255, 170, 170, 250))
                         : mHoverPower ? el::rgba(196, 255, 216, 250)
                                       : el::rgba(160, 236, 186, 242));
         }

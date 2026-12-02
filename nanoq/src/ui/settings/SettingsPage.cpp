@@ -363,78 +363,97 @@ Ptr Shell::BuildSettingsPage()
         if (guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::Tone3000))
         {
             heading("Tone3000");
-            beginCard("Tone3000 API");
-            const bool relay = guitarfx::uiclient::tone3000::UsesRelay(mState.appSettings);
-            toggle(
-                "Use Soundshed Tone Search API",
-                [this] { return guitarfx::uiclient::tone3000::UsesRelay(mState.appSettings); },
-                [&commands, this](bool on) {
-                    commands.SetSetting(guitarfx::uiclient::tone3000::kUseRelaySetting, on);
-                    Mark(kPage); // the rows under it change
-                });
+            beginCard("Tone3000 Account");
+            auto& tones = mSession.Tones();
+            const bool signedIn = tones.Tone3000SignedIn();
+            const bool pending = tones.Tone3000SignInPending();
+            const auto username = tones.Tone3000Username();
 
-            if (relay)
+            if (signedIn)
             {
-                // The relay: what it is, the mode, and its health on request.
-                describe("Fetch Tone 3000 results via the Soundshed API.");
-                describe("Connection mode: Soundshed API");
-                auto check = std::make_shared<Button>(
-                    mTheme, "Check API Health",
+                auto signOut = std::make_shared<Button>(
+                    mTheme, "Sign out",
                     [this] {
-                        if (mTone3000HealthChecking)
-                        {
-                            return;
-                        }
-
-                        mTone3000HealthChecking = true;
-                        mTone3000Health = "API health: checking...";
+                        mSession.Tones().SignOutTone3000();
                         Mark(kPage);
-                        mSession.Tones().CheckTone3000Health(
-                            [this, alive = std::weak_ptr<bool>(mAlive)](const std::string& health) {
-                                if (alive.lock())
-                                {
-                                    mTone3000HealthChecking = false;
-                                    mTone3000Health = health;
-                                    Mark(kPage);
-                                }
-                            });
                     },
                     Button::Style::Plain);
-                check->MinWidth(160).TextSize(metrics::kSmallText).Enabled(!mTone3000HealthChecking);
-                row("API Health", Row({Middle(FixedHeight(32, check)), Stretch()}));
-                describe(mTone3000Health);
+                signOut->MinWidth(110).TextSize(metrics::kSmallText);
+                row("Account", Row({Middle(FixedHeight(32, signOut)), Stretch()}));
+                describe(username.empty()
+                             ? "Signed in to Tone3000. Favourites enabled."
+                             : "Signed in as @" + username + ". Favourites enabled.");
+            }
+            else if (pending)
+            {
+                auto cancelBtn = std::make_shared<Button>(
+                    mTheme, "Cancel",
+                    [this] {
+                        mSession.Tones().CancelTone3000SignIn();
+                        Mark(kPage);
+                    },
+                    Button::Style::Plain);
+                cancelBtn->MinWidth(110).TextSize(metrics::kSmallText);
+                row("Account", Row({Middle(FixedHeight(32, cancelBtn)), Stretch()}));
+                describe("Waiting for browser sign-in to complete...");
             }
             else
             {
-                // The player's own key: whether one is stored (never the key), Save and Clear.
-                const bool stored = !guitarfx::uiclient::tone3000::ApiKey(mState.appSettings).empty();
-                auto field = std::make_shared<PickerField>(mTheme, mIcons);
-                field->Set(stored ? "API key stored" : "Enter your Tone3000 API key");
-                field->AccessName("Tone3000 API key");
-                field->onClick = [this] { OpenTone3000KeyDialog(false); };
-                auto saveKey = std::make_shared<Button>(
-                    mTheme, "Save", [this] { OpenTone3000KeyDialog(false); }, Button::Style::Primary);
-                saveKey->TextSize(metrics::kSmallText);
-                auto clearKey = std::make_shared<Button>(
-                    mTheme, "Clear",
-                    [this, &commands] {
-                        commands.SetSetting(guitarfx::uiclient::tone3000::kApiKeySetting, nullptr);
+                auto signIn = std::make_shared<Button>(
+                    mTheme, "Sign in with Tone3000",
+                    [this] {
+                        mSession.Tones().StartTone3000SignIn();
                         Mark(kPage);
                     },
-                    Button::Style::Plain);
-                clearKey->TextSize(metrics::kSmallText).Enabled(stored);
-                row("API Key",
-                    Row({FixedWidth(std::min(300.0f, textWidth - labelWidth - 150.0f), Middle(field)), HGap(8),
-                         Middle(FixedHeight(32, saveKey)), HGap(8), Middle(FixedHeight(32, clearKey)), Stretch()}));
+                    Button::Style::Primary);
+                signIn->MinWidth(180).TextSize(metrics::kSmallText);
+                row("Account", Row({Middle(FixedHeight(32, signIn)), Stretch()}));
+                describe(!tones.Tone3000OAuthError().empty()
+                             ? tones.Tone3000OAuthError()
+                             : "Not signed in. sign in with Tone3000 to view your Favourites.");
             }
+
+            auto check = std::make_shared<Button>(
+                mTheme, "Check API Health",
+                [this] {
+                    if (mTone3000HealthChecking)
+                    {
+                        return;
+                    }
+
+                    mTone3000HealthChecking = true;
+                    mTone3000Health = "API health: checking...";
+                    Mark(kPage);
+                    mSession.Tones().CheckTone3000Health(
+                        [this, alive = std::weak_ptr<bool>(mAlive)](const std::string& health) {
+                            if (alive.lock())
+                            {
+                                mTone3000HealthChecking = false;
+                                mTone3000Health = health;
+                                Mark(kPage);
+                            }
+                        });
+                },
+                Button::Style::Plain);
+            check->MinWidth(160).TextSize(metrics::kSmallText).Enabled(!mTone3000HealthChecking);
+            row("Soundshed API Health", Row({Middle(FixedHeight(32, check)), Stretch()}));
+            describe(mTone3000Health);
 
             endCard();
         }
 
-        // While the Resource Library is on: the drop-down, the button and the file's kind on one row.
-        if (guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ResourceLibrary))
+        // Library: export presets/blends (Resource Library) and riff storage path (Riff Library).
+        const bool showResourceLib =
+            guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ResourceLibrary);
+        const bool showRiffLib = guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::RiffLibrary);
+
+        if (showResourceLib || showRiffLib)
         {
             heading("Library");
+        }
+
+        if (showResourceLib)
+        {
             beginCard("Export Presets & Blends");
             {
                 auto export_ = std::make_shared<Button>(
@@ -451,6 +470,63 @@ Ptr Shell::BuildSettingsPage()
             }
             describe("Exports your presets and every blend, plus IR/NAM files from the library based on the selected "
                      "scope.");
+            endCard();
+        }
+
+        if (showRiffLib)
+        {
+            if (!mState.riffs.known)
+            {
+                commands.GetRiffLibrary();
+            }
+
+            if (!mRiffPathBox)
+            {
+                auto [element, box] =
+                    el::input_box("C:\\Users\\you\\Documents\\SoundshedRiffs", Font(Weight::Regular), 1.0f);
+                mRiffPathBox = box;
+                mRiffPathField = el::share(std::move(element));
+            }
+
+            if (mRiffPathShown != mState.riffs.path && !mRiffPathBox->is_focus())
+            {
+                mRiffPathShown = mState.riffs.path;
+                mRiffPathBox->set_text(mRiffPathShown);
+            }
+
+            const auto setPath = [this] {
+                const auto text = mRiffPathBox ? mRiffPathBox->get_utf8() : std::string();
+                const auto first = text.find_first_not_of(" \t");
+                const auto path = first == std::string::npos
+                                      ? std::string()
+                                      : text.substr(first, text.find_last_not_of(" \t") - first + 1);
+
+                if (path.empty())
+                {
+                    ShowToast("Riff Library path is required", {}, true);
+                    return;
+                }
+
+                mSession.Commands().SetRiffLibraryPath(path);
+            };
+            mRiffPathBox->on_enter = [setPath](std::string_view) {
+                setPath();
+                return true;
+            };
+
+            auto setBtn = std::make_shared<Button>(mTheme, "Set Path", setPath, Button::Style::Primary);
+            setBtn->MinWidth(84).TextSize(metrics::kSmallText);
+            auto refreshBtn = std::make_shared<Button>(
+                mTheme, "Refresh", [this] { mSession.Commands().GetRiffLibrary(); }, Button::Style::Plain);
+            refreshBtn->MinWidth(76).TextSize(metrics::kSmallText);
+
+            beginCard("Riff Library Storage");
+            row("Library Path",
+                Row({FixedWidth(std::max(180.0f, textWidth - labelWidth - 180.0f),
+                                Middle(FixedHeight(32, Rounded(mTheme.Tertiary(), 4.0f, mRiffPathField)))),
+                     HGap(8), Middle(FixedHeight(32, setBtn)), HGap(8), Middle(FixedHeight(32, refreshBtn)),
+                     Stretch()}));
+            describe("Sets where riff takes and riff metadata are stored on disk.");
             endCard();
         }
 
@@ -772,6 +848,10 @@ Ptr Shell::BuildSettingsPage()
 
             // Hosted in Soundshed Guitar, which can draw itself with either UI: the way back to the web
             // UI is the theme flyout's App UI choice (ThemeFlyout.cpp), as the web UI's way here is.
+            // Where there is no way back, on Windows, say why. Not on Linux, where this is simply
+            // the app's UI (IPluginHost::NativeEditorOnly).
+#if defined(_WIN32)
+
             if (mState.environment.nativeEditorOnly)
             {
                 beginCard("Native UI");
@@ -779,6 +859,8 @@ Ptr Shell::BuildSettingsPage()
                          "the WebView2 runtime the standard UI needs is not installed.");
                 endCard();
             }
+
+#endif
         }
         else
         {
@@ -931,6 +1013,17 @@ Ptr Shell::BuildSettingsPage()
 
     auto content = VScroll(mWide ? Pad(24, 20, 24, 12, Col(page))
                                  : Pad(metrics::kPagePad, metrics::kPagePadTop, 14, 12, Col(page)));
-    return Dressed(mTheme, mTheme.Background(), &Backdrops::main, WithSectionNav(std::move(nav), content));
+    auto title = std::make_shared<Text>(mTheme, "Settings", 16.0f, Weight::SemiBold);
+    title->AccessHeading(1);
+    auto closeBtn = std::make_shared<IconButton>(mTheme, mIcons, "ui-close", IconButton::Look::Boxed);
+    closeBtn->Label("Close", 12.0f).Size(78.0f, 30.0f).IconSize(14.0f);
+    closeBtn->AccessName("Close Settings");
+    closeBtn->Tooltip("Close Settings (Esc)");
+    closeBtn->onClick = [this] { CloseSettings(); };
+    const float headerPadX = mWide ? 24.0f : metrics::kPagePad;
+    auto header = FixedHeight(44, Pad(headerPadX, 8, headerPadX, 6, Row({Middle(title), Stretch(), Middle(closeBtn)})));
+    auto headerRule = FixedHeight(1, Fill(mTheme.Text().opacity(0.06f), std::make_shared<el::element>()));
+    return Dressed(mTheme, mTheme.Background(), &Backdrops::main,
+                   Col({header, headerRule, WithSectionNav(std::move(nav), content)}));
 }
 } // namespace nanoq::ui

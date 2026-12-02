@@ -6,11 +6,13 @@
  * is static, assembled from ui-components/.
  */
 
-export const apiKeyInput = document.getElementById("tone3000-api-key-input") as HTMLInputElement | null;
+export const tone3000OAuthSignInButton = document.getElementById("tone3000-oauth-signin") as HTMLButtonElement | null;
 
-export const saveButton = document.getElementById("tone3000-api-key-save");
+export const tone3000OAuthCancelButton = document.getElementById("tone3000-oauth-cancel") as HTMLButtonElement | null;
 
-export const clearButton = document.getElementById("tone3000-api-key-clear");
+export const tone3000OAuthSignOutButton = document.getElementById("tone3000-oauth-signout") as HTMLButtonElement | null;
+
+export const tone3000AccountStatus = document.getElementById("tone3000-account-status") as HTMLElement | null;
 
 export const userInputCalibrationToolbarTrigger = document.getElementById("user-input-calibration-toolbar-trigger") as HTMLButtonElement | null;
 
@@ -125,14 +127,6 @@ export const updateCheckToggle = document.getElementById("update-check-toggle") 
 
 export const channelModeControlToggle = document.getElementById("channel-mode-control-toggle") as HTMLInputElement | null;
 
-export const tone3000UseSoundshedApiToggle = document.getElementById("tone3000-use-soundshed-api-toggle") as HTMLInputElement | null;
-
-export const tone3000ApiKeyRow = document.getElementById("tone3000-api-key-row") as HTMLElement | null;
-
-export const tone3000ProxyInfoHint = document.getElementById("tone3000-proxy-info-hint") as HTMLElement | null;
-
-export const tone3000ApiModeStatus = document.getElementById("tone3000-api-mode-status") as HTMLElement | null;
-
 export const tone3000ProxyHealthRow = document.getElementById("tone3000-proxy-health-row") as HTMLElement | null;
 
 export const tone3000ProxyHealthCheckButton = document.getElementById("tone3000-proxy-health-check") as HTMLButtonElement | null;
@@ -162,6 +156,8 @@ export const tone3000SettingsSection = document.getElementById("settings-tone300
 export const libraryToolsHeading = document.getElementById("settings-library-tools-heading") as HTMLElement | null;
 
 export const libraryToolsSection = document.getElementById("settings-library-tools-section") as HTMLElement | null;
+
+export const riffStorageSettingsSection = document.getElementById("settings-riff-storage-section") as HTMLElement | null;
 
 export const jamPanelButton = document.querySelector('.icon-btn[data-panel="jam"]') as HTMLElement | null;
 

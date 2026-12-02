@@ -333,13 +333,16 @@ PluginProcessorAdapter::PluginProcessorAdapter()
 #endif
     mAssetRoot = locateAssetsRoot();
 
-    // The standalone's page loads once the engine and audio device are up; read its files meanwhile.
-    if (wrapperType == wrapperType_Standalone && !mAssetRoot.empty())
+    mController.Initialize();
+
+    // The standalone's page loads once the audio device is up; read its files meanwhile. After
+    // Initialize, which reads the setting that says whether the window shows the page at all
+    // (the native UI never asks for them, and they would stay in memory all session).
+    if (wrapperType == wrapperType_Standalone && !mAssetRoot.empty() && !firstEditorIsNative())
     {
         soundshed::editor::prefetchUiResources(soundshed::toJuceFile(mAssetRoot).getChildFile("ui"));
     }
 
-    mController.Initialize();
     registerAutomationParameters();
 
     // Metering off until an editor opens and turns it on (SoundshedEditorBase), or a DAW
@@ -461,9 +464,9 @@ void PluginProcessorAdapter::processBlock(juce::AudioBuffer<float>& buffer, juce
     // The play head may only be asked here, on the audio thread; the controller reads tempo
     // and transport on the message thread (the metronome, a riff's tempo), so each block
     // leaves them behind. Asking from the message thread is undefined in the AU wrapper.
-    if (auto* playHead = getPlayHead())
+    if (auto* hostPlayHead = getPlayHead())
     {
-        if (const auto position = playHead->getPosition())
+        if (const auto position = hostPlayHead->getPosition())
         {
             const auto bpm = position->getBpm();
             mHostTempoBpm.store(bpm.hasValue() ? *bpm : 0.0, std::memory_order_relaxed);
@@ -859,11 +862,53 @@ bool webView2RuntimeInstalled()
     return installed;
 }
 #endif
+
+/// NativeEditorOnly, for callers that have no adapter yet.
+bool nativeEditorOnlyHere()
+{
+#if JUCE_WINDOWS && SOUNDSHED_NANOQ_UI
+    // Installed that way, or no WebView2 for the web UI to run in.
+    return installedNativeEditorOnly() || !webView2RuntimeInstalled();
+#elif JUCE_LINUX && SOUNDSHED_NANOQ_UI
+    // Linux always: the native UI is the app's UI there and the WebKitGTK editor is never
+    // opened, whatever the setting says (juce/CMakeLists.txt keeps SOUNDSHED_NANOQ_UI on for Linux).
+    return true;
+#else
+    return false;
+#endif
+}
 } // namespace
 
 void PluginProcessorAdapter::setLaunchEditorChoice(std::optional<bool> nativeEditor)
 {
     launchEditorChoice() = nativeEditor;
+}
+
+bool PluginProcessorAdapter::expectsNativeEditorAtLaunch(bool lastShowedNativeEditor)
+{
+#if SOUNDSHED_NANOQ_UI
+
+    if (nativeEditorOnlyHere())
+    {
+        return true;
+    }
+
+    return launchEditorChoice().value_or(lastShowedNativeEditor);
+#else
+    juce::ignoreUnused(lastShowedNativeEditor);
+    return false;
+#endif
+}
+
+bool PluginProcessorAdapter::firstEditorIsNative() const
+{
+    // createEditor stores the command line's choice as the setting before it asks.
+    if (const auto& choice = launchEditorChoice(); choice.has_value())
+    {
+        return SupportsNativeEditor() && (NativeEditorOnly() || *choice);
+    }
+
+    return wantsNativeEditor();
 }
 
 juce::AudioProcessorEditor* PluginProcessorAdapter::createEditor()
@@ -883,23 +928,28 @@ juce::AudioProcessorEditor* PluginProcessorAdapter::createEditor()
 #endif
 
 #if SOUNDSHED_NANOQ_UI
-    // Experimental: Nano Q's native UI instead of the WebView, when chosen in Settings, perhaps
-    // from another instance's window since this one's was last open.
+    // Nano Q's native UI instead of the WebView: always on Linux (NativeEditorOnly), elsewhere
+    // when chosen in the theme flyout, perhaps from another instance's window since this one's
+    // was last open.
     mController.CatchUpWithSharedSettings();
 
     // The standalone's --native-ui or --web-ui, stored as Settings' switch would store it, so it
-    // lasts and the UI shows it.
+    // lasts and the UI shows it. (Never set on Linux, which has no choice to make: Main.cpp.)
     if (auto& choice = launchEditorChoice(); choice.has_value())
     {
-        const nlohmann::json message{{"type", "setSetting"}, {"key", guitarfx::kNativeEditorSettingKey}, {"value", *choice}};
+        const nlohmann::json message{
+            {"type", "setSetting"}, {"key", guitarfx::kNativeEditorSettingKey}, {"value", *choice}};
         mController.HandleUIMessage(message.dump());
         choice.reset();
     }
 
     if (wantsNativeEditor())
     {
+        // The web UI's files, read ahead for a page that this window will not load.
+        soundshed::editor::releasePrefetchedUiResources();
         return new NanoQUiEditor(*this);
     }
+
 #endif
 
     return new PluginEditor(*this);
@@ -1569,12 +1619,7 @@ bool PluginProcessorAdapter::SupportsNativeEditor() const
 
 bool PluginProcessorAdapter::NativeEditorOnly() const
 {
-#if JUCE_WINDOWS && SOUNDSHED_NANOQ_UI
-    // Installed that way, or no WebView2 for the web UI to run in.
-    return installedNativeEditorOnly() || !webView2RuntimeInstalled();
-#else
-    return false;
-#endif
+    return nativeEditorOnlyHere();
 }
 
 bool PluginProcessorAdapter::wantsNativeEditor() const

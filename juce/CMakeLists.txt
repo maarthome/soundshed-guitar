@@ -137,7 +137,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../core/cmake/GuitarfxSimdLevel.cmake")
 CPMAddPackage(
     NAME nlohmann_json
     GITHUB_REPOSITORY nlohmann/json
-    VERSION 3.11.3
+    VERSION 3.12.0
 )
 
 if (WIN32)
@@ -337,7 +337,7 @@ set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedd
 
 # JUCE is setup in the /JUCE folder and this build enforces a pinned JUCE version.
 # If your checkout drifts, configure will fail with an actionable message.
-set(GUITARFX_REQUIRED_JUCE_VERSION "9.0.5")
+set(GUITARFX_REQUIRED_JUCE_VERSION "9.0.6")
 set(_guitarfx_juce_core_header "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/modules/juce_core/juce_core.h")
 if(NOT EXISTS "${_guitarfx_juce_core_header}")
     message(FATAL_ERROR "Missing JUCE checkout at ${_guitarfx_juce_core_header}. Ensure JUCE is available in juce/JUCE.")
@@ -393,14 +393,31 @@ endif()
 
 add_subdirectory(JUCE)
 
+# Optional legacy (.dll / .vst / .so) plugin hosting via FST (GPLv3+ header).
+include(LegacyPluginHost)
+
 # JUCE's recommended LTO flags (/GL + /LTCG on MSVC, -flto on Clang/GCC).
 # On MSVC, only JUCE's SharedCode wrapper links this (SoundshedGuitarCore, NAM,
 # FusedWaveNet, and PolyNotes do not compile with /GL), so /GL adds no DSP
 # optimization while forcing link.exe to run full LTCG over JUCE once per format
 # (~60 s each) and hitting ICE C1001 on MSVC ARM64. Keep it opt-in on MSVC.
 option(GUITARFX_ENABLE_MSVC_LTO "Enable MSVC /GL + /LTCG on JUCE wrapper code" OFF)
+# Opt-in on GCC too, for the same lack of DSP gain: with the Nano Q UI in the link, GCC 13's LTO
+# stage crashed linking the Linux Standalone (internal compiler error in
+# add_symbol_to_partition_1, x64 and arm64), even with Elements and Artist built without LTO.
+option(GUITARFX_ENABLE_GCC_LTO "Enable GCC -flto on JUCE wrapper code" OFF)
 add_library(guitarfx_lto_flags INTERFACE)
-if(NOT MSVC OR (GUITARFX_ENABLE_MSVC_LTO AND NOT _guitarfx_windows_target_arch MATCHES "^(arm64|arm64ec|aarch64)$"))
+if(MSVC)
+    set(_guitarfx_lto_wanted ${GUITARFX_ENABLE_MSVC_LTO})
+    if(_guitarfx_windows_target_arch MATCHES "^(arm64|arm64ec|aarch64)$")
+        set(_guitarfx_lto_wanted OFF)
+    endif()
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set(_guitarfx_lto_wanted ${GUITARFX_ENABLE_GCC_LTO})
+else()
+    set(_guitarfx_lto_wanted ON)
+endif()
+if(_guitarfx_lto_wanted)
     target_link_libraries(guitarfx_lto_flags INTERFACE juce::juce_recommended_lto_flags)
 endif()
 
@@ -619,6 +636,8 @@ target_compile_definitions(SharedCode
     SOUNDSHED_MOBILE=${SSG_MOBILE_DEFINE}
 )
 
+guitarfx_apply_legacy_plugin_hosting(SharedCode INTERFACE)
+
 if(GUITARFX_JUCE_ASIO_USE_EXTERNAL_SDK)
     target_include_directories(SharedCode INTERFACE ${_guitarfx_asio_external_include_dirs})
 endif()
@@ -644,16 +663,23 @@ target_link_libraries(SharedCode
 # Link the JUCE plugin targets our SharedCode target
 target_link_libraries("${PROJECT_NAME}" PRIVATE SharedCode)
 
-# Experimental: Nano Q's native UI as a second editor beside the WebView (cmake/NanoQUi.cmake),
-# picked in Settings (PluginProcessorAdapter::wantsNativeEditor). On for every desktop build
-# (Windows, macOS, Linux), so it is always there to switch to. The JUCE iOS and Android builds
-# stay on the WebView and are not shipped: mobile ships Nano Q's own apps (nanoq/ios, nanoq/android).
+# Nano Q's native UI as a second editor beside the WebView (cmake/NanoQUi.cmake), picked in the
+# theme flyout (PluginProcessorAdapter::wantsNativeEditor). On for every desktop build (Windows,
+# macOS, Linux), so it is always there to switch to. On Linux it is the only UI the app opens
+# (PluginProcessorAdapter's NativeEditorOnly), so it cannot be turned off there. The JUCE iOS and
+# Android builds stay on the WebView and are not shipped: mobile ships Nano Q's own apps
+# (nanoq/ios, nanoq/android).
 set(_soundshed_nanoq_ui_default ON)
 if(SSG_MOBILE)
     set(_soundshed_nanoq_ui_default OFF)
 endif()
-option(SOUNDSHED_NANOQ_UI "Build Nano Q's native UI as an experimental second editor (desktop)"
+option(SOUNDSHED_NANOQ_UI "Build Nano Q's native UI as a second editor (desktop; the only UI on Linux)"
     ${_soundshed_nanoq_ui_default})
+# my_gui: a Linux build may leave the native UI out (build_pi.sh does), and then opens the
+# WebView UI, which carries this fork's changes. Upstream refuses SOUNDSHED_NANOQ_UI=OFF on Linux.
+if(LINUX AND NOT SOUNDSHED_NANOQ_UI)
+    message(STATUS "SOUNDSHED_NANOQ_UI=OFF: this Linux build opens the WebView UI.")
+endif()
 if(SOUNDSHED_NANOQ_UI)
     include(NanoQUi)
 endif()
@@ -895,6 +921,7 @@ if(WIN32)
             JUCE_MODAL_LOOPS_PERMITTED=1
             GUITARFX_ENABLE_PLUGIN_HOST_TEST_API=1
     )
+    guitarfx_apply_legacy_plugin_hosting(HostedPluginStateCaptureTests PRIVATE)
 
     target_link_libraries(HostedPluginStateCaptureTests
         PRIVATE
@@ -939,6 +966,7 @@ if(WIN32)
             GUITARFX_ENABLE_PLUGIN_HOST_TEST_API=1
             _CRT_SECURE_NO_WARNINGS
     )
+    guitarfx_apply_legacy_plugin_hosting(HostedPluginFormatSharingTests PRIVATE)
 
     target_link_libraries(HostedPluginFormatSharingTests
         PRIVATE
@@ -1024,6 +1052,7 @@ if(WIN32)
             GUITARFX_ENABLE_PLUGIN_HOST_TEST_API=1
             _CRT_SECURE_NO_WARNINGS
     )
+    guitarfx_apply_legacy_plugin_hosting(HostedPluginBatchScanTests PRIVATE)
 
     target_link_libraries(HostedPluginBatchScanTests
         PRIVATE
@@ -1075,6 +1104,7 @@ if(WIN32)
             GUITARFX_ENABLE_PLUGIN_HOST_TEST_API=1
             _CRT_SECURE_NO_WARNINGS
     )
+    guitarfx_apply_legacy_plugin_hosting(HostedPluginChainStressTests PRIVATE)
 
     target_link_libraries(HostedPluginChainStressTests
         PRIVATE

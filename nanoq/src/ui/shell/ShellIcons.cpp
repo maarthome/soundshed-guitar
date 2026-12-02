@@ -64,6 +64,7 @@ void AddShellIcons(Icons& icons)
     icons.Add("ui-up", Svg("0 0 24 24", 2.0f, R"(<polyline points="6 15 12 9 18 15"/>)"));
     icons.Add("ui-chevron-right", Svg("0 0 24 24", 2.0f, R"(<polyline points="9 6 15 12 9 18"/>)"));
     icons.Add("ui-presets", Svg("0 0 24 24", 1.8f, R"(<path d="M4 6h16M4 12h16M4 18h10"/>)"));
+    icons.Add("ui-close", Svg("0 0 24 24", 2.0f, R"(<path d="M6 6l12 12M18 6L6 18"/>)"));
     icons.Add(
         "ui-gear",
         Svg("0 0 24 24", 1.5f,
@@ -85,6 +86,9 @@ void AddShellIcons(Icons& icons)
     icons.Add("ui-save", Svg("0 0 24 24", 2.0f,
                              R"(<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>)"
                              R"(<polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>)"));
+    icons.Add("ui-save-as", Svg("0 0 24 24", 2.0f,
+                                R"(<path d="M19 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7"/>)"
+                                R"(<line x1="18" y1="2" x2="18" y2="8"/><line x1="15" y1="5" x2="21" y2="5"/>)"));
     icons.Add(
         "ui-random",
         Svg("0 0 24 24", 2.0f,
@@ -136,6 +140,17 @@ void AddShellIcons(Icons& icons)
         R"(<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>)");
     icons.Add("ui-record", Svg("0 0 24 24", 1.8f, R"(<circle cx="12" cy="12" r="7"/>)"));
     icons.Add("ui-loop", Svg("0 0 24 24", 1.8f, R"(<path d="M18.5 12a6.5 6.5 0 1 1-2-4.7"/><path d="M17 3.5v4h-4"/>)"));
+    icons.Add("ui-refresh",
+              Svg("0 0 24 24", 2.0f, R"(<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>)"));
+    icons.Add("ui-check-circle",
+              Svg("0 0 24 24", 2.0f, R"(<circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/>)"));
+    icons.Add(
+        "ui-star",
+        Svg("0 0 24 24", 2.0f,
+            R"(<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>)"));
+    icons.Add(
+        "ui-star-filled",
+        R"(<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>)");
     icons.Add(
         "ui-io",
         Svg("0 0 24 24", 1.8f,

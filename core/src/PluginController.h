@@ -67,6 +67,7 @@ class TunerService;
 class GateLearnService;
 class PracticeToolService;
 class LooperService;
+class Tone3000OAuthService;
 
 namespace looper_render
 {
@@ -1171,6 +1172,7 @@ class PluginController
     void SetlistBankChangeDirect(int delta);
     void SelectSetlistBankDirect(int bankNumber);
     void SelectSceneByIndexDirect(int index);
+    void StepPresetDirect(int delta);
 
     // ── State ──────────────────────────────────────────────────────
     IPluginHost& mHost;
@@ -1410,6 +1412,7 @@ class PluginController
     std::unique_ptr<PracticeToolService> mPracticeTool;
     /// The looper's message-thread half (LooperService.h): answers the looper messages itself.
     std::unique_ptr<LooperService> mLooper;
+    std::unique_ptr<Tone3000OAuthService> mTone3000OAuth;
     std::unique_ptr<HostStateRelay> mHostStateRelay;
     /// Idle-tick divider for the practice tool's transport updates.
     int mPracticeToolUpdateCounter = 0;

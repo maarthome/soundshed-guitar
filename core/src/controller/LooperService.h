@@ -181,12 +181,12 @@ class LooperService
         std::string title;
         Tone tone;
         bool toneChanged = false;
-        bool peaksSent = false;
-        std::string key;             ///< Its name on disk, kept across save and load
-        bool sessionWritten = false; ///< Its files are in the session folder
-        bool copiedOut = false;      ///< A first layer moved out of the capture buffer
-        bool reamped = false;        ///< Its wet sound was rendered, not played live
-        std::string riffId;          ///< The riff take it came from, if one
+        const looper::LayerAudio* peaksFor = nullptr; ///< Buffer whose peaks were last sent to UI
+        std::string key;                              ///< Its name on disk, kept across save and load
+        bool sessionWritten = false;                  ///< Its files are in the session folder
+        bool copiedOut = false;                       ///< A first layer moved out of the capture buffer
+        bool reamped = false;                         ///< Its wet sound was rendered, not played live
+        std::string riffId;                           ///< The riff take it came from, if one
         /// The live recording a re-tone replaced, kept so the recorded tone can come back.
         std::shared_ptr<Buffer> recorded;
         std::int64_t recordedRingOut = 0;
@@ -256,6 +256,7 @@ class LooperService
     // Projects.
     ProjectHooks mHooks;
     std::unique_ptr<LooperWorker> mWorker;
+    std::shared_ptr<bool> mAlive = std::make_shared<bool>(true);
     bool mSessionPrepared = false;
     bool mRecoverable = false;
     std::string mProjectId;

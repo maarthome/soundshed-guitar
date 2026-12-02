@@ -30,10 +30,10 @@ namespace
 {
 using cycfi::artist::canvas;
 
-/// The theme's --radius-md: 6, and 3 in the square-cut Stage, Eleven and Studio 1973 themes.
+/// The theme's --radius-md: 6, and 3 in the square-cut Stage and Eleven themes.
 float RadiusMd(const Theme& theme)
 {
-    return theme.Name() == "stage" || theme.Name() == "high-gain" || theme.Name() == "studio-1973" ? 3.0f : 6.0f;
+    return theme.Name() == "stage" || theme.Name() == "high-gain" ? 3.0f : 6.0f;
 }
 
 /// The meter (.gate-learn-meter): the threshold's range across, the noise floor heard hatched
@@ -133,8 +133,8 @@ class GateLearnMeter final : public el::element, public Drawn
             if (mLevel)
             {
                 cnv.fill_style(el::rgba(240, 240, 248, 128));
-                cnv.add_round_rect(el::rect{b.left - 2.0f, b.top + 3.0f, std::max(b.left, at(*mLevel)), b.bottom - 3.0f},
-                                   2.0f);
+                cnv.add_round_rect(
+                    el::rect{b.left - 2.0f, b.top + 3.0f, std::max(b.left, at(*mLevel)), b.bottom - 3.0f}, 2.0f);
                 cnv.fill();
             }
 
@@ -397,8 +397,8 @@ Ptr Shell::BuildGateLearn(GateLearnTarget target)
 
     if (!multiband)
     {
-        return Col({FixedHeight(kMeterHeight, meter), VGap(kGap), FixedHeight(kScaleHeight, Row({low, Stretch(), high})),
-                    VGap(kGap), controls});
+        return Col({FixedHeight(kMeterHeight, meter), VGap(kGap),
+                    FixedHeight(kScaleHeight, Row({low, Stretch(), high})), VGap(kGap), controls});
     }
 
     // One labelled meter per band (.gate-learn-band), the scale under the meters alone.

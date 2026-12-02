@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <set>
 
 namespace guitarfx::uiclient
@@ -714,6 +715,7 @@ void UiCommands::BrowseNodeResource(const std::string& nodeId, const std::string
 
     if (resourceType == "plugin")
     {
+        payload["openPluginEditorAfterLoad"] = true;
         mClient.MutableState().pluginLoadFailures.erase(nodeId);
         mClient.MutableState().pluginLoadsPending.insert(nodeId);
     }
@@ -1193,6 +1195,16 @@ void UiCommands::ClearUiBackgroundImage()
 void UiCommands::OpenUrl(const std::string& url)
 {
     mClient.Send("openUrl", {{"url", url}});
+}
+
+void UiCommands::SetWindowChrome(std::uint32_t caption, std::uint32_t text, std::uint32_t border)
+{
+    const auto hex = [](std::uint32_t rgb) {
+        char out[8];
+        std::snprintf(out, sizeof(out), "#%06x", static_cast<unsigned>(rgb & 0xffffffu));
+        return std::string(out);
+    };
+    mClient.Send("setWindowChrome", {{"caption", hex(caption)}, {"text", hex(text)}, {"border", hex(border)}});
 }
 
 // ── Effect layouts ───────────────────────────────────────────────────────────

@@ -27,7 +27,7 @@ import { applyUiViewState } from "../navigation.js";
 import { replaceNavigationViewState } from "../navigationState.js";
 import { showNotification } from "../notifications.js";
 import { applyPerformancePadAppSettings, refreshPerformancePads } from "../performancePads.js";
-import { applyPresetArchiveSessionState, applyPresetRecentsFromAppSettings, populatePresetDropdown, rejectPendingPresetRequest, renderActivePreset, updatePresetActionButtons, updatePresetDropdownSelection } from "../presets.js";
+import { PRESET_SOURCE_FILTER_SETTING, applyPresetArchiveSessionState, applyPresetRecentsFromAppSettings, populatePresetDropdown, rejectPendingPresetRequest, renderActivePreset, updatePresetActionButtons, updatePresetDropdownSelection } from "../presets.js";
 import { normalizePresetScenes } from "../presetScenes.js";
 import { migratePresetNodeTypes } from "../presetV2.js";
 import { applyRiffLibraryState } from "../riffLibrary.js";
@@ -291,6 +291,9 @@ export function onAppSettingChanged(payload: IncomingPayload): void {
   const change = payload as { key?: unknown; value?: AppSettingValue };
   if (typeof change.key === "string" && change.key) {
     recordAppSetting(change.key, change.value ?? null);
+    if (change.key === PRESET_SOURCE_FILTER_SETTING) {
+      renderActivePreset();
+    }
   }
 }
 

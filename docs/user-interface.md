@@ -170,6 +170,8 @@ keeps the existing Library/Folder behavior.
 | `practiceToolPlaybackEnded` | `{}` | Practice Tool: playback reached the end of the file (non-looping) |
 | `practiceToolTabLoaded` | `{id, fileName, data}` | Practice Tool tab view: a score file's bytes (base64), just opened or recalled by `id` (its content hash in the document store) |
 | `practiceToolTabFailed` | `{id, error}` | Practice Tool tab view: a recalled score `id` is no longer stored |
+| `practiceToolStemsState` | `{engineAvailable, modelDownloaded, cachedAvailable, status, progress, stage, error, stems}` | Practice Tool stems: separation status (`"idle"`, `"downloading"`, `"separating"`, `"ready"`, `"error"`) and each stem's `{id, label, gain, muted, solo, waveformPeaks?}`; the peaks come once, when separation is ready |
+| `practiceToolSmartMetronomeState` | `{enabled, valid, bpm, effectiveBpm, timeSigNum, timeSigDen, offsetSec, confidence, fromDrums}` | Practice Tool smart metronome: the detected beat grid; `effectiveBpm` follows the playback speed |
 | `audioDeviceState` | `{available, error, state}` | Standalone: the whole audio/MIDI device setup, sent after every `audioDevice` request and every device manager change. `error` is the failed request's reason, else `""`. `available: false` (and no `state`) means a plugin format, where the host owns the devices. See [Audio Device](#audio-device) |
 | `audioDeviceLevels` | `{input, xruns}` | Standalone: raw device input level in dB (floor −100) and the driver's dropout count (−1 if it cannot count), at 15 Hz while a `watchLevels` lease is held |
 | `looperState` | `{available, enabled, state, playing, positionSec, lengthSec, canUndo, canRedo, layerCount, memoryMb, tempoLocked, click, clickBar, settings, projectId, projectTitle, dirty, recoverable, bars?, barIndex?, tempoBpm?, countInBeatsLeft?, armWaitingSec?, recordedSec?, notice?}` | The looper (standalone). `state` is `empty`, `countIn`, `armed`, `recording`, `playing`, `overdubArmed`, `overdubbing` or `stopped`. `bars`, `barIndex` and `tempoBpm` come with a Bars loop, `countInBeatsLeft` while counting in, `armWaitingSec` while armed. `click` is the metronome's on/off, which is the loop's click, and `clickBar` where in the metronome's bar the loop starts (0..1). `settings` is the `setLooper` fields as stored. `projectId` and `projectTitle` name the looper project the loop was saved as or loaded from (empty for an unsaved loop), `dirty` says it has changed since, and `recoverable` that the last session ended with an unsaved loop. `notice` explains something once: a refused press (`disabled`, `noCapture`, `tooLong`, `noSpare`, `noLayerFree`, `noTempo`, `tooShort`, `memory`) or a project outcome (`nothingToSave`, `saveFailed`, `loadFailed`, `exported`, `exportFailed`). Sent on every change, and about 15 times a second while the loop runs or a take records |
@@ -346,6 +348,11 @@ keeps the existing Library/Folder behavior.
 | `setPracticeToolBalance` | `{balance}` | Practice Tool: stereo balance, `-1` (full left) to `+1` (full right) |
 | `setPracticeToolLoopRegion` | `{startSec, endSec, restart?}` or `{}` | Practice Tool: set (or, with bounds omitted, clear) the active loop region — the engine has no concept of the loop library itself. With `restart: true` it also turns looping on and jumps to the region's start, all as one change: what selecting a loop sends. Without it the bounds move and playback carries on (a handle being dragged) |
 | `setPracticeToolLooping` | `{enabled}` | Practice Tool: enable/disable looping of the active region |
+| `separatePracticeToolStems` | `{}` | Practice Tool stems: split the loaded track into stems (downloading the model first if needed); progress arrives as `practiceToolStemsState` |
+| `cancelPracticeToolStems` | `{}` | Practice Tool stems: cancel a running separation |
+| `setPracticeToolStem` | `{stem, gain?, muted?, solo?}` | Practice Tool stems: one stem's mix, by its `id`; omitted fields are unchanged |
+| `resetPracticeToolStems` | `{}` | Practice Tool stems: put every stem back to unity, unmuted, no solo |
+| `setPracticeToolSmartMetronome` | `{enabled?, bpm?, halfTime?, doubleTime?, timeSigNum?, timeSigDen?, offsetSec?, nudgeBeats?, reanalyze?}` | Practice Tool smart metronome: adjust the beat grid. `reanalyze: true` re-detects it and ignores the rest; `halfTime`/`doubleTime` apply when `bpm` is absent, `nudgeBeats` when `offsetSec` is absent |
 | `setPracticeToolEq` | `{enabled?, params?}` | Practice Tool: backing-track EQ. Both fields optional and applied independently — the toggle alone, one band's `{lowGain, lowFreq, lowQ}` mid-drag, or the whole curve on a project recall. `params` keys are `ParametricEQEffect`'s own (`lowGain`/`lowFreq`/`lowQ`, `lowMid*`, `highMid*`, `high*`); unknown keys are ignored and every value is clamped by the effect |
 
 The engine also answers a few requests the UI itself never sends:
@@ -680,8 +687,9 @@ which controls development/authoring tools.
 **App UI** (`ui.nativeEditor`, `core/ui/ts/settings/nativeEditor.ts`) is a Standard | Native
 (Nano) Beta choice at the bottom of the footer's theme flyout, shown only when `environment.nativeEditor`
 is true: the host can build either editor (`IPluginHost::SupportsNativeEditor`; every desktop
-build on Windows, macOS and Linux, where `SOUNDSHED_NANOQ_UI` is on by default, and never the
-JUCE iOS or Android builds, which are not shipped: mobile ships Nano Q's own apps). On, the JUCE app draws itself with Nano Q's
+build on Windows and macOS, where `SOUNDSHED_NANOQ_UI` is on by default, and never the
+JUCE iOS or Android builds, which are not shipped: mobile ships Nano Q's own apps). Linux has no
+choice to show: it uses the native UI only (below). On, the JUCE app draws itself with Nano Q's
 native UI (`juce/source/NanoQUiEditor.*`, see [plans/nano-q-ui-in-juce.md](plans/nano-q-ui-in-juce.md))
 instead of the WebView. It is an ordinary `setSetting`; the JUCE adapter also passes the change to
 the standalone window, which swaps its editor in place with no relaunch (`MainWindow::switchEditorIfChosen`
@@ -698,10 +706,15 @@ instance.
 
 Two more ways in, for a machine where the WebView cannot run:
 
-- **Command line** (the standalone, any desktop): `--native-ui` (or `--nano`) and `--web-ui` store
-  the setting before the first editor is built (`PluginProcessorAdapter::setLaunchEditorChoice`,
-  read in `juce/source/Main.cpp`), so the choice lasts. Meant for Linux without a working
-  WebKitGTK.
+- **Command line** (the standalone on Windows and macOS): `--native-ui` (or `--nano`) and
+  `--web-ui` store the setting before the first editor is built
+  (`PluginProcessorAdapter::setLaunchEditorChoice`, read in `juce/source/Main.cpp`), so the
+  choice lasts.
+- **Native UI only** (Linux, always): the app and plugins build only the native UI
+  (`IPluginHost::NativeEditorOnly` is true in every Linux build, and `juce/CMakeLists.txt`
+  refuses `SOUNDSHED_NANOQ_UI=OFF` there). `ui.nativeEditor` is ignored, the command-line flags
+  do nothing, and the native UI shows no App UI choice, beta notice or Settings note. WebKitGTK
+  is not loaded, so it need not be installed to run the app; building still needs its headers.
 - **Native UI only** (Windows): the installer's advanced task "Use only the native (Nano) UI"
   writes `NativeUiOnly=1` under `Software\Soundshed\Soundshed Guitar\Installer` (HKLM, or HKCU for a
   per-user install), and the app and plugins then build only the native UI
@@ -1322,14 +1335,12 @@ Advanced.
   `retryTone3000BrowserAccess` runs it when they arrive.
 - **The Tone 3000 tab opens on Discover** (`tone3000Discover.ts`, `tone3000DiscoverModel.ts`,
   `css/tone3000-discover*.css`), with Search and Favourites beside it. Discover is a hero
-  carousel of this week's trending top 10 with the "Hot list" chart beside it, a "Something different" card
-  (trending tones of one other gear, rotating by day, not-yet-imported first, none from the top
-  10) and "Creators", the most downloaded creators. It is three requests (`tones/trending`, the same with
-  `gear=`, `users?sort=downloads`), kept together for an hour in memory and localStorage
-  (`guitarfx.tone3000Discover.v1`) and fetched again only when stale or on Refresh/Retry; an
-  answer with a failed part is shown but not kept. The carousel has no timer: a progress bar's
-  CSS animation runs per slide and its `animationend` advances, so hover or keyboard focus
-  pauses it and reduced motion stops it. A creator opens Search limited to them
+  carousel of this week's trending top 10 with the "Hot list" chart beside it, and "Creators",
+  the most downloaded creators. It is two requests (`tones/trending`, `users?sort=downloads`),
+  kept together for an hour in memory and localStorage (`guitarfx.tone3000Discover.v1`) and
+  fetched again only when stale or on Refresh/Retry; an answer with a failed part is shown but
+  not kept. The carousel advances every 8 seconds, paused on hover or keyboard focus and stopped
+  under reduced motion. A creator opens Search limited to them
   (`creators=<username>`, categories hidden, a "Tones by" chip clears it); the creator is part of
   the cached request's key. Typing a search on Discover moves to Search. The last search is
   restored behind Discover, so Search shows it again from the cache.

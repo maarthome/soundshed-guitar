@@ -24,6 +24,7 @@ enum class Feature
     ToneSharing,
     Jam,
     PracticeTool,
+    PracticeStems,
     MultiRig,
     // Power: off unless switched on.
     ToneBuilder,

@@ -33,6 +33,7 @@ option(GUITARFX_OPTIMISE_NAM_IN_DEBUG "Build the fetched NAM core optimised in D
 # before the fused pass.
 option(GUITARFX_FUSED_WAVENET_NEON "Run NAM models on the fused WaveNet's NEON kernel on arm64" ON)
 option(GUITARFX_CORE_ENABLE_WASM_EFFECTS "Build the generic WASM effect host" ON)
+option(GUITARFX_CORE_ENABLE_STEM_SEPARATION "Build the local Demucs stem separation engine for the Practice Tool" ON)
 # The web UI bundle (core/ui, built with npm) is for the WebView product; a product with a native UI
 # (Nano Q) has no use for it and turns this off.
 option(GUITARFX_CORE_BUILD_WEB_UI "Build the web UI bundle in core/ui with npm, when npm is found" ON)
@@ -341,9 +342,10 @@ endif()
 if(NOT TARGET guitarfx_minimp3)
     include(FetchContent)
     FetchContent_Declare(guitarfx_minimp3_src
-        # Pinned to master as of 2026-07-27.
+        # Pinned to master as of 2026-11-22: security fixes for uninitialized reads in
+        # ist_pos and qmf_state, and the allocator macros moved to minimp3_ex.h.
         GIT_REPOSITORY https://github.com/lieff/minimp3.git
-        GIT_TAG ea99364f61c14656440e8d77e9c233ccf3124633)
+        GIT_TAG 48e3a085f0e1a99446b34614e1e7f17f09dc2e82)
 
     if(POLICY CMP0169)
         cmake_policy(PUSH)
@@ -384,14 +386,14 @@ if(GUITARFX_CORE_ENABLE_WASM_EFFECTS AND NOT TARGET guitarfx_wasmtime)
     # Wasmtime runs modules shared by other people, so stay on a supported line: 48 is the LTS
     # (security fixes until 2028-08). Bumping the version means new hashes below; GitHub lists
     # each asset's SHA-256: gh api repos/bytecodealliance/wasmtime/releases/tags/v<ver>
-    set(GUITARFX_WASMTIME_VERSION "48.0.8")
-    set(_guitarfx_wasmtime_sha256_x86_64-windows "31c2d97399b2555c06233a5fe0d2ba7373d020dae584107b1e3f459dd1756c42")
-    set(_guitarfx_wasmtime_sha256_aarch64-windows "2dd5ec2f86b9d50da93e4f29985472c0520ee3545e5ab9e8771430f39011c269")
-    set(_guitarfx_wasmtime_sha256_i686-windows "3ebdad8029d60db09fde17735e1e732e2168274302f582a279a11904ab1a2a3c")
-    set(_guitarfx_wasmtime_sha256_x86_64-macos "07dc84f84debc1cca9f79c5b75200799296bb53d83f2e9d0e8dc83fe05245a63")
-    set(_guitarfx_wasmtime_sha256_aarch64-macos "2c7c4e75ca41f505867ef7c836c942c6b1190f708939753d10d1927585eaed59")
-    set(_guitarfx_wasmtime_sha256_x86_64-linux "6cd2e5a976d68932afb546c2d14d89ba9e5578127a9716a13500dde40fc1e0e6")
-    set(_guitarfx_wasmtime_sha256_aarch64-linux "3bb7d77fcbf0da214b7d56fc1f244e77b6dbb51b740c63ff7cbd8ece398308dc")
+    set(GUITARFX_WASMTIME_VERSION "48.0.10")
+    set(_guitarfx_wasmtime_sha256_x86_64-windows "2c5cd1a231c0b6aee80ecc700d68946bca4afaa09b728f6f8c43db64207ae682")
+    set(_guitarfx_wasmtime_sha256_aarch64-windows "accd2024f30de754cdd2fddd24bbad0eba502d6e85eb8100a56f19e9cfaefc24")
+    set(_guitarfx_wasmtime_sha256_i686-windows "a918b1efdd7913ef1164de40ade3d5389f93e8f552e6d694876b200fa964513b")
+    set(_guitarfx_wasmtime_sha256_x86_64-macos "3bd16df4a8beedb510e8b92a9a3063da8b4187a6ebbc4f363b25397d436ef232")
+    set(_guitarfx_wasmtime_sha256_aarch64-macos "868e59b586157b2497d5cd3004a588dde85c8542b4ff2366acc069a7da5d6927")
+    set(_guitarfx_wasmtime_sha256_x86_64-linux "5fc9a0b8c825ae7e2730f41f6260ec38556236f28bcd34fbb9b76e15c9f56e27")
+    set(_guitarfx_wasmtime_sha256_aarch64-linux "7be1929dd01708212668696cf55b224b4c82bd562bc231596122563e2eb32a3d")
 
     # Wasmtime publishes one C API bundle per architecture. A universal macOS build
     # (CMAKE_OSX_ARCHITECTURES "arm64;x86_64", as the released app is) takes both and joins
@@ -543,6 +545,29 @@ if(GUITARFX_CORE_FETCH_DEPS)
     endif()
 endif()
 
+# Local Demucs v4 (HTDemucs 6-stem) source separation library (MIT, C++17 + Eigen).
+# Populate sources only; we compile its 8 src/*.cpp files in cmake/Demucs without its CLI/test deps.
+if(GUITARFX_CORE_ENABLE_STEM_SEPARATION AND GUITARFX_CORE_FETCH_DEPS AND NOT DEFINED demucs_cpp_SOURCE_DIR)
+    include(FetchContent)
+    FetchContent_Declare(demucs_cpp
+        GIT_REPOSITORY https://github.com/sevagh/demucs.cpp.git
+        GIT_TAG 4edae497a114de1ccb17ac9b4a2b8fc0144714d7)
+
+    if(POLICY CMP0169)
+        cmake_policy(PUSH)
+        cmake_policy(SET CMP0169 OLD)
+    endif()
+
+    FetchContent_GetProperties(demucs_cpp)
+    if(NOT demucs_cpp_POPULATED)
+        FetchContent_Populate(demucs_cpp)
+    endif()
+
+    if(POLICY CMP0169)
+        cmake_policy(POP)
+    endif()
+endif()
+
 # Ensure fast A2 WaveNet path is always enabled for whichever NAM core target is present.
 guitarfx_enforce_nam_a2_fast(NeuralAmpModelerCore)
 guitarfx_enforce_nam_a2_fast(nam)
@@ -614,6 +639,8 @@ set(GUITARFX_CORE_SOURCES
     src/controller/ScaleGuideMessages.cpp
     src/controller/PracticeTabMessages.h
     src/controller/PracticeTabMessages.cpp
+    src/controller/Tone3000OAuthService.h
+    src/controller/Tone3000OAuthService.cpp
     src/controller/GateLearnService.h
     src/controller/GateLearnService.cpp
     src/controller/TelemetryPublisher.h
@@ -845,6 +872,8 @@ set(GUITARFX_CORE_SOURCES
     src/resources/CustomEffectLibrary.cpp
     src/resources/ResourceLibrary.h
     src/resources/ResourceLibrary.cpp
+    src/resources/PluginBinaryInfo.h
+    src/resources/PluginBinaryInfo.cpp
     src/resources/PluginPathUtils.h
     src/resources/PluginPathUtils.cpp
     src/resources/Lv2PluginSelector.h
@@ -883,6 +912,14 @@ set(GUITARFX_CORE_SOURCES
     src/music/ScaleGuideView.cpp
 
     # Utilities
+    src/dsp/BeatGridAnalyzer.h
+    src/dsp/BeatGridAnalyzer.cpp
+    src/dsp/StemSeparator.h
+    src/dsp/StemSeparator.cpp
+    src/net/Http.h
+    src/net/Http.cpp
+    src/net/Tone3000OAuth.h
+    src/net/Tone3000OAuth.cpp
     src/util/Base64.h
     src/util/Base64.cpp
     src/util/FileIO.h
@@ -901,6 +938,8 @@ set(GUITARFX_CORE_SOURCES
     src/util/Utf8.h
     src/util/Wav.h
     src/util/Wav.cpp
+    src/util/Qoa.h
+    src/util/Qoa.cpp
     src/util/AudioDecoder.h
     src/util/AudioDecoder.cpp
     src/util/SpscRingBuffer.h
@@ -925,6 +964,22 @@ if(GUITARFX_CORE_ENABLE_WASM_EFFECTS)
         src/dsp/effects/WasmPlatform.h
         src/dsp/effects/WasmPlatform.cpp
     )
+endif()
+
+# Platform HTTP transport (WinHTTP on Windows, NSURLSession on Apple, optional libcurl on Linux).
+# Lives in SoundshedGuitarCore so both the engine (stem model download) and SoundshedUiClient share it.
+option(GUITARFX_UICLIENT_CURL "Linux: give the native UIs' HTTP a libcurl transport" OFF)
+get_property(_guitarfx_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+if(WIN32)
+    list(APPEND GUITARFX_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpWin.cpp")
+elseif(APPLE AND "OBJCXX" IN_LIST _guitarfx_languages)
+    list(APPEND GUITARFX_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpApple.mm")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpApple.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+elseif(GUITARFX_UICLIENT_CURL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(CURL 7.87 REQUIRED) # CURLOPT_QUICK_EXIT
+    list(APPEND GUITARFX_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpCurl.cpp")
+else()
+    list(APPEND GUITARFX_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpNone.cpp")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -1021,6 +1076,18 @@ if(GUITARFX_JAM_YOUTUBE_API_KEY STREQUAL "")
 else()
     message(STATUS "Jam YouTube API key: bundled")
 endif()
+if(NOT DEFINED GUITARFX_TONE3000_PUBLISHABLE_KEY)
+    set(GUITARFX_TONE3000_PUBLISHABLE_KEY "$ENV{GUITARFX_TONE3000_PUBLISHABLE_KEY}")
+endif()
+string(STRIP "${GUITARFX_TONE3000_PUBLISHABLE_KEY}" GUITARFX_TONE3000_PUBLISHABLE_KEY)
+if(GUITARFX_TONE3000_PUBLISHABLE_KEY MATCHES "[\"\\\\]")
+    message(FATAL_ERROR "GUITARFX_TONE3000_PUBLISHABLE_KEY contains a quote or backslash")
+endif()
+if(GUITARFX_TONE3000_PUBLISHABLE_KEY STREQUAL "")
+    message(STATUS "Tone3000 publishable key: not set; Tone3000 OAuth sign-in will use runtime setting if configured")
+else()
+    message(STATUS "Tone3000 publishable key: bundled")
+endif()
 configure_file("${GUITARFX_CORE_ROOT}/config/BundledApiKeys.h.in"
                "${CMAKE_CURRENT_BINARY_DIR}/generated/BundledApiKeys.h" @ONLY)
 
@@ -1069,12 +1136,12 @@ elseif(TARGET nam)
 endif()
 
 if(DEFINED NeuralAmpModelerCore_SOURCE_DIR)
-    target_include_directories(SoundshedGuitarCore PUBLIC
+    target_include_directories(SoundshedGuitarCore SYSTEM PUBLIC
         "${NeuralAmpModelerCore_SOURCE_DIR}"
         "${NeuralAmpModelerCore_SOURCE_DIR}/Dependencies/eigen"
     )
     if(NOT TARGET nlohmann_json::nlohmann_json)
-        target_include_directories(SoundshedGuitarCore PUBLIC
+        target_include_directories(SoundshedGuitarCore SYSTEM PUBLIC
             "${NeuralAmpModelerCore_SOURCE_DIR}/Dependencies/nlohmann"
         )
     endif()
@@ -1092,29 +1159,45 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PolyNotes"
                  "${CMAKE_CURRENT_BINARY_DIR}/PolyNotes")
 target_link_libraries(SoundshedGuitarCore PUBLIC SoundshedGuitarPolyNotes)
 
+# Local HTDemucs 6-stem separator for the Practice Tool (experimental).
+if(GUITARFX_CORE_ENABLE_STEM_SEPARATION AND DEFINED demucs_cpp_SOURCE_DIR AND EXISTS "${demucs_cpp_SOURCE_DIR}/src/model.hpp")
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Demucs"
+                     "${CMAKE_CURRENT_BINARY_DIR}/Demucs")
+    target_link_libraries(SoundshedGuitarCore PUBLIC SoundshedGuitarDemucs)
+    target_compile_definitions(SoundshedGuitarCore PUBLIC GUITARFX_ENABLE_STEM_SEPARATION=1)
+endif()
+
+if(WIN32)
+    target_link_libraries(SoundshedGuitarCore PRIVATE winhttp ws2_32 bcrypt)
+elseif(APPLE AND "OBJCXX" IN_LIST _guitarfx_languages)
+    target_link_libraries(SoundshedGuitarCore PRIVATE "-framework Foundation")
+elseif(GUITARFX_UICLIENT_CURL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(SoundshedGuitarCore PRIVATE CURL::libcurl)
+endif()
+
 if(DEFINED nam_oversampler_audio_dsp_tools_SOURCE_DIR)
     # A generated copy of its resampler with local fixes, not the checkout itself; see the module.
     include("${CMAKE_CURRENT_LIST_DIR}/cmake/GuitarfxAudioDSPTools.cmake")
     guitarfx_prepare_audio_dsp_tools("${nam_oversampler_audio_dsp_tools_SOURCE_DIR}"
                                      _guitarfx_audio_dsp_tools_include)
-    target_include_directories(SoundshedGuitarCore PUBLIC "${_guitarfx_audio_dsp_tools_include}")
+    target_include_directories(SoundshedGuitarCore SYSTEM PUBLIC "${_guitarfx_audio_dsp_tools_include}")
 endif()
 
 # Signalsmith headers
 if(TARGET signalsmith_linear::headers)
     target_link_libraries(SoundshedGuitarCore PUBLIC signalsmith_linear::headers)
 elseif(DEFINED signalsmith_linear_SOURCE_DIR)
-    target_include_directories(SoundshedGuitarCore PUBLIC "${signalsmith_linear_SOURCE_DIR}/include")
+    target_include_directories(SoundshedGuitarCore SYSTEM PUBLIC "${signalsmith_linear_SOURCE_DIR}/include")
 endif()
 
 if(TARGET signalsmith_stretch::headers)
     target_link_libraries(SoundshedGuitarCore PUBLIC signalsmith_stretch::headers)
 elseif(DEFINED signalsmith_stretch_SOURCE_DIR)
-    target_include_directories(SoundshedGuitarCore PUBLIC "${signalsmith_stretch_SOURCE_DIR}")
+    target_include_directories(SoundshedGuitarCore SYSTEM PUBLIC "${signalsmith_stretch_SOURCE_DIR}")
 endif()
 
 if(DEFINED stftpitchshift_SOURCE_DIR AND EXISTS "${stftpitchshift_SOURCE_DIR}/cpp/StftPitchShift/STFT.h")
-    target_include_directories(SoundshedGuitarCore PUBLIC "${stftpitchshift_SOURCE_DIR}/cpp")
+    target_include_directories(SoundshedGuitarCore SYSTEM PUBLIC "${stftpitchshift_SOURCE_DIR}/cpp")
 else()
     message(FATAL_ERROR "stftPitchShift sources are required for transpose_stft. Set stftpitchshift_SOURCE_DIR or enable GUITARFX_CORE_FETCH_DEPS.")
 endif()
@@ -1158,41 +1241,16 @@ file(GLOB GUITARFX_UICLIENT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/uiclient/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/uiclient/*.h")
 
-# HTTP for the native UIs (src/net/Http.h): the portable workers, and this platform's transport.
-# WinHTTP on Windows, NSURLSession on Apple platforms where Objective-C++ is enabled, and libcurl on
-# Linux for a product that turns it on (Soundshed Guitar's Linux builds use JUCE's URL, and should
-# not gain a dependency for it); elsewhere a transport that reports no network, which a product
-# replaces with its own (HttpTransport). Android stays there.
-option(GUITARFX_UICLIENT_CURL "Linux: give the native UIs' HTTP a libcurl transport" OFF)
-list(APPEND GUITARFX_UICLIENT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/Http.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/net/Http.cpp")
-get_property(_guitarfx_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
-if(WIN32)
-    list(APPEND GUITARFX_UICLIENT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpWin.cpp")
-elseif(APPLE AND "OBJCXX" IN_LIST _guitarfx_languages)
-    list(APPEND GUITARFX_UICLIENT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpApple.mm")
-    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpApple.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-elseif(GUITARFX_UICLIENT_CURL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    find_package(CURL 7.87 REQUIRED) # CURLOPT_QUICK_EXIT
-    list(APPEND GUITARFX_UICLIENT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpCurl.cpp")
-else()
-    list(APPEND GUITARFX_UICLIENT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/net/HttpNone.cpp")
-endif()
-
 add_library(SoundshedUiClient STATIC ${GUITARFX_UICLIENT_SOURCES})
 target_link_libraries(SoundshedUiClient PUBLIC SoundshedGuitarCore)
-if(WIN32)
-    target_link_libraries(SoundshedUiClient PRIVATE winhttp)
-elseif(APPLE AND "OBJCXX" IN_LIST _guitarfx_languages)
-    target_link_libraries(SoundshedUiClient PRIVATE "-framework Foundation")
-elseif(GUITARFX_UICLIENT_CURL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(SoundshedUiClient PRIVATE CURL::libcurl)
-endif()
 target_include_directories(SoundshedUiClient PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_options(SoundshedUiClient PRIVATE $<TARGET_PROPERTY:SoundshedGuitarCore,COMPILE_OPTIONS>)
 guitarfx_apply_release_optimizations(SoundshedUiClient)
+# PIC, as SoundshedGuitarCore: the JUCE VST3/CLAP shared objects link it on Linux.
 set_target_properties(SoundshedUiClient PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
+    POSITION_INDEPENDENT_CODE ON
     FOLDER "GuitarFX"
 )
 

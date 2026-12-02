@@ -909,6 +909,11 @@ void PluginController::HandleSaveLocalLibraryResourceRequest(const nlohmann::jso
             updatePayload["exposedResourceId"] = payload["exposedResourceId"];
         }
 
+        if (payload.value("openPluginEditorAfterLoad", false))
+        {
+            updatePayload["openPluginEditorAfterLoad"] = true;
+        }
+
         HandleUpdateNodeResourceRequest(updatePayload);
     }
 
@@ -1842,9 +1847,9 @@ bool PluginController::KeepActiveResourcePreview()
         }
 
         std::string error;
-        const auto imported = ImportResourceFile(std::move(resource), keepAs.value("provider", "remote"),
-                                                 keepAs.value("subfolder", ""), keepAs.value("fileName", ""), bytes,
-                                                 error);
+        const auto imported =
+            ImportResourceFile(std::move(resource), keepAs.value("provider", "remote"), keepAs.value("subfolder", ""),
+                               keepAs.value("fileName", ""), bytes, error);
 
         if (!imported)
         {

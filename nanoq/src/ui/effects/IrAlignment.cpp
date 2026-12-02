@@ -67,10 +67,10 @@ el::color MatchFill(const Theme& theme)
     return theme.IsLight() ? el::rgba(40, 104, 160, 77) : el::rgba(72, 168, 224, 102);
 }
 
-/// The theme's --radius-sm: 4, and 2 in the square-cut Stage, Eleven and Studio 1973 themes.
+/// The theme's --radius-sm: 4, and 2 in the square-cut Stage and Eleven themes.
 float RadiusSm(const Theme& theme)
 {
-    return theme.Name() == "stage" || theme.Name() == "high-gain" || theme.Name() == "studio-1973" ? 2.0f : 4.0f;
+    return theme.Name() == "stage" || theme.Name() == "high-gain" ? 2.0f : 4.0f;
 }
 
 /// One of the section's buttons (.ir-alignment-controls button): an input-coloured box with a
@@ -173,8 +173,7 @@ class OffsetField final : public el::element, public Drawn, public Focusable
     bool key(const el::context& ctx, el::key_info k) override
     {
         bool changed = false;
-        const bool used = InlineEdit::FieldKey(
-            mEdit, k, [this] { return mText; }, onTyped, changed);
+        const bool used = InlineEdit::FieldKey(mEdit, k, [this] { return mText; }, onTyped, changed);
 
         if (changed)
         {
@@ -986,12 +985,8 @@ Ptr Shell::BuildIrAlignment(const guitarfx::GraphNode& node, bool inverts)
         setOffset(value && std::isfinite(*value) ? *value : 0.0);
     };
     panel.offset = offsetField;
-    std::vector<Ptr> controls{Middle(caption("Offset")),
-                              HGap(6),
-                              FixedWidth(OffsetField::kWidth, offsetField),
-                              HGap(6),
-                              Middle(caption("ms")),
-                              HGap(12)};
+    std::vector<Ptr> controls{Middle(caption("Offset")), HGap(6), FixedWidth(OffsetField::kWidth, offsetField), HGap(6),
+                              Middle(caption("ms")),     HGap(12)};
 
     for (const auto& [label, step] : std::vector<std::pair<const char*, double>>{{"\xE2\x88\x92"
                                                                                   "0.1",
@@ -1080,14 +1075,15 @@ Ptr Shell::BuildIrAlignment(const guitarfx::GraphNode& node, bool inverts)
     panel.note = note;
 
     // The legend: each IR's colour and name, 12 px apart, over the waveforms.
-    auto legend = Row({LegendKey(mTheme, "IR A", ColourA(mTheme)), HGap(12), LegendKey(mTheme, "IR B", ColourB(mTheme))});
+    auto legend =
+        Row({LegendKey(mTheme, "IR A", ColourA(mTheme)), HGap(12), LegendKey(mTheme, "IR B", ColourB(mTheme))});
 
     SyncIrAlignment();
-    return boxed("Alignment", Col({FixedHeight(kHeaderH, Row({legend, HGap(12), status})), VGap(kGap),
-                                   FixedHeight(kWavesH, waves), VGap(kGap), FixedHeight(kStripH, strip), VGap(kGap),
-                                   FixedHeight(kControlsH, Row(controls)), VGap(kGap),
-                                   FixedHeight(kReadoutH, Row(readouts)), VGap(kGap),
-                                   FixedHeight(kResponseCardH, plot), VGap(kGap), FixedHeight(kNoteH, note)}));
+    return boxed("Alignment",
+                 Col({FixedHeight(kHeaderH, Row({legend, HGap(12), status})), VGap(kGap), FixedHeight(kWavesH, waves),
+                      VGap(kGap), FixedHeight(kStripH, strip), VGap(kGap), FixedHeight(kControlsH, Row(controls)),
+                      VGap(kGap), FixedHeight(kReadoutH, Row(readouts)), VGap(kGap), FixedHeight(kResponseCardH, plot),
+                      VGap(kGap), FixedHeight(kNoteH, note)}));
 }
 
 void Shell::SyncIrAlignment()

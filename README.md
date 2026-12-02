@@ -1,175 +1,58 @@
 # Soundshed Guitar
 
-Soundshed Guitar is a guitar/bass effects app and plugin combining Neural Amp Modeler (NAM) with a modern UI. It targets VST3, AU and CLAP formats (AAX is disabled by default; see below) with an extensible signal graph architecture.
+Soundshed Guitar is a fast, modern guitar and bass effects app and plugin powered by [Neural Amp Modeler (NAM)](https://www.neuralampmodeler.com/). Built around a custom SIMD-accelerated NAM engine that runs **2–4x faster** than standard NAM plugins, it runs as a standalone desktop app or in your DAW as a **VST3**, **AU**, or **CLAP** plugin.
 
-Downloads: https://guitar.soundshed.com
+**[Download Soundshed Guitar](https://guitar.soundshed.com)** · **[Changelog](CHANGELOG.md)** · **[Build from Source](BUILD.md)**
 
-Requirements: x64 CPU with AVX2 support (Intel Haswell 2013+, AMD Excavator 2015+), or M1 onwards for macOS. Windows builds can drop to a lower SIMD baseline with `build_windows.bat --simd avx` (Intel Sandy Bridge 2011+, AMD Bulldozer 2011+, still fully vectorised) or `--simd sse2` (no AVX at all).
-
-![Screenshot](https://guitar.soundshed.com/img/site/amp.png)
+![Soundshed Guitar main interface](https://guitar.soundshed.com/img/site/amp.png)
 
 ## Features
 
-- Neural Amp Modeler DSP for amp/pedal captures, with optional global 2x–32x time-scaled oversampling
-- Flexible signal graph with arbitrary effect ordering and parallel paths
-- Preset management with category support and content-addressed resource deduplication
-- Remote preset search/download for community sharing
-- WebView UI (HTML/CSS/TypeScript)
+### Amp Modeling, Cabinets & Effects
+- **Fast NAM Engine (Fused WaveNet):** Load `.nam` amp and pedal captures (A1 and A2) through our custom SIMD-accelerated Fused WaveNet engine (AVX2, SSE, and ARM NEON). It runs **2–4x faster** than the standard reference NAM engine used by typical NAM apps. This leaves plenty of CPU headroom to stack multiple captures, blend models, or run optional global 2x–32x oversampling at low latency.
+- **Cabinets & IRs:** Dual-IR cabinet loader with zero-latency convolution, A/B side-by-side blending, phase alignment, and built-in cabinet simulation.
+- **Full Effects Library:** Classic drives (overdrive, distortion, fuzz), parametric and graphic EQs, modulation (chorus, flanger, phaser, tremolo, rotary, vibe, wah, ring mod, dispersal), delays (digital, tape, analog, doubler), studio reverbs (including **Verbal**'s 12 reverb machines, plate, hall, vintage digital, and reverse/gated), pitch/transpose/harmonizer, and zero-latency multi-band dynamics (compressor, distortion, gate).
+- **Guitar to MIDI:** Track single notes or full chords with mono, polyphonic, and polyphonic MPE (per-note pitch bend) modes.
 
-## Documentation
+### Signal Chain & Live Control
+- **Flexible Signal Graph:** Arrange effects in any order with parallel splits (copy, blend, A/B switch, dynamics, pitch, or stereo routing), nested branches, and global pre/post chains.
+- **Multi-Rig & Scenes:** Run multiple rigs in parallel through a built-in mixer and switch tones mid-song with scenes.
+- **MIDI & DAW Automation:** Map MIDI controllers with MIDI Learn, footswitches, expression pedals, and DAW automation lanes to effect parameters, bypasses, and scenes.
+- **Setlists:** Organize your favorite presets into performance banks for quick switching.
 
-See [docs/](docs/) for architecture and reference documentation:
+### Tone Discovery & Presets
+- **Tone 3000 Integration:** Browse trending captures, top creators, and full tone pages directly inside the app.
+- **Community Preset Sharing:** Search, preview, and install community presets and tone packs, or share your own.
 
-| Document | Description |
-|----------|-------------|
-| [Agent Quickstart](docs/agent-quickstart.md) | Minimal, high-signal guide for AI agents |
-| [Architecture Overview](docs/architecture-overview.md) | System layers, design principles, performance targets |
-| [Signal Chain](docs/signal-chain.md) | Graph model, execution, buffer management |
-| [FX Library](docs/fx-library.md) | Effect types, registry, resource configuration |
-| [Data Models](docs/data-models.md) | Preset schema, storage layout |
-| [User Interface](docs/user-interface.md) | WebView architecture, message protocol |
-| [Network API](docs/network-api.md) | REST API, client, plugin formats |
-| [Theme System](docs/theme-system.md) | CSS theming |
+### Practice & Utility Tools
+- **Guitar Looper:** Record and overdub multi-layer loops synced to the metronome, save them as projects, and re-amp layers through different presets.
+- **Tuner & Intonation Check:** High-accuracy chromatic tuner with bass range support and a fret-by-fret intonation check with setup guidance.
+- **Practice Tool & Trainer:** Play along with backing tracks, load Guitar Pro / MusicXML / alphaTex tablature synced to audio, and practice with the built-in Scale, Chord, and Arpeggio trainer.
 
-## Agent Context Bundle
+### Interface & Customization
+- **Themes & Custom Layouts:** Switch between multiple built-in themes, set custom panel backgrounds, or design custom effect layouts.
+- **Choice of UI:** On Windows and macOS, use the standard WebView UI or switch to the fast Native UI (beta). On Linux the app always uses the Native UI.
 
-For minimal context with high coverage, load these files:
+## Platforms & System Requirements
 
-- docs/agent-quickstart.md
-- docs/architecture-overview.md
-- docs/signal-chain.md
-- docs/fx-library.md
-- docs/data-models.md
-- docs/user-interface.md
-- .github/copilot-instructions.md
+- **Formats:** Standalone app, VST3, AU (macOS), and CLAP.
+- **Windows:** 64-bit Windows with an AVX2-capable CPU (Intel Haswell 2013+ / AMD Excavator 2015+). Older x64 CPUs (AVX or SSE2) and Windows ARM64 are supported when building from source—see [BUILD.md](BUILD.md).
+- **macOS:** Apple Silicon (M1 or later).
+- **Linux:** 64-bit Linux with an AVX2-capable CPU.
 
-## Quick Start
+## Building from Source & Developer Docs
 
-1. **Clone and configure**
-   ```powershell
-   git clone <repo-url>
-   cd soundshed-guitar
-   cmake -S juce -B juce/builds -DCMAKE_BUILD_TYPE=RelWithDebInfo
-   ```
-   CMake fetches core dependencies (for example NeuralAmpModelerCore) via FetchContent.
+Want to compile Soundshed Guitar yourself or explore the internals?
 
-2. **Build**
-   ```powershell
-   cmake --build juce/builds --config RelWithDebInfo
-   ```
+- **[BUILD.md](BUILD.md)** — Prerequisites, platform build guides (Windows, macOS, Linux, iOS, Android), SIMD options, and optional formats (such as AAX).
+- **[TESTING.md](TESTING.md)** — Test suites, benchmarks, audio A/B checks, and plugin validators.
+- **[docs/](docs/)** — Architecture overview, signal chain internals, effect library reference, UI protocol, and theme documentation.
 
-3. **Install**
-   - **Windows VST3**: Copy `.vst3` from `build/SoundshedGuitar.vst3` to `C:\Program Files\Common Files\VST3\`
-   - **macOS VST3**: Copy to `~/Library/Audio/Plug-Ins/VST3/`
+## Third-Party Libraries and Components
 
-## SDK Requirements
+Soundshed Guitar is built with open-source and third-party components including JUCE (and CLAP JUCE extensions), NeuralAmpModelerCore, AudioDSPTools, Eigen, Signalsmith Audio, Wasmtime, Microsoft WebView2, nlohmann/json, and others.
 
-| Format | Requirement |
-|--------|-------------|
-| VST3 | Set `VST3_SDK_ROOT` environment variable |
-| AU | macOS with Xcode command-line tools |
-| AAX | Disabled by default. Enable with `GUITARFX_ENABLE_AAX=1` (build scripts) or `-DGUITARFX_ENABLE_AAX=ON` (CMake); requires Avid SDK access |
-
-## Branding
-
-Edit `core/config/GuitarFXConfig.h` to customize plugin name and manufacturer. Rebuild after changes.
-
-## Development
-
-- **UI source**: `core/ui/ts/` (TypeScript)
-- **Build UI**: `cd core/ui && npm run build`
-- **Mobile**: iOS, iPadOS and Android ship Soundshed Nano Q, the native UI only
-  ([docs/plans/nano-q-ios.md](docs/plans/nano-q-ios.md), [docs/plans/nano-q-android.md](docs/plans/nano-q-android.md)).
-  The JUCE web-UI builds for them ([docs/android-build.md](docs/android-build.md),
-  [docs/ios-build.md](docs/ios-build.md)) are kept for development but not shipped.
-- **Native UI on the desktop**: every Windows, macOS and Linux build includes the native (Nano Q)
-  UI (beta) beside the web UI; App UI in the footer's Theme flyout switches between them
-- **Core tests**: Enable with `GUITARFX_CORE_BUILD_TESTS=ON`, run via CTest
-
-## Prerequisites
-`git submodule update --init --recursive `
-- node/npm, ts (`npm install -f typescript`)
-```
-cd /core/ui/ 
-npm install
-```
-## JUCE Linux Release Build
-
-The JUCE target can be built and staged on Linux with the root helper script:
-
-```bash
-bash ./build_linux.sh --arch x64 --zip
-bash ./build_linux.sh --arch arm64 --zip
-```
-
-This configures `juce/builds-linux-x64` and `juce/builds-linux-arm64`, builds the JUCE Standalone, VST3, and CLAP targets, stages Linux distribution layouts in `linux-dist-x64/` and `linux-dist-arm64/`, writes the standalone app to `opt/Soundshed/soundshed-guitar/soundshed-guitar`, and creates per-architecture archives for distribution.
-
-To build both Linux targets in one invocation, use:
-
-```bash
-bash ./build_linux.sh --arch all --zip
-```
-
-When cross-compiling, the helper uses the repo toolchain files under `cmake/toolchains/`. Install the matching cross compiler plus target sysroot, and set `GUITARFX_LINUX_SYSROOT`, `GUITARFX_LINUX_PKG_CONFIG_LIBDIR`, and `GUITARFX_LINUX_PKG_CONFIG_SYSROOT_DIR` if your distro packages live outside the default search paths.
-
-To include the LV2 bundle in the Linux build and staging layout, enable it explicitly:
-
-```bash
-bash ./build_linux.sh --arch x64 --lv2 --zip
-bash ./build_linux.sh --arch arm64 --lv2 --zip
-```
-
-If you need to match CI dependencies on Ubuntu, install the JUCE Linux packages used by the workflow first:
-
-```bash
-sudo apt-get update
-sudo apt-get install libasound2-dev libx11-dev libxinerama-dev libxext-dev libfreetype6-dev libwebkit2gtk-4.1-dev libglu1-mesa-dev ninja-build
-# The native (Nano) UI, built into every desktop build: Elements' X11 host and Cairo.
-sudo apt-get install libxrandr-dev libxcursor-dev libcairo2-dev libharfbuzz-dev libwebp-dev libfontconfig1-dev
-```
-
-The app can also draw itself with the native (Nano) UI instead of the WebView, for a desktop
-where WebKitGTK is missing or misbehaves. Start it once with `--native-ui` and it stays that way
-(Standard under App UI in the native UI's Theme flyout, or `--web-ui`, goes back):
-
-```bash
-/opt/Soundshed/soundshed-guitar/soundshed-guitar --native-ui
-```
-## Windows
-Full rebuild:
-```
-Remove-Item -Recurse -Force juce/builds
-cmake -G "Visual Studio 18 2026" -A x64 -S juce -B juce/builds 
-cmake --build juce/builds --config Release --target ALL_BUILD --parallel
-```
-
-### Debug Tools
-
-**Offline Processing Test**
-```powershell
-cmake --build build --config Debug --target GuitarFX_OfflineProcessingTest
-./GuitarFX_OfflineProcessingTest.exe input.wav output.wav [model.nam] [cabinet.wav]
-```
-
-**VST3 Debug Host**
-```powershell
-cmake --build build --config Debug --target VST3DebugHost
-./VST3DebugHost.exe --windowed
-```
-Testing plugin builds with external resources can be done with pluginval against the generated VST3.
-
-## Third-party Libraries and Components
-
-This repository depends on or vendors the following third-party libraries and SDK components:
-
-- JUCE and the CLAP JUCE extensions in `juce/`
-- Microsoft WebView2 for the Windows WebView host path
-- NeuralAmpModelerCore, NAM-Oversampler AudioDSPTools, and Eigen used by the NAM DSP stack in `core/`
-- nlohmann/json, Signalsmith Audio linear/stretch, stftPitchShift, miniz, and the Wasmtime C API in the core CMake dependency setup
-- jszip, TypeScript, and Vitest in `core/ui/`
-
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the upstream LICENSE files,
-and package manifests for the exact license terms of each dependency.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), upstream `LICENSE` files, and package manifests for the exact license terms of each dependency.
 
 ## License
 
@@ -177,7 +60,7 @@ AGPL-3.0. Third-party components retain their upstream licenses.
 
 ## Copyright
 
-- Soundshed and Soundshed Guitar are copyright Webprofusion Pty Ltd via soundshed.com and permission to re-use the Soundshed/Soundshed Guitar brand is not granted.
-- All services/APIs used by the app are excusively for use by our own software unless permission to use has been granted in writing to your project.
-- All content resources (NAM, IR etc) are copyright their respective creators. 
-- For DMCA requests etc contact guitar at soundshed.com.
+- Soundshed and Soundshed Guitar are copyright Webprofusion Pty Ltd via soundshed.com, and permission to reuse the Soundshed or Soundshed Guitar brand is not granted.
+- All services and APIs used by the app are exclusively for use by our own software unless permission to use them has been granted in writing to your project.
+- All content resources (NAM models, IRs, etc.) are copyright their respective creators.
+- For DMCA or licensing inquiries, contact guitar at soundshed.com.

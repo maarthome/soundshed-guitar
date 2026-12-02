@@ -679,6 +679,7 @@ struct LooperLayer
     bool solo = false;
     std::string presetName;
     bool toneChanged = false;
+    std::string wetSource = "live"; // "live" or "reamp"
     bool canRevert = false;
     double retoneProgress = -1.0; // 0..1 while it is re-amped, else -1
     std::vector<float> peaksL;    // 256 buckets across the loop, once the layer is finished
@@ -689,12 +690,15 @@ struct LooperSettings
 {
     bool enabled = false;
     int maxSeconds = 60;
+    int memoryBudgetMb = 512;
+    double level = 1.0;
     std::string start = "press"; // "press" or "armed"
     std::string length = "free"; // "free" or "bars"
     int bars = 4;
     int countInBars = 1;
     bool clickWhileRecording = true;
     std::string afterRecord = "play"; // "play" or "overdub"
+    double armThresholdDb = -50.0;
     double alignOffsetMs = 0.0;
 };
 
@@ -729,6 +733,7 @@ struct LooperState
     int barIndex = 0; // 1-based
     double tempoBpm = 0.0;
     int countInBeatsLeft = 0;
+    double armWaitingSec = -1.0;
     double recordedSec = 0.0;
     LooperSettings settings;
     std::string projectId;
@@ -745,6 +750,50 @@ struct LooperState
 // practiceToolFileLoaded, practiceToolTransportState, practiceToolPlaybackEnded). Loops,
 // faders and projects are the UI's (uiclient/PracticeTool.h), as in the web UI.
 
+struct PracticeToolStemChannel
+{
+    std::string id;
+    std::string label;
+    double gain = 1.0;
+    bool muted = false;
+    bool solo = false;
+    std::vector<float> waveformPeaks;
+};
+
+struct PracticeToolStemsState
+{
+    bool engineAvailable = false;
+    bool modelDownloaded = false;
+    bool cachedAvailable = false;
+    std::string status = "idle"; // "idle" | "downloading" | "separating" | "ready" | "error"
+    double progress = 0.0;
+    std::string stage;
+    std::string error;
+    std::vector<PracticeToolStemChannel> stems;
+};
+
+struct PracticeToolSmartMetronomeState
+{
+    bool enabled = false;
+    bool valid = false;
+    double bpm = 120.0;
+    double effectiveBpm = 120.0;
+    int timeSigNum = 4;
+    int timeSigDen = 4;
+    double offsetSec = 0.0;
+    double confidence = 0.0;
+    bool fromDrums = false;
+};
+
+struct PracticeToolTabState
+{
+    std::string id;
+    std::string fileName;
+    std::string dataBase64;
+    std::string error;
+    int generation = 0;
+};
+
 struct PracticeToolTrack
 {
     std::string filePath; // a real path, or a bare file name for one loaded from bytes
@@ -756,6 +805,9 @@ struct PracticeToolTrack
     double positionSec = 0.0;
     double positionAt = 0.0; // when positionSec was reported (LooperClockNow)
     int endings = 0;         // counts practiceToolPlaybackEnded
+    PracticeToolStemsState stems;
+    PracticeToolSmartMetronomeState smartMetronome;
+    PracticeToolTabState tab;
 };
 
 struct Environment

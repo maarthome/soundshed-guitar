@@ -104,6 +104,7 @@ Shell::~Shell()
     // tuner left on with the window closed kept the output muted, with nothing left to turn it
     // off. The session, and so the engine, is still there (NanoQPresenter::on_detach).
     mInstrumentSubs.clear();
+    mLooperLayerSubs.clear();
 
     if (auto closed = std::move(mOnOverlayClosed))
     {
@@ -183,12 +184,20 @@ void Shell::Subscribe()
     }));
 
     // The Riff Library section lists the riffs, and Loop while the looper can take one.
+    // General Settings shows the Riff Library storage path, so sync it when Topic::Riffs lands.
     for (const auto topic : {Topic::Riffs, Topic::Looper})
     {
-        mSubscriptions.push_back(client.Subscribe(topic, [this] {
+        mSubscriptions.push_back(client.Subscribe(topic, [this, topic] {
             if (mPage == Page::Jam && mJamSection == JamSection::Riffs)
             {
                 Mark(kPage); // rebuilt only if what it lists changed (JamPageSignature)
+            }
+            else if (topic == Topic::Riffs && mPage == Page::Settings && mSettingsSection == SettingsSection::General &&
+                     mRiffPathBox && mRiffPathShown != mState.riffs.path && !mRiffPathBox->is_focus())
+            {
+                mRiffPathShown = mState.riffs.path;
+                mRiffPathBox->set_text(mRiffPathShown);
+                mSession.Repaint(*mRiffPathField);
             }
         }));
     }
@@ -306,14 +315,27 @@ void Shell::SyncWindowChrome()
     };
     // The compact preset bar or the full layout's tab row: what sits under the caption.
     const auto caption = rgb(mWide ? mTheme.Background() : mTheme.Tertiary());
+    // Soundshed Guitar's window (environment.nativeEditor): the app owns it, keeps its colours
+    // with the window's state, and takes them from either UI as it takes the web UI's.
+    const bool hostWindow = mState.environment.nativeEditor;
+    const std::array<std::uint32_t, 4> chrome{caption, rgb(mTheme.Text()), rgb(mTheme.WindowBorder()),
+                                              hostWindow ? 1u : 0u};
 
-    if (caption == mChromeCaption)
+    if (chrome == mChromeSent)
     {
         return;
     }
 
-    mChromeCaption = caption;
-    nanoq::ThemeStandaloneWindow(static_cast<void*>(mSession.View().host()), caption, rgb(mTheme.Text()), caption);
+    mChromeSent = chrome;
+
+    if (hostWindow)
+    {
+        mSession.Commands().SetWindowChrome(chrome[0], chrome[1], chrome[2]);
+    }
+    else
+    {
+        nanoq::ThemeStandaloneWindow(static_cast<void*>(mSession.View().host()), chrome[0], chrome[1], chrome[2]);
+    }
 }
 
 void Shell::Rebuild()
@@ -966,6 +988,11 @@ void Shell::ShowPage(Page page)
         return;
     }
 
+    if (page == Page::Settings && mPage != Page::Settings)
+    {
+        mPageBeforeSettings = mPage;
+    }
+
     // The pads and the editor share the play stage's lower half: going between them refills it
     // even when the editor's signature has not moved.
     if (page == Page::Pads)
@@ -977,6 +1004,14 @@ void Shell::ShowPage(Page page)
 
     mPage = page;
     Mark(kTopBar | kPage | kRail | kTransport);
+}
+
+void Shell::CloseSettings()
+{
+    if (mPage == Page::Settings)
+    {
+        ShowPage(mPageBeforeSettings == Page::Settings ? Page::Chain : mPageBeforeSettings);
+    }
 }
 
 // ── Starting ────────────────────────────────────────────────────────────────────
