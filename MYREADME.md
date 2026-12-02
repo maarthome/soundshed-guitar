@@ -39,9 +39,11 @@ The full list of my changes is in `CHANGELOG.md` under **Unreleased**: every ent
   `GUITARFX_CPU_FLAGS= ./build_pi.sh` for a generic build.
 - **ccache** is used when installed, so rebuilds after a merge are much faster.
   `GUITARFX_NO_CCACHE=1` turns it off.
-- **Kiosk screen keyboard for plugin windows.** Plugins draw their own windows (ToobML, say),
-  which the app's keyboard cannot reach. With `wvkbd` installed, double-tap the plugin window's
-  title bar to show or hide a system keyboard.
+- **Kiosk screen keyboard for plugin windows.** Every hosted plugin (LV2, VST3, CLAP) draws its
+  own window, which the app's keyboard cannot reach. Double-tap in a plugin window (where you
+  edit a value) and a system keyboard appears. Enter, Escape or a tap back in Soundshed hides
+  it. This is `tools/pi-kiosk/plugin-keyboard.py`, started by the kiosk; its log is
+  `~/.cache/soundshed-plugin-keyboard.log`.
 
 ## Updating and building on the Pi
 
@@ -71,7 +73,7 @@ git pull
 One-time packages:
 
 ```
-sudo apt install ccache wvkbd
+sudo apt install ccache wvkbd xinput xdotool x11-utils
 ```
 
 ## Kiosk
