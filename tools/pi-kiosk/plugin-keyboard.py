@@ -35,6 +35,10 @@ DOUBLE_TAP_SECONDS = 0.5    # the second tap of a double tap comes within this
 DOUBLE_TAP_PIXELS = 30      # and this close to the first
 MAIN_WINDOW_HINTS = ("soundshed",)   # window names that are Soundshed itself (lower case)
 
+# Type wvkbd's keys into the plugin with xdotool. Off (SOUNDSHED_PLUGIN_KEYBOARD_FORWARD=0) where
+# wvkbd's own keys do reach the plugin, or every key would arrive twice.
+FORWARD_KEYS = os.environ.get("SOUNDSHED_PLUGIN_KEYBOARD_FORWARD", "1") != "0" and bool(shutil.which("xdotool"))
+
 LOG_PATH = os.path.expanduser("~/.cache/soundshed-plugin-keyboard.log")
 
 
@@ -53,16 +57,14 @@ class Keyboard:
             # Numbers first: a plugin's fields are mostly values. landscapespecial (the 800x480
             # screen is landscape) has 1-0, "-", ".", Backspace, Enter and Esc; Abc on it goes
             # to the letters. special is the same for a portrait screen.
-            # stdbuf -oL: wvkbd prints with stdio, which holds its output back when it goes to a
+            # stdbuf -o0: wvkbd prints with stdio, which holds its output back when it goes to a
             # pipe, so Enter and Escape would never reach watch_keys.
-            (["stdbuf", "-oL"] if shutil.which("stdbuf") else []) + [
+            (["stdbuf", "-o0"] if shutil.which("stdbuf") else []) + [
                 "wvkbd-mobintl", "--hidden", "-L", "190", "-o",
                 "--landscape-layers", "landscapespecial,landscape",
                 "-l", "special,full",
             ],
             stdout=subprocess.PIPE,
-            text=True,
-            bufsize=1,
         )
         self.visible = False
 
@@ -83,15 +85,40 @@ class Keyboard:
         self._signal(signal.SIGUSR1)
 
     def watch_keys(self):
-        """wvkbd -o prints each key it sends; Enter or Escape ends the edit."""
-        for line in self.process.stdout:
-            key = line.strip().lower()
-            if len(key) > 1:
-                log("key: " + key)
-            if key in ("enter", "return", "\n", "esc", "escape") or key.startswith(("enter", "esc", "return")):
-                # Let the key reach the plugin before the keyboard goes.
-                time.sleep(0.15)
-                self.hide("key " + key)
+        """wvkbd -o prints what each key types: Enter is a line break, Escape the ESC character.
+
+        On the Pi the keys wvkbd sends do not reach a plugin's X11 window, so each one is typed
+        into it again with xdotool (X's own input, which Xwayland delivers). Enter and Escape end
+        the edit and hide the keyboard.
+        """
+        while True:
+            data = self.process.stdout.read1(64) if hasattr(self.process.stdout, "read1") else self.process.stdout.read(1)
+            if not data:
+                return
+            for byte in data:
+                char = chr(byte)
+                if char in "\n\r":
+                    forward_key("Return")
+                    self.hide("key enter")
+                elif char == "\x1b":
+                    forward_key("Escape")
+                    self.hide("key escape")
+                elif char in "\x08\x7f":
+                    forward_key("BackSpace")
+                elif char == "\t":
+                    forward_key("Tab")
+                elif char.isprintable():
+                    forward_text(char)
+
+
+def forward_key(name):
+    if FORWARD_KEYS:
+        run(["xdotool", "key", "--clearmodifiers", name])
+
+
+def forward_text(text):
+    if FORWARD_KEYS:
+        run(["xdotool", "type", "--clearmodifiers", "--delay", "0", text])
 
 
 def run(command):
