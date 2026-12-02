@@ -245,18 +245,26 @@ function ensureKeyboard(): HTMLElement {
   element.setAttribute("role", "application");
   element.setAttribute("aria-label", "On-screen keyboard");
 
-  // The keys never take focus: the field keeps it, and with it the caret.
-  const keepFocus = (event: Event): void => event.preventDefault();
-  element.addEventListener("mousedown", keepFocus);
-  element.addEventListener("pointerdown", (event) => {
+  // The keys never take focus: the field keeps it, and with it the caret. Keys act on the
+  // press, from pointer or mouse events: the Pi's WebKitGTK sends mouse events only, Chrome
+  // both, so a mouse press right after a pointer press is the same press.
+  let pointerPressAt = 0;
+  const onPress = (event: Event): void => {
+    event.preventDefault();
+    if (event.type === "pointerdown") {
+      pointerPressAt = Date.now();
+    } else if (Date.now() - pointerPressAt < 400) {
+      return;
+    }
     const key = (event.target as HTMLElement).closest<HTMLElement>("[data-osk-key]")?.dataset.oskKey;
-    keepFocus(event);
     if (key) {
       press(key);
       startRepeat(key);
     }
-  });
-  for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+  };
+  element.addEventListener("pointerdown", onPress);
+  element.addEventListener("mousedown", onPress);
+  for (const type of ["pointerup", "pointercancel", "pointerleave", "mouseup", "mouseleave"]) {
     element.addEventListener(type, stopRepeat);
   }
   document.body.appendChild(element);
@@ -318,8 +326,10 @@ function watchTarget(): void {
   if (!target) {
     return;
   }
+  // Not document.hasFocus(): the Pi's kiosk web view can report no focus while it has it.
   const gone = !target.isConnected || target.offsetParent === null;
-  if (gone || document.activeElement !== target || !document.hasFocus()) {
+  if (gone || document.activeElement !== target) {
+    logUiDiagnostic(`keyboard: close, field ${gone ? "gone" : "lost focus"}`);
     closeAndRestore();
   }
 }
@@ -356,6 +366,7 @@ export function initOnScreenKeyboard(): void {
     // Focus moving straight to another field is a focusin that follows; anywhere else closes.
     window.setTimeout(() => {
       if (target === field && document.activeElement !== field) {
+        logUiDiagnostic("keyboard: close, focus left the field");
         restoreField(field);
         close();
       }
@@ -366,18 +377,17 @@ export function initOnScreenKeyboard(): void {
 
   // A tap on anything that is not a field or the keyboard leaves the field, even where the
   // browser keeps focus on it. A plugin's own window taking focus counts as leaving too.
-  document.addEventListener(
-    "pointerdown",
-    (event) => {
-      const hit = event.target as HTMLElement | null;
-      if (!target || !hit || keyboard?.contains(hit) || asField(hit)) {
-        return;
-      }
-      target.blur();
-      closeAndRestore();
-    },
-    true,
-  );
+  const onOutsidePress = (event: Event): void => {
+    const hit = event.target as HTMLElement | null;
+    if (!target || !hit || keyboard?.contains(hit) || asField(hit)) {
+      return;
+    }
+    logUiDiagnostic(`keyboard: close, ${event.type} outside`);
+    target.blur();
+    closeAndRestore();
+  };
+  document.addEventListener("pointerdown", onOutsidePress, true);
+  document.addEventListener("mousedown", onOutsidePress, true);
   window.addEventListener("blur", () => window.setTimeout(watchTarget, 0));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && target) {
