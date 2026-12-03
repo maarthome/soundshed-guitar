@@ -9,10 +9,28 @@
  * It reaches back into the modal only through `Tone3000TabHost`.
  */
 
-import { ensureTone3000Session, isTone3000AuthReady, isTone3000ByokEnabled, startTone3000SignIn, subscribeTone3000OAuthStatus, tone3000AuthenticatedFetch } from "../tone3000.js";
+import { ensureTone3000Session, isTone3000AuthReady, isTone3000ByokEnabled, isTone3000SignedIn, startTone3000SignIn, subscribeTone3000OAuthStatus, tone3000AuthenticatedFetch } from "../tone3000.js";
 import { buildTone3000FavoritesUrl, buildTone3000SearchUrl, extractTone3000Tones, parseTone3000Pagination } from "../tone3000Api.js";
 import type { Tone3000Architecture, Tone3000Model, Tone3000Tone } from "../tone3000ApiTypes.js";
+import {
+  ensureTone3000FavoritesLoaded,
+  isTone3000ToneFavoritePending,
+  isTone3000ToneFavorited,
+  recordTone3000FavoritePage,
+  subscribeTone3000Favorites,
+  toggleTone3000ToneFavorite,
+} from "../tone3000Favorites.js";
+import {
+  describeTone3000ResultsAge,
+  getCachedTone3000Results,
+  loadLastResourceBrowserTone3000Results,
+  rememberLastResourceBrowserTone3000Results,
+  storeTone3000Results,
+} from "../tone3000BrowserCache.js";
+import type { Tone3000CachedResults, Tone3000ResultsRequest } from "../tone3000BrowserCache.js";
+import { applyTone3000Match, canLookUpOnTone3000, findTone3000ByContentHash } from "../tone3000ContentHash.js";
 import { backfillTone3000ResourceImages, fetchTone3000Models, getTone3000ImageUrl } from "../tone3000Shared.js";
+import type { LibraryResource } from "../types.js";
 import { escapeHtml } from "../utils.js";
 import { isDoubleClickExempt, isSecondClickOfDouble } from "./helpers.js";
 import { TONE3000_IR_GEAR_OPTIONS } from "./slot.js";
@@ -90,6 +108,9 @@ export class Tone3000Tab {
     this.tone3000Architecture = document.getElementById("resource-browser-tone3000-architecture") as HTMLSelectElement | null;
     this.tone3000List = document.getElementById("resource-browser-tone3000-list");
     this.tone3000Pagination = document.getElementById("resource-browser-tone3000-pagination");
+    this.tone3000PaginationNav = document.getElementById("resource-browser-tone3000-pagination-nav");
+    this.tone3000ResultsAge = document.getElementById("resource-browser-tone3000-results-age");
+    this.tone3000RefreshBtn = document.getElementById("resource-browser-tone3000-refresh") as HTMLButtonElement | null;
     this.tone3000PrevBtn = document.getElementById("resource-browser-tone3000-prev") as HTMLButtonElement | null;
     this.tone3000NextBtn = document.getElementById("resource-browser-tone3000-next") as HTMLButtonElement | null;
     this.tone3000PageLabel = document.getElementById("resource-browser-tone3000-page-label");
@@ -128,6 +149,13 @@ export class Tone3000Tab {
       void this.runTone3000Search();
     });
 
+    this.tone3000RefreshBtn?.addEventListener("click", () => {
+      this.expandedToneId = null;
+      this.toneModelsCache.clear();
+      this.toneModelErrors.clear();
+      ++this.toneModelsGeneration;
+      void this.runTone3000Search(this.tone3000Page, { refresh: true });
+    });
     this.tone3000PrevBtn?.addEventListener("click", () => {
       if (this.tone3000Page > 1) {
         void this.runTone3000Search(this.tone3000Page - 1);
@@ -145,14 +173,25 @@ export class Tone3000Tab {
         startTone3000SignIn();
         return;
       }
-      this.handleTone3000Click(event);
+      void this.handleTone3000Click(event);
     });
     this.tone3000List?.addEventListener("dblclick", (event) => void this.handleTone3000DoubleClick(event));
 
     subscribeTone3000OAuthStatus((payload) => {
       this.syncTone3000ModeUi();
+      if (payload.status === "connected" && this.host.getOptions()) {
+        void ensureTone3000FavoritesLoaded();
+      }
       if (this.tone3000FavoritesOnly && this.host.getOptions() && (payload.status === "connected" || payload.status === "disconnected" || payload.status === "expired")) {
-        void this.runTone3000Search(1);
+        void this.runTone3000Search(1, { refresh: true });
+      } else if (this.tone3000Tones.length && (payload.status === "connected" || payload.status === "disconnected" || payload.status === "expired")) {
+        this.renderTone3000List();
+      }
+    });
+
+    subscribeTone3000Favorites(() => {
+      if (this.tone3000Tones.length) {
+        this.renderTone3000List();
       }
     });
   }
@@ -181,6 +220,12 @@ export class Tone3000Tab {
 
   private tone3000Pagination: HTMLElement | null = null;
 
+  private tone3000PaginationNav: HTMLElement | null = null;
+
+  private tone3000ResultsAge: HTMLElement | null = null;
+
+  private tone3000RefreshBtn: HTMLButtonElement | null = null;
+
   private tone3000PrevBtn: HTMLButtonElement | null = null;
 
   private tone3000NextBtn: HTMLButtonElement | null = null;
@@ -200,6 +245,8 @@ export class Tone3000Tab {
 
   tone3000FavoritesOnly = false;
 
+  private tone3000FetchedAt: number | null = null;
+
   private expandedToneId: string | null = null;
 
   private expandedToneSection: "models" | "details" = "models";
@@ -210,6 +257,8 @@ export class Tone3000Tab {
   private toneModelErrors: Map<string, string> = new Map();
   /** Bumped when the cache is cleared for an architecture change, so a fetch for the old one is dropped. */
   private toneModelsGeneration = 0;
+  /** Content hashes already checked on Tone3000 this session, so switching tabs never re-queries misses. */
+  private lookedUpContentHashes: Set<string> = new Set();
 
   /** The Tone3000 half of the per-resource-type state the modal remembers. */
   captureTone3000State(persisted: PersistedResourceBrowserState, resourceType: ResourceType): void {
@@ -300,7 +349,11 @@ export class Tone3000Tab {
    * shown (no session, the model list refused or failed, no models left), so the picker can
    * fall back to the model in the Library; null once shown, or once the picker has moved on.
    */
-  async openSourceTone(tone: Tone3000Tone, architectureVersion?: string): Promise<string | null> {
+  async openSourceTone(
+    tone: Tone3000Tone,
+    architectureVersion?: string,
+    sourceResource?: LibraryResource,
+  ): Promise<string | null> {
     const options = this.host.getOptions();
     if (!this.tone3000List || !options) {
       return null;
@@ -321,6 +374,9 @@ export class Tone3000Tab {
     this.tone3000Query = "";
     this.tone3000FavoritesOnly = false;
     this.syncTone3000ModeUi();
+    if (isTone3000SignedIn()) {
+      void ensureTone3000FavoritesLoaded();
+    }
     this.tone3000Tones = [];
     this.toneModelsCache.clear();
     this.toneModelErrors.clear();
@@ -328,6 +384,7 @@ export class Tone3000Tab {
     this.expandedToneSection = "models";
     this.tone3000Page = 1;
     this.tone3000TotalPages = 1;
+    this.tone3000FetchedAt = null;
     this.tone3000List.innerHTML = `<div class="resource-browser-empty">Loading source pack...</div>`;
     if (this.tone3000Status) {
       this.tone3000Status.textContent = "";
@@ -347,11 +404,52 @@ export class Tone3000Tab {
       if (isStale()) {
         return null;
       }
+
+      // If filtering to one architecture showed at most the imported model itself, check the
+      // tone without an architecture filter so the rest of the collection can be shown.
+      const toneId = String(tone.id);
+      let failure = this.toneModelErrors.get(toneId);
+      let loadedModels = this.toneModelsCache.get(toneId) ?? [];
+      if (!failure && architecture && loadedModels.length === 1) {
+        try {
+          const allModels = await fetchTone3000Models(tone, undefined);
+          if (isStale()) {
+            return null;
+          }
+          if (allModels.length > loadedModels.length) {
+            if (this.tone3000Architecture) {
+              this.tone3000Architecture.value = "all";
+            }
+            this.toneModelsCache.set(toneId, allModels);
+            loadedModels = allModels;
+            this.renderTone3000List();
+          }
+        } catch {
+          // Keep whatever the architecture-filtered fetch already returned.
+        }
+      }
+
+      // If the saved toneId failed or is now empty, try recovering the tone via content hash.
+      if ((failure || !loadedModels.length) && sourceResource && canLookUpOnTone3000(sourceResource)) {
+        try {
+          const match = await findTone3000ByContentHash(sourceResource);
+          if (isStale()) {
+            return null;
+          }
+          if (match && String(match.tone.id) !== toneId) {
+            applyTone3000Match(options.resourceType, sourceResource, match);
+            return this.openSourceTone(match.tone, architectureVersion);
+          }
+        } catch {
+          // Fall through to report the original failure.
+        }
+      }
+
       this.updateTone3000PaginationFromData({ page: 1, total: 1, total_pages: 1 }, 1);
       this.host.saveState();
       // A refused or failed model list (a 403 most often) is shown inside the tone, not thrown.
-      const failure = this.toneModelErrors.get(String(tone.id));
-      if (failure || !this.toneModelsCache.get(String(tone.id))?.length) {
+      failure = this.toneModelErrors.get(toneId);
+      if (failure || !this.toneModelsCache.get(toneId)?.length) {
         return failure ? `Its models could not be loaded (${failure}).` : "It has no models to show.";
       }
       return null;
@@ -366,8 +464,46 @@ export class Tone3000Tab {
     }
   }
 
-  async runTone3000Search(page = 1): Promise<void> {
-    if (!this.tone3000List || !this.host.getOptions()) {
+  /**
+   * Looks up a selected library resource on Tone3000 by its content hash so its tone collection
+   * and sibling models can be shown when switching to the Tone 3000 tab. Returns true if the
+   * collection was opened, false if no match was found (or this hash was already checked).
+   */
+  async openSourceToneByContentHash(resource: LibraryResource | undefined): Promise<boolean> {
+    const options = this.host.getOptions();
+    const hash = resource?.metadata?.contentHash?.trim() ?? "";
+    if (!this.tone3000List || !options || !resource || !hash || !canLookUpOnTone3000(resource) || this.lookedUpContentHashes.has(hash)) {
+      return false;
+    }
+
+    this.lookedUpContentHashes.add(hash);
+    this.invalidateRequests();
+    const sequence = this.tone3000SearchSequence;
+    const isStale = (): boolean => sequence !== this.tone3000SearchSequence || this.host.getOptions() !== options;
+
+    this.tone3000List.innerHTML = `<div class="resource-browser-empty">Looking up model on Tone3000...</div>`;
+    this.updateTone3000Pagination(true);
+
+    try {
+      await ensureTone3000Session();
+      if (isStale() || !isTone3000AuthReady()) {
+        return false;
+      }
+      const match = await findTone3000ByContentHash(resource);
+      if (isStale() || !match) {
+        return false;
+      }
+      applyTone3000Match(options.resourceType, resource, match);
+      const reason = await this.openSourceTone(match.tone, resource.metadata?.architectureVersion);
+      return reason === null;
+    } catch {
+      return false;
+    }
+  }
+
+  async runTone3000Search(page = 1, options: { refresh?: boolean } = {}): Promise<void> {
+    const browserOptions = this.host.getOptions();
+    if (!this.tone3000List || !browserOptions) {
       return;
     }
 
@@ -380,10 +516,64 @@ export class Tone3000Tab {
     this.syncTone3000ModeUi();
     
     const useFavoritesMode = this.canUseTone3000FavoritesMode() && this.tone3000FavoritesOnly;
+    if (!useFavoritesMode && isTone3000SignedIn()) {
+      void ensureTone3000FavoritesLoaded();
+    }
     if (this.tone3000FavoritesOnly && !this.canUseTone3000FavoritesMode()) {
+      this.tone3000FetchedAt = null;
       this.tone3000List.innerHTML = this.host.renderFavoritesPrompt();
       this.updateTone3000Pagination(false);
       return;
+    }
+
+    const resourceType: "nam" | "ir" = browserOptions.resourceType === "ir" ? "ir" : "nam";
+    const isIr = resourceType === "ir";
+    this.tone3000Query = this.tone3000Search?.value.trim() ?? "";
+    this.tone3000Page = page;
+
+    const categoryValue = this.tone3000Category?.value
+      ?? (isIr ? "cab" : (browserOptions.tone3000CategoryFilter ?? "amp"));
+    let gear = "amp";
+    if (isIr) {
+      gear = TONE3000_IR_GEAR_OPTIONS.some((entry) => entry.value === categoryValue) ? categoryValue : "ir";
+    } else if (categoryValue === "pedal") {
+      gear = "pedal";
+    } else if (categoryValue === "preamp") {
+      gear = "outboard";
+    } else if (categoryValue === "full-rig") {
+      gear = "full-rig";
+    }
+
+    const sortValue = this.tone3000Sort?.value ?? "popular";
+    const architecture = this.host.getSelectedArchitecture();
+
+    const cacheRequest: Tone3000ResultsRequest = {
+      scope: "resource-browser",
+      resourceType,
+      mode: useFavoritesMode ? "favorites" : "search",
+      categoryId: gear,
+      query: useFavoritesMode ? "" : this.tone3000Query,
+      sort: sortValue,
+      architecture: architecture ?? "",
+      page,
+    };
+
+    if (!options.refresh) {
+      let cached = getCachedTone3000Results(cacheRequest);
+      if (!cached) {
+        loadLastResourceBrowserTone3000Results(resourceType);
+        cached = getCachedTone3000Results(cacheRequest);
+      }
+      if (cached) {
+        this.tone3000Tones = [...cached.tones];
+        this.tone3000Page = cached.page;
+        this.tone3000TotalPages = cached.totalPages;
+        this.tone3000FetchedAt = cached.fetchedAt;
+        this.updateTone3000Pagination(false);
+        this.renderTone3000List();
+        this.host.saveState();
+        return;
+      }
     }
 
     await ensureTone3000Session();
@@ -391,13 +581,11 @@ export class Tone3000Tab {
       return;
     }
     if (!isTone3000AuthReady()) {
+      this.tone3000FetchedAt = null;
       this.tone3000List.innerHTML = `<div class="resource-browser-empty">Add a Tone3000 API key in Settings to browse.</div>`;
       this.updateTone3000Pagination(false);
       return;
     }
-    
-    this.tone3000Query = this.tone3000Search?.value.trim() ?? "";
-    this.tone3000Page = page;
     
     this.tone3000List.innerHTML = `<div class="resource-browser-empty">Loading...</div>`;
     this.updateTone3000Pagination(true);
@@ -415,23 +603,9 @@ export class Tone3000Tab {
         
         // Set gear filter based on category. IRs search the select's own gear: cab IRs,
         // rooms ("space"), or every IR.
-        const isIr = this.host.getOptions()?.resourceType === "ir";
-        const categoryValue = this.tone3000Category?.value
-          ?? (isIr ? "cab" : (this.host.getOptions()?.tone3000CategoryFilter ?? "amp"));
-        if (isIr) {
-          params.set("gear", TONE3000_IR_GEAR_OPTIONS.some((gear) => gear.value === categoryValue) ? categoryValue : "ir");
-        } else if (categoryValue === "pedal") {
-          params.set("gear", "pedal");
-        } else if (categoryValue === "preamp") {
-          params.set("gear", "outboard");
-        } else if (categoryValue === "full-rig") {
-          params.set("gear", "full-rig");
-        } else {
-          params.set("gear", "amp");
-        }
+        params.set("gear", gear);
         
         // Set sort
-        const sortValue = this.tone3000Sort?.value ?? "popular";
         if (sortValue === "popular") {
           params.set("sort", "downloads-all-time");
         } else if (sortValue === "recent") {
@@ -440,7 +614,6 @@ export class Tone3000Tab {
           params.set("sort", "trending");
         }
 
-        const architecture = this.host.getSelectedArchitecture();
         if (architecture) {
           params.set("architecture", architecture);
         }
@@ -468,15 +641,39 @@ export class Tone3000Tab {
 
       // No client-side filtering needed - the API gear param already filters
       this.tone3000Tones = tones;
+      const fetchedAt = Date.now();
+      this.tone3000FetchedAt = fetchedAt;
       this.updateTone3000PaginationFromData(data, tones.length);
+      if (useFavoritesMode) {
+        recordTone3000FavoritePage(tones, this.tone3000Page, this.tone3000TotalPages);
+      }
+      const cachedEntry: Tone3000CachedResults = {
+        request: cacheRequest,
+        tones,
+        page: this.tone3000Page,
+        totalPages: this.tone3000TotalPages,
+        fetchedAt,
+      };
+      storeTone3000Results(cachedEntry);
+      rememberLastResourceBrowserTone3000Results(resourceType, cachedEntry);
       this.renderTone3000List();
+      this.host.saveState();
     } catch (error) {
       if (isStale()) {
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
+      this.tone3000FetchedAt = null;
       this.tone3000List.innerHTML = `<div class="resource-browser-empty">Error: ${escapeHtml(message)}</div>`;
       this.updateTone3000Pagination(false);
+    }
+  }
+
+  private renderResultsAge(): void {
+    if (this.tone3000ResultsAge) {
+      this.tone3000ResultsAge.textContent = this.tone3000FetchedAt !== null
+        ? `Updated ${describeTone3000ResultsAge(this.tone3000FetchedAt)}`
+        : "";
     }
   }
 
@@ -484,30 +681,27 @@ export class Tone3000Tab {
     if (!this.tone3000Pagination || !this.tone3000PageLabel || !this.tone3000PrevBtn || !this.tone3000NextBtn) {
       return;
     }
-    
+
+    const blockedBySignIn = this.tone3000FavoritesOnly && !this.canUseTone3000FavoritesMode();
+    this.tone3000Pagination.toggleAttribute("hidden", blockedBySignIn);
     this.tone3000Pagination.style.opacity = loading ? "0.6" : "1";
-    this.tone3000PageLabel.textContent = `Page ${this.tone3000Page}`;
+    if (this.tone3000RefreshBtn) {
+      this.tone3000RefreshBtn.disabled = loading;
+    }
+    this.tone3000PaginationNav?.toggleAttribute("hidden", !loading && this.tone3000Tones.length === 0);
+    this.tone3000PageLabel.textContent = this.tone3000TotalPages > 1
+      ? `Page ${this.tone3000Page} of ${this.tone3000TotalPages}`
+      : `Page ${this.tone3000Page}`;
     this.tone3000PrevBtn.disabled = loading || this.tone3000Page <= 1;
-    this.tone3000NextBtn.disabled = loading;
+    this.tone3000NextBtn.disabled = loading || this.tone3000Page >= this.tone3000TotalPages;
+    this.renderResultsAge();
   }
 
   private updateTone3000PaginationFromData(data: Record<string, unknown>, _pageSize: number): void {
     const parsed = parseTone3000Pagination(data, this.tone3000Page, 20);
     this.tone3000Page = parsed.page;
     this.tone3000TotalPages = parsed.total ? parsed.totalPages : this.tone3000Page;
-    
-    if (this.tone3000PageLabel) {
-      this.tone3000PageLabel.textContent = `Page ${this.tone3000Page} of ${this.tone3000TotalPages}`;
-    }
-    if (this.tone3000PrevBtn) {
-      this.tone3000PrevBtn.disabled = this.tone3000Page <= 1;
-    }
-    if (this.tone3000NextBtn) {
-      this.tone3000NextBtn.disabled = this.tone3000Page >= this.tone3000TotalPages;
-    }
-    if (this.tone3000Pagination) {
-      this.tone3000Pagination.style.opacity = "1";
-    }
+    this.updateTone3000Pagination(false);
   }
 
   renderTone3000List(): void {
@@ -540,6 +734,17 @@ export class Tone3000Tab {
         const displayTitle = tone.title || tone.name || "Untitled Tone";
         const metaParts = renderToneMetaParts(tone, modelCount, this.tone3000FavoritesOnly);
         const toggleLabel = isExpanded ? "Hide models" : "Show models";
+        const signedIn = isTone3000SignedIn();
+        const favorited = signedIn && isTone3000ToneFavorited(tone.id);
+        const favPending = signedIn && isTone3000ToneFavoritePending(tone.id);
+        const favTitle = favorited ? "Remove from Tone3000 favourites" : "Add to Tone3000 favourites";
+        const favButton = signedIn
+          ? `<button class="resource-browser-action-icon-btn resource-browser-tone-fav-toggle${favorited ? " is-active" : ""}"`
+            + ` type="button" data-tone-id="${escapeHtml(String(tone.id))}"`
+            + ` title="${escapeHtml(favTitle)}" aria-label="${escapeHtml(favTitle)}"`
+            + ` aria-pressed="${favorited ? "true" : "false"}"${favPending ? " disabled" : ""}>`
+            + `${favorited ? "♥" : "♡"}</button>`
+          : "";
 
         return `
           <div class="${expandedClass}" data-tone-id="${escapeHtml(String(tone.id))}">
@@ -549,6 +754,7 @@ export class Tone3000Tab {
                 <div class="resource-browser-tone-title">${escapeHtml(displayTitle)}</div>
                 <div class="resource-browser-tone-meta">${metaParts}${this.bulkImport.renderToneBadge(tone, cachedModels, resourceType)}</div>
               </div>
+              ${favButton}
               <button class="resource-browser-tone-expand" type="button" data-tone-id="${escapeHtml(String(tone.id))}" title="${toggleLabel}" aria-label="${toggleLabel}" aria-expanded="${isExpanded ? "true" : "false"}">
                 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
               </button>
@@ -634,6 +840,17 @@ export class Tone3000Tab {
       return;
     }
     
+    // Handle favourite toggle button (before header click so it does not expand/collapse)
+    const favBtn = target.closest(".resource-browser-tone-fav-toggle") as HTMLButtonElement | null;
+    if (favBtn) {
+      const toneId = favBtn.dataset.toneId;
+      const tone = this.tone3000Tones.find((t) => String(t.id) === toneId);
+      if (tone) {
+        await toggleTone3000ToneFavorite(tone);
+      }
+      return;
+    }
+
     // Handle expand button
     const expandBtn = target.closest(".resource-browser-tone-expand") as HTMLButtonElement | null;
     if (expandBtn) {

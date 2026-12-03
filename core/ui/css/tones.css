@@ -510,6 +510,18 @@
 
 /* ── Tone 3000 ──────────────────────────────────────────────────────────────── */
 
+.tones-tab-btn--tone3000 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tone3000-tab-logo {
+  display: block;
+  height: 13px;
+  width: auto;
+}
+
 .tones-tone3000 {
   display: flex;
   flex: 1 1 auto;
@@ -517,9 +529,36 @@
   min-height: 0;
 }
 
-.tones-tone3000-hint {
+.tones-tone3000-brand {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
   margin: 0 0 10px;
+}
+
+.tones-tone3000-brand-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.tones-tone3000-brand-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.tones-tone3000-brand-logo {
+  display: block;
+  height: 18px;
+  width: auto;
+}
+
+.tones-tone3000-hint {
+  flex: 1 1 280px;
+  margin: 0;
   font-size: 12px;
   line-height: 1.4;
   color: var(--text-secondary);
@@ -593,6 +632,35 @@
 /* The buttons sit on the card's bottom edge whatever the title wraps to. */
 .tones-tone3000 .tone3000-item-main {
   flex: 1 1 auto;
+}
+
+.tones-tone3000 .tone3000-favorite-btn {
+  flex: none;
+  width: 30px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-browser);
+  background: var(--bg-browser-input);
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.tones-tone3000 .tone3000-favorite-btn:hover:not(:disabled),
+.tones-tone3000 .tone3000-favorite-btn.is-active {
+  color: var(--color-preset-favorite, #d8852f);
+  border-color: color-mix(in srgb, var(--color-preset-favorite, #d8852f) 55%, var(--border-browser));
+}
+
+.tones-tone3000 .tone3000-favorite-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .tones-tone3000 .tone3000-pagination {

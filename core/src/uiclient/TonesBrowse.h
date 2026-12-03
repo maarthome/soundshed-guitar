@@ -110,6 +110,8 @@ struct Tone3000ResultsRequest
     /// then ignored. Their name as shown goes with it, for the "Tones by" chip.
     std::string creator;
     std::string creatorLabel;
+    /// Optional architecture filter (used by the Resource Browser: "1", "2", "custom", or "").
+    std::string architecture;
 };
 
 struct Tone3000CachedResults
@@ -138,6 +140,8 @@ class Tone3000ResultsCache
     [[nodiscard]] std::optional<Tone3000CachedResults> Find(const Tone3000ResultsRequest& request,
                                                             std::chrono::system_clock::time_point now);
     void Store(Tone3000CachedResults results);
+    /// Drops only cached Favourites result pages (e.g. after toggling a favourite), leaving searches intact.
+    void ClearFavourites();
     void Clear();
 
   private:
