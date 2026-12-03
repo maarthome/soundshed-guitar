@@ -63,6 +63,8 @@ function openDialog(options: DialogOptions): Promise<boolean> {
   }
 
   activeMode = options.mode;
+  // my_gui: a confirm or notice is a small box (css/modals/shell.css), a prompt keeps its width.
+  dialogModal.dataset.mode = options.mode;
   dialogTitle.textContent = options.title ?? (options.mode === "confirm" ? "Confirm" : "Notice");
   dialogMessage.textContent = options.message;
 

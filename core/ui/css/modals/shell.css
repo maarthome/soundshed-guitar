@@ -112,6 +112,32 @@
   max-width: 92vw;
 }
 
+/* my_gui: a confirm or notice is a small box in the middle, also on a compact screen (where
+   dialogs otherwise take the full width): about a fifth of the old one. A prompt keeps the size
+   above, for its field. */
+.dialog-modal[data-mode="confirm"] .dialog-content,
+.dialog-modal[data-mode="alert"] .dialog-content,
+html[data-density="compact"] .dialog-modal[data-mode="confirm"] .dialog-content,
+html[data-density="compact"] .dialog-modal[data-mode="alert"] .dialog-content {
+  width: 250px;
+  max-width: 92vw;
+  height: auto;
+}
+
+.dialog-modal[data-mode="confirm"] .modal-header,
+.dialog-modal[data-mode="alert"] .modal-header,
+.dialog-modal[data-mode="confirm"] .modal-body,
+.dialog-modal[data-mode="alert"] .modal-body,
+.dialog-modal[data-mode="confirm"] .modal-footer,
+.dialog-modal[data-mode="alert"] .modal-footer {
+  padding: 6px 10px;
+}
+
+.dialog-modal[data-mode="confirm"] .modal-header h3,
+.dialog-modal[data-mode="alert"] .modal-header h3 {
+  font-size: 14px;
+}
+
 .dialog-message {
   margin: 0;
   font-size: 13px;
