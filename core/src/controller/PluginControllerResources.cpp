@@ -1192,12 +1192,6 @@ void PluginController::ForEachResourceUse(
         }
     }
 
-    if (mEditingComposite)
-    {
-        visitGraph(mEditingComposite->innerGraph,
-                   {"composite", NameOrId(mEditingComposite->name, mEditingComposite->id, "Unnamed composite")});
-    }
-
     for (const auto& definition : mCompositeLibrary.GetAllDefinitions())
     {
         visitGraph(definition.innerGraph, {"composite", NameOrId(definition.name, definition.id, "Unnamed composite")});

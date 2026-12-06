@@ -1,4 +1,4 @@
-import { uiState, getActivePresetForRender, getSignalPathPreset, isCompositeEditMode } from "./state.js";
+import { uiState, getActivePresetForRender, getSignalPathPreset, isActivePresetComposite } from "./state.js";
 import { setActivePresetSceneId } from "./presetLibraryStore.js";
 import {
   RESOURCE_GROUP_DRAG_START_EVENT,
@@ -644,7 +644,7 @@ function renderSignalPathBarContent(): void {
     bindAddButtonHandlers();
   }
 
-  renderSceneBadges(editablePreset, activeSceneId ?? "", !isCompositeEditMode(), sceneBadgeActions(editablePreset));
+  renderSceneBadges(editablePreset, activeSceneId ?? "", !isActivePresetComposite(), sceneBadgeActions(editablePreset));
 
   updateSignalPathClipIndicators();
   if (!getSelectedNodeId()) {
@@ -1174,14 +1174,15 @@ function updateCompositeEditBanner(): void {
   const banner = document.getElementById("composite-edit-banner");
   if (!banner) return;
 
-  if (isCompositeEditMode()) {
-    const def = uiState.compositeEditDefinition;
+  const active = getActivePresetForRender();
+  if (active?.composite) {
     const nameEl = document.getElementById("composite-edit-banner-name");
-    if (nameEl && def) nameEl.textContent = def.name;
+    if (nameEl) nameEl.textContent = active.name;
     banner.style.display = "";
   } else {
     banner.style.display = "none";
   }
+  window.dispatchEvent(new CustomEvent("composite-view-sync"));
 }
 
 initSignalPathAddMenu({ onAddScene: addSceneFromToolbar });

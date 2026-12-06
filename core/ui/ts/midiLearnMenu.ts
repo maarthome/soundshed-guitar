@@ -32,6 +32,7 @@ import {
   findPresetSlotForAddress,
   findSlotForAddress,
   isBypassAddress,
+  isTunerAddress,
   MIDI_MODE_ABSOLUTE,
   MIDI_MODE_TOGGLE,
   nextCustomSlotId,
@@ -112,9 +113,6 @@ function handleContextMenu(event: MouseEvent): void {
  * shows its inner graph instead, and a `node.*` address cannot reach those nodes.
  */
 function findPlayingNode(nodeId: string): GraphNode | undefined {
-  if (uiState.compositeEditMode) {
-    return undefined;
-  }
   const preset = getActivePresetForRender();
   const graphs = [preset?.graph, ...(preset?.scenes ?? []).map((scene) => scene.graph)];
   for (const graph of graphs) {
@@ -189,7 +187,9 @@ function runMenuAction(
   presetId: string | null,
 ): void {
   if (action === "learn") {
-    startMidiLearn(target, null);
+    startMidiLearn(target, null, isTunerAddress(target.address) ? MIDI_MODE_ABSOLUTE : undefined);
+  } else if (action === "learnToggle") {
+    startMidiLearn(target, null, MIDI_MODE_TOGGLE);
   } else if (action === "learnPreset" && presetId) {
     // On an effect's on/off the item says latch, so it learns as one whatever the slot had.
     startMidiLearn(target, presetId, isBypassAddress(target.address) ? MIDI_MODE_ABSOLUTE : undefined);

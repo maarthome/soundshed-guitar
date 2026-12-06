@@ -548,6 +548,8 @@ class Shell
         New,       // a new layout of the effect's controls
     };
     void OpenLayoutEditor(const std::string& nodeId, LayoutEditorStart start, const std::string& layoutId = {});
+    void OpenLayoutEditorForEffectType(const std::string& effectType, LayoutEditorStart start,
+                                       const std::string& layoutId = {});
     /// `ask`: unsaved changes are kept unless the user says to discard them.
     void CloseLayoutEditor(bool ask);
     /// Per tick: the engine's answers, and the parts an edit left to build again.
@@ -1258,6 +1260,16 @@ class Shell
     };
 
     LibraryManagerUi mLibraryManager;
+    int mCompositeEditorTab = 0; // 0 = Signal Chain, 1 = Properties & Exposed
+    void StartNewComposite();
+    void OpenCompositeForEdit(const std::string& id);
+    void CloneComposite(const std::string& id);
+    void SaveCurrentPresetAsComposite();
+    void SaveActiveCompositePreset(bool saveAsNew);
+    void OpenCompositeEditorSettings();
+    void OpenCompositeLayoutDesigner();
+    [[nodiscard]] Ptr BuildMainEffectView();
+    [[nodiscard]] Ptr BuildCompositeEditorView(float textWidth);
     [[nodiscard]] Ptr BuildLibrarySection(float textWidth);
     [[nodiscard]] Ptr BuildLibraryResults(float textWidth);
     [[nodiscard]] Ptr BuildLibraryAdvancedSection(float textWidth);
@@ -1393,7 +1405,7 @@ class Shell
     void OpenDemoActions(el::rect anchor);
     [[nodiscard]] const guitarfx::uiclient::DemoClip* SelectedDemoClip() const;
     [[nodiscard]] std::vector<const std::vector<guitarfx::uiclient::DemoClip>*> DemoClipLists() const;
-    void OpenTuner();
+    void OpenTuner(bool sendStart = true);
     void OpenMetronome();
     void OpenControls();
     void OpenGlobalEq(); // EqDialog.cpp
@@ -1620,6 +1632,7 @@ class Shell
 
     std::optional<SuspendedOverlay> mSuspendedOverlay;
     bool mNextOverlayInterrupts = false;                           // the next ShowOverlay is a confirm or prompt
+    bool mTunerOpen = false;                                       // the tuner dialog is open
     std::vector<guitarfx::uiclient::Subscription> mInstrumentSubs; // an open dialog's live feeds
     // The Riff Library's folder as typed (in Settings -> General), kept while the page is rebuilt;
     // the engine's path is put back in it when that changes.
