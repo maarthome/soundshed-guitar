@@ -373,6 +373,7 @@ class PluginController
     void SetActivePresetPan(const std::string& presetId, double pan);
     void SetActivePresetMute(const std::string& presetId, bool mute);
     void SetActivePresetSolo(const std::string& presetId, bool solo);
+    void SetActivePresetInputSource(const std::string& presetId, PresetInputSource source);
     void SetMasterGain(double value);
     void SetMixGainDb(double dB);
     void SetLimiterEnabled(bool enabled);
@@ -484,6 +485,8 @@ class PluginController
     void HandleSavePresetArchiveRequest(const nlohmann::json& payload);
     // controller/PluginControllerArchiveExport.cpp: presets written as a preset archive
     void HandleExportPresetArchiveRequest(const nlohmann::json& payload);
+    void HandleBuildToneSharingPresetArchivesRequest(const nlohmann::json& payload);
+    void HandleBrowsePackImageRequest(const nlohmann::json& payload);
     void HandleExportLibraryArchiveRequest(const nlohmann::json& payload);
     void HandleSaveLibraryArchiveRequest(const nlohmann::json& payload);
     // controller/PluginControllerArchiveInstall.cpp: tones downloaded from tone sharing

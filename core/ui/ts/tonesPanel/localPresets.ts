@@ -16,14 +16,15 @@ import { FEATURE_FLAGS_CHANGED_EVENT, Features, isFeatureEnabled } from "../feat
 import { getPresetRating, isPresetFavorite, setPresetRating, toggleFavoritePreset } from "../presets/favorites.js";
 import { getFilteredPresets, getPresetSourceFilter, normalizePresetSourceFilter, setPresetSourceFilter } from "../presets/filter.js";
 import { findFolderById, getPresetFolderPath, isVirtualPresetFolderId, sortPresetFoldersAlphabetically } from "../presets/folders.js";
-import { applyPresetAndShowChain } from "../presets/load.js";
+import { applyPresetAndShowChain, applyPresetFromLibrary } from "../presets/load.js";
+import { openLocalPresetDetails } from "../presets/localDetails.js";
 import { beginPresetDrag } from "../presets/drag.js";
 import { onPresetUIRendered } from "../presets/refresh.js";
 import { PRESET_FOLDER_ALL_ID, PRESET_FOLDER_FAVORITES_ID, PRESET_FOLDER_RECENTS_ID } from "../presets/sorting.js";
 import { uiState } from "../state.js";
 import type { Preset } from "../types.js";
 import { escapeHtml, idAccentColor } from "../utils.js";
-import { collectPresetTags, describePresetCount, flattenPresetFolders, isLocalPresetSort, presetInitials, sortLocalPresets } from "./localPresetsModel.js";
+import { collectPresetTags, describePresetCount, flattenPresetFolders, isLocalPresetSort, sortLocalPresets } from "./localPresetsModel.js";
 import type { LocalPresetSort } from "./localPresetsModel.js";
 import { initSetlistBuilder, refreshSetlistBuilder } from "./setlistBuilder.js";
 
@@ -133,10 +134,6 @@ function renderCard(preset: Preset): string {
 
   return `
     <article class="tones-local-card${isActive ? " active" : ""}${isLoading ? " loading" : ""}" data-preset-id="${id}">
-      <div class="tones-local-card-art">
-        <span class="tones-local-card-category">${escapeHtml(preset.category ?? "")}</span>
-        <span class="tones-local-card-initials" aria-hidden="true">${escapeHtml(presetInitials(name))}</span>
-      </div>
       <div class="tones-local-card-body">
         <div class="tones-local-card-header">
           <h3 class="tones-local-card-title">${escapeHtml(name)}</h3>
@@ -148,7 +145,10 @@ function renderCard(preset: Preset): string {
       </div>
       <div class="tones-local-card-footer">
         <div class="preset-rating-stars" role="group" aria-label="Rating">${stars}</div>
-        <button class="tones-local-card-load" type="button" data-action="load"${isLoading ? " disabled" : ""}>${loadLabel}</button>
+        <div class="tones-local-card-actions">
+          <button class="tones-local-card-details" type="button" data-action="details" aria-label="View preset details">Details</button>
+          <button class="tones-local-card-load" type="button" data-action="load"${isLoading ? " disabled" : ""}>${loadLabel}</button>
+        </div>
       </div>
     </article>
   `;
@@ -236,6 +236,11 @@ function handleGridClick(event: MouseEvent): void {
   if (target.closest('[data-action="favorite"]')) {
     toggleFavoritePreset(presetId);
     localPresetsView.request();
+    return;
+  }
+
+  if (target.closest('[data-action="details"]')) {
+    openLocalPresetDetails(presetId);
     return;
   }
 

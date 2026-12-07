@@ -1,8 +1,8 @@
 import { renderDemoAudioControls, bindDemoAudioControls } from "./demoAudio.js";
 import { uiState, setFocusedMixerPresetId } from "./state.js";
-import { addMixerSlot, removeMixerSlot, setMixerMixGainDb, updateMixerSlot } from "./mixerStore.js";
+import { addMixerSlot, normalizePresetInputSource, removeMixerSlot, setMixerMixGainDb, updateMixerSlot } from "./mixerStore.js";
 import { cachePreset } from "./presetLibraryStore.js";
-import { addActivePreset, removeActivePreset, setPresetMix, setPresetPan, setPresetMute, setPresetSolo, setMixGainDb, focusMixerPreset } from "./bridge.js";
+import { addActivePreset, removeActivePreset, setPresetMix, setPresetPan, setPresetMute, setPresetSolo, setPresetInputSource, setMixGainDb, focusMixerPreset } from "./bridge.js";
 import { escapeHtml, idAccentColor } from "./utils.js";
 import { updateSignalPathClipIndicators, renderSignalPathBar } from "./signalPath.js";
 import { renderIcon, getCheckmarkSvg, getXMarkSvg, getPlaySvg } from "./iconAssets.js";
@@ -147,6 +147,14 @@ function buildMixerMarkup(): string {
             <span>Pan</span>
             <input type="range" class="mixer-pan" min="-1" max="1" step="0.01" value="${ps.pan}"/>
           </label>
+          <label class="mixer-control">
+            <span>Input</span>
+            <select class="mixer-input-source">
+              <option value="all"${normalizePresetInputSource(ps.inputSource) === "all" ? " selected" : ""}>All Inputs</option>
+              <option value="input1"${normalizePresetInputSource(ps.inputSource) === "input1" ? " selected" : ""}>Input 1</option>
+              <option value="input2"${normalizePresetInputSource(ps.inputSource) === "input2" ? " selected" : ""}>Input 2</option>
+            </select>
+          </label>
         </div>
       </div>
     `;
@@ -197,6 +205,7 @@ function bindMixerControls(container: HTMLElement): void {
     const panEl = row.querySelector<HTMLInputElement>(".mixer-pan");
     const muteEl = row.querySelector<HTMLInputElement>(".mixer-mute");
     const soloEl = row.querySelector<HTMLInputElement>(".mixer-solo");
+    const inputEl = row.querySelector<HTMLSelectElement>(".mixer-input-source");
     const viewBtn = row.querySelector<HTMLButtonElement>(".mixer-view-chain-btn");
     const removeBtn = row.querySelector<HTMLButtonElement>(".mixer-remove-btn");
 
@@ -258,6 +267,14 @@ function bindMixerControls(container: HTMLElement): void {
         renderSignalPathBar(); // refresh tab indicators
       });
     }
+    if (inputEl) {
+      inputEl.addEventListener("change", () => {
+        const source = normalizePresetInputSource(inputEl.value);
+        setPresetInputSource(pid, source);
+        updateMixerSlot(pid, { inputSource: source });
+        renderSignalPathBar();
+      });
+    }
   });
 }
 
@@ -292,6 +309,7 @@ export function renderPresetList(
     onSelectFavorites: () => void;
     hasAnyPresets?: boolean;
     onOpenToneSharing?: () => void;
+    onOpenDetails?: (presetId: string) => void;
   },
 ): void {
   if (!presetListElement) {
@@ -408,6 +426,9 @@ export function renderPresetList(
         const addToMixerBtn = showMixerControls
           ? `<button class="preset-add-to-mixer-btn${inMixer ? " in-mixer" : ""}" data-preset-id="${escapeHtml(preset.id)}" title="${inMixer ? "Already in mixer" : "Add to mixer"}" type="button">${inMixer ? `${getCheckmarkSvg()} In Mixer` : "+ Mixer"}</button>`
           : "";
+        const detailsBtn = options?.onOpenDetails
+          ? `<button class="preset-item-details-btn" data-preset-id="${escapeHtml(preset.id)}" title="View preset details" aria-label="View preset details" type="button">Details</button>`
+          : "";
 
         const isLoadingPreset = preset.id === uiState.presetLoadingId;
 
@@ -415,7 +436,7 @@ export function renderPresetList(
         <article class="preset-item ${preset.id === activePresetId ? "active" : ""}${isLoadingPreset ? " loading" : ""}" data-id="${escapeHtml(preset.id)}">
           <header>
             <h3>${escapeHtml(preset.name)}</h3>
-            ${addToMixerBtn}
+            <div class="preset-item-header-actions">${detailsBtn}${addToMixerBtn}</div>
           </header>
           ${metaParts ? `<div class="preset-item-meta">${metaParts}</div>` : ""}
           ${tagChips}
@@ -439,6 +460,17 @@ export function renderPresetList(
         await onSelect(presetId);
       }
     });
+
+    const detailsBtn = element.querySelector<HTMLButtonElement>(".preset-item-details-btn");
+    if (detailsBtn && options?.onOpenDetails) {
+      detailsBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const pid = detailsBtn.dataset.presetId ?? "";
+        if (pid) {
+          options.onOpenDetails?.(pid);
+        }
+      });
+    }
 
     // Add-to-mixer button — toggles inclusion in mixer
     const addBtn = element.querySelector<HTMLButtonElement>(".preset-add-to-mixer-btn");
