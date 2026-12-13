@@ -86,6 +86,23 @@ def window_name(window):
     return ""
 
 
+def top_level_window(window):
+    """The window at the top of `window`'s tree, directly on the screen: the window Soundshed opens
+    for a plugin. A plugin's own drawing windows inside it may have names of their own (the Toob
+    plugins' do), so the first named one up the tree is not necessarily it."""
+    for _ in range(16):
+        if not window:
+            return ""
+        tree = run(["xwininfo", "-children", "-id", window])
+        match = re.search(r"Parent window id: (0x[0-9a-fA-F]+)(.*)", tree)
+        if not match:
+            return ""
+        if "root window" in match.group(2):
+            return window
+        window = match.group(1)
+    return ""
+
+
 def named_window(window):
     """The nearest window at or above `window` that has a name: the plugin window Soundshed opens."""
     for _ in range(12):
@@ -356,7 +373,7 @@ class Keyboard:
         """⌂: close the keyboard and the plugin window, back to Soundshed's main screen. The window
         is asked to close as its own close button does (WM_DELETE_WINDOW), so Soundshed keeps the
         plugin's state."""
-        window = named_window(self.target)
+        window = top_level_window(self.target) or named_window(self.target)
         self.hide("⌂")
         if not window:
             log("⌂: no plugin window found")
