@@ -48,6 +48,29 @@ Want to compile Soundshed Guitar yourself or explore the internals?
 - **[TESTING.md](TESTING.md)** — Test suites, benchmarks, audio A/B checks, and plugin validators.
 - **[docs/](docs/)** — Architecture overview, signal chain internals, effect library reference, UI protocol, and theme documentation.
 
+### Tone3000 sign-in in your own build
+
+**Settings → Tone3000 → Sign in with Tone3000** needs a Tone3000 *publishable key* built into the
+app. Official builds carry Soundshed's own; a build from source has none and says "Tone3000 sign-in
+is not configured in this build (missing publishable key)". Searching and downloading Tone3000
+models works without it; only your Tone3000 Favourites need the sign-in.
+
+1. Make your own key at [tone3000.com/settings](https://www.tone3000.com/settings): the
+   **publishable** key (`client_id`). Leave its redirect URIs empty, since once any are registered
+   Tone3000 accepts only those.
+2. Give it to the build in the environment variable `GUITARFX_TONE3000_PUBLISHABLE_KEY`. On a
+   Raspberry Pi, `build_pi.sh` reads it from a file outside the repository, so it never ends up in
+   git:
+
+   ```
+   mkdir -p ~/.config/soundshed-guitar
+   echo 'export GUITARFX_TONE3000_PUBLISHABLE_KEY="your-publishable-key"' > ~/.config/soundshed-guitar/build.env
+   ```
+
+   For other builds, set the variable before building (or pass
+   `-DGUITARFX_TONE3000_PUBLISHABLE_KEY=...` to CMake).
+3. Rebuild. During configure it reports `Tone3000 publishable key: bundled`.
+
 ## Third-Party Libraries and Components
 
 Soundshed Guitar is built with open-source and third-party components including JUCE (and CLAP JUCE extensions), NeuralAmpModelerCore, AudioDSPTools, Eigen, Signalsmith Audio, Wasmtime, Microsoft WebView2, nlohmann/json, and others.
