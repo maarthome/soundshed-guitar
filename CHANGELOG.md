@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **Layout designer side by side on a wide, low screen (my_gui)**: on a compact screen wider than it is tall (the Pi's 800x480), Layers and Properties sit in a scrollable column on the left and the canvas on the right, so everything can be reached. Before, they were stacked under the canvas and the bottom was cut off.
 * **Plugin list stays put when you pick a plugin (my_gui)**: choosing a plugin in the plugin host's list loads it and redraws the panel; the list now keeps its scroll position instead of scrolling the chosen plugin to the bottom edge, which put a different plugin under your finger for the second tap of a double tap.
 * **Scrolling no longer opens the plugin keyboard (my_gui)**: only a double tap or a double click with the left button opens it; the scroll wheel's steps counted as taps before.
 * **⌂ home key on both keyboards (my_gui)**: Soundshed's on-screen keyboard has a ⌂ key that leaves the field as it was, closes the keyboard and any chooser it was typing in, and goes to the chain view. The plugin-window keyboard's ⌂ closes the keyboard and the plugin window (as its own close button does), back to Soundshed's main screen.

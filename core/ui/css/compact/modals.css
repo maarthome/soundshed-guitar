@@ -282,6 +282,48 @@ html[data-density="compact"] .layout-designer-toolbar {
   padding: 6px;
 }
 
+/* my_gui: on a wide, low screen (the Pi's 800x480) the canvas over the inspector leaves both too
+   short, and the bottom of the inspector out of reach. There the Layers and Properties take a
+   column of their own on the left, scrolled as one, and the canvas keeps the rest on the right. */
+@media (min-aspect-ratio: 4/3) {
+  html[data-density="compact"] .layout-designer-body {
+    flex-direction: row;
+  }
+
+  html[data-density="compact"] .layout-designer-sidebar {
+    order: -1;
+    width: 250px;
+    min-width: 220px;
+    max-height: none;
+    overflow-y: auto;
+    border-top: none;
+    border-left: none;
+    border-right: 1px solid var(--border-dark-medium);
+  }
+
+  html[data-density="compact"] .layout-designer-sidebar .layout-designer-layers {
+    max-height: none;
+  }
+
+  html[data-density="compact"] .layout-designer-sidebar .layout-designer-sidebar-content {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  html[data-density="compact"] .layout-designer-tool-rail {
+    flex-direction: column;
+    padding: 6px 4px;
+    border-bottom: none;
+    border-right: 1px solid var(--border-dark-medium);
+  }
+
+  html[data-density="compact"] .layout-designer-tool-divider {
+    width: 20px;
+    height: 1px;
+    margin: 4px 0;
+  }
+}
+
 /* ── Tuner ────────────────────────────────────────────────────────────────────
  *
  * The one modal that is read at arm's length on a stage, so the note stays as
