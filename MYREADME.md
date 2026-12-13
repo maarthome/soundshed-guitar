@@ -76,6 +76,28 @@ One-time packages:
 sudo apt install ccache python3-tk xinput xdotool x11-utils
 ```
 
+## Tone3000 sign-in
+
+Settings > Tone3000 sign-in needs a Tone3000 publishable key built into the app (official builds
+carry Soundshed's own). Searching and downloading Tone3000 models works without it; only your
+Tone3000 Favourites need the sign-in.
+
+Make your own key at https://www.tone3000.com/settings (API keys, the *publishable* one; leave its
+redirect URIs empty). Put it in a file outside the repository, which `build_pi.sh` reads:
+
+```
+mkdir -p ~/.config/soundshed-guitar
+nano ~/.config/soundshed-guitar/build.env
+```
+
+with this line in it:
+
+```
+export GUITARFX_TONE3000_PUBLISHABLE_KEY="your-publishable-key"
+```
+
+Then rebuild. During configure it says `Tone3000 publishable key: bundled`.
+
 ## Kiosk
 
 ```

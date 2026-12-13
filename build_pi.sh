@@ -22,6 +22,8 @@
 # Environment:
 #   SWAP_SIZE_GB   Size of the temporary swap file in GB (default: 4)
 #   SWAP_FILE      Where to put it (default: /var/tmp/soundshed-build.swap)
+#   SOUNDSHED_BUILD_ENV  A file of personal build settings to load first (default:
+#                  ~/.config/soundshed-guitar/build.env), e.g. GUITARFX_TONE3000_PUBLISHABLE_KEY
 #   GUITARFX_CPU_FLAGS  Compiler CPU tuning. On a Pi 5 the default is -mcpu=cortex-a76, which
 #                  makes the app faster there but stops it running on a Pi 4. Set it empty
 #                  (GUITARFX_CPU_FLAGS= ./build_pi.sh) for a build that runs on any 64-bit Pi.
@@ -32,6 +34,17 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Personal build settings that do not belong in the repository, such as your own Tone3000
+# publishable key (Settings > Tone3000 sign-in needs one):
+#   ~/.config/soundshed-guitar/build.env
+#   export GUITARFX_TONE3000_PUBLISHABLE_KEY="..."
+BUILD_ENV_FILE="${SOUNDSHED_BUILD_ENV:-${HOME}/.config/soundshed-guitar/build.env}"
+if [[ -f "$BUILD_ENV_FILE" ]]; then
+    echo "▶ Build settings from ${BUILD_ENV_FILE}"
+    # shellcheck disable=SC1090
+    source "$BUILD_ENV_FILE"
+fi
 SWAP_SIZE_GB="${SWAP_SIZE_GB:-4}"
 SWAP_FILE="${SWAP_FILE:-/var/tmp/soundshed-build.swap}"
 
