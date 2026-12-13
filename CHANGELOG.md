@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **⌂ home key on both keyboards (my_gui)**: Soundshed's on-screen keyboard has a ⌂ key that leaves the field as it was, closes the keyboard and any chooser it was typing in, and goes to the chain view. The plugin-window keyboard's ⌂ closes the keyboard and the plugin window (as its own close button does), back to Soundshed's main screen.
 * **Typing a search keeps the window open and the list visible (my_gui)**: a key on the on-screen keyboard no longer counts as a tap outside the window you type in, which closed Add effect after one letter. For letters, the keyboard sits at the bottom of the screen and the Add effect chooser shrinks above it, so its list stays visible.
 * **Networking in Pi builds (my_gui)**: `build_linux.sh` now builds the app's own HTTP with libcurl whenever libcurl is installed. Upstream does so only together with the native UI, which `build_pi.sh` leaves out, so Tone3000 sign-in said "Networking is not available in this build".
 * **Personal build settings file (my_gui)**: `build_pi.sh` first loads `~/.config/soundshed-guitar/build.env` when it is there, for settings that stay out of the repository, such as your own Tone3000 publishable key (`GUITARFX_TONE3000_PUBLISHABLE_KEY`), which Settings > Tone3000 sign-in needs.

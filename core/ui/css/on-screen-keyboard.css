@@ -91,6 +91,12 @@
   flex-grow: 5;
 }
 
+/* ⌂ back to the main screen: a little apart from the rest. */
+.osk-key[data-osk-key="home"] {
+  flex: 0.9 1 0;
+  font-size: 20px;
+}
+
 .osk-key-done {
   flex-grow: 2;
   background: var(--color-accent, #f0a24c);

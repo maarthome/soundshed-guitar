@@ -8,7 +8,8 @@ This helper shows a simple keyboard of its own:
   * a double tap inside any plugin window shows it (that is how a value is opened for editing)
     and empties the field, so what is typed replaces the value,
   * keys: 1-0, a-z with Shift, minus, point, comma, Space, Backspace, Clear (empties the field),
-    Tab, Esc, Enter, and ✕ to close the keyboard alone,
+    Tab, Esc, Enter, ✕ to close the keyboard alone, and ⌂ to close the keyboard and the plugin
+    window, back to Soundshed's main screen,
   * Enter is sent to the plugin, which takes the new value and closes its field, and the
     keyboard hides; Esc is sent, the plugin closes its field keeping the old value, and the
     keyboard hides. A tap anywhere but on the keyboard and in that plugin window hides it too,
@@ -22,7 +23,7 @@ Taps are read from X (the app and its plugin windows run under Xwayland) with `x
 and the window under a tap with `xdotool` and `xwininfo`: the plugin window Soundshed opens is
 titled with the plugin's name, Soundshed's own window "Soundshed Guitar".
 
-Needs: sudo apt install python3-tk xinput xdotool x11-utils
+Needs: sudo apt install python3-tk xinput xdotool x11-utils wmctrl
 Started by run_pi_kiosk.sh. What it does goes to ~/.cache/soundshed-plugin-keyboard.log.
 """
 
@@ -77,6 +78,21 @@ def window_name(window):
         name = run(["xdotool", "getwindowname", window]).strip()
         if name:
             return name
+        tree = run(["xwininfo", "-children", "-id", window])
+        match = re.search(r"Parent window id: (0x[0-9a-fA-F]+)(.*)", tree)
+        if not match or "root window" in match.group(2):
+            return ""
+        window = match.group(1)
+    return ""
+
+
+def named_window(window):
+    """The nearest window at or above `window` that has a name: the plugin window Soundshed opens."""
+    for _ in range(12):
+        if not window:
+            return ""
+        if run(["xdotool", "getwindowname", window]).strip():
+            return window
         tree = run(["xwininfo", "-children", "-id", window])
         match = re.search(r"Parent window id: (0x[0-9a-fA-F]+)(.*)", tree)
         if not match or "root window" in match.group(2):
@@ -181,7 +197,7 @@ ROWS = [
     ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "-"],
     ["a", "s", "d", "f", "g", "h", "j", "k", "l", ".", ","],
     ["⇧", "z", "x", "c", "v", "b", "n", "m", "Clear"],
-    ["✕", "Esc", "Tab", "Space", "Enter"],
+    ["⌂", "✕", "Esc", "Tab", "Space", "Enter"],
 ]
 WIDE = {"Space": 4, "Enter": 3, "Esc": 2, "Tab": 2, "Clear": 3}
 
@@ -244,7 +260,7 @@ class Keyboard:
             row = tk.Frame(self.root, bg="#1b1b1f")
             row.pack(fill="both", expand=True, padx=2, pady=1)
             for key in row_keys:
-                special = len(key) > 1 or key in "⌫⇧✕"
+                special = len(key) > 1 or key in "⌫⇧✕⌂"
                 button = tk.Button(
                     row,
                     text=key,
@@ -296,7 +312,9 @@ class Keyboard:
         self.send("key", "--clearmodifiers", "--repeat", "40", "--delay", "0", "BackSpace")
 
     def press(self, key):
-        if key == "✕":
+        if key == "⌂":
+            self.go_home()
+        elif key == "✕":
             self.hide("✕")  # closes the keyboard only; the plugin's field stays as it is
         elif key == "⇧":
             self.set_shift(not self.shift)
@@ -320,6 +338,24 @@ class Keyboard:
             self.send("type", "--clearmodifiers", "--delay", "0", key.upper() if self.shift else key)
             if self.shift:
                 self.set_shift(False)
+
+    def go_home(self):
+        """⌂: close the keyboard and the plugin window, back to Soundshed's main screen. The window
+        is asked to close as its own close button does (WM_DELETE_WINDOW), so Soundshed keeps the
+        plugin's state."""
+        window = named_window(self.target)
+        self.hide("⌂")
+        if not window:
+            log("⌂: no plugin window found")
+            return
+        for command in (["xdotool", "windowquit", window], ["wmctrl", "-i", "-c", window]):
+            try:
+                if subprocess.run(command, capture_output=True, timeout=2).returncode == 0:
+                    log(f"⌂: closed plugin window {window} with {command[0]}")
+                    return
+            except (OSError, subprocess.SubprocessError):
+                continue
+        log("⌂: could not close the plugin window (needs xdotool windowquit or wmctrl)")
 
     def set_shift(self, on):
         self.shift = on

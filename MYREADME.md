@@ -73,7 +73,7 @@ git pull
 One-time packages:
 
 ```
-sudo apt install ccache python3-tk xinput xdotool x11-utils
+sudo apt install ccache python3-tk xinput xdotool x11-utils wmctrl
 ```
 
 ## Tone3000 sign-in

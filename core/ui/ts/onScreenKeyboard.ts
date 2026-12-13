@@ -26,25 +26,25 @@ const LAYOUTS: Record<Layout, string[][]> = {
     [..."qwertyuiop"],
     [..."asdfghjkl"],
     ["shift", ..."zxcvbnm", "back"],
-    ["symbols", ",", "space", ".", "done"],
+    ["home", "symbols", ",", "space", ".", "done"],
   ],
   upper: [
     [..."QWERTYUIOP"],
     [..."ASDFGHJKL"],
     ["shift", ..."ZXCVBNM", "back"],
-    ["symbols", ",", "space", ".", "done"],
+    ["home", "symbols", ",", "space", ".", "done"],
   ],
   symbols: [
     [..."1234567890"],
     ["-", "/", ":", ";", "(", ")", "&", "@", "\""],
     ["#", "+", "=", "?", "!", "'", "_", "back"],
-    ["letters", ",", "space", ".", "done"],
+    ["home", "letters", ",", "space", ".", "done"],
   ],
   numeric: [
     ["1", "2", "3", "back"],
     ["4", "5", "6", "-"],
     ["7", "8", "9", "."],
-    ["0", "done"],
+    ["home", "0", "done"],
   ],
 };
 
@@ -55,7 +55,27 @@ const LABELS: Record<string, string> = {
   symbols: "123",
   letters: "ABC",
   done: "Done",
+  home: "⌂",
 };
+
+/** What the ⌂ key does after closing the keyboard: back to the main screen (main.ts sets it). */
+let homeHandler: (() => void) | null = null;
+
+export function setOnScreenKeyboardHomeHandler(handler: () => void): void {
+  homeHandler = handler;
+}
+
+/** ⌂: leave the field as it was, close the keyboard, any open chooser or dialog, and go to the
+ *  main screen. */
+function goHome(): void {
+  const field = target;
+  if (field) {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    field.blur();
+  }
+  closeAndRestore();
+  homeHandler?.();
+}
 
 let keyboard: HTMLElement | null = null;
 let target: Field | null = null;
@@ -182,6 +202,9 @@ function press(key: string): void {
       return;
     case "done":
       done();
+      return;
+    case "home":
+      goHome();
       return;
     default:
       insert(key);

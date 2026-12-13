@@ -2,7 +2,7 @@
 import "./legacyWebKit.js";
 import { initializeControls, initializeAmpCabPowerControls, refreshEqModalVisualization } from "./controls.js";
 import { initializeInputModeControls } from "./inputMode.js";
-import { initOnScreenKeyboard } from "./onScreenKeyboard.js";
+import { initOnScreenKeyboard, setOnScreenKeyboardHomeHandler } from "./onScreenKeyboard.js";
 import { initializeOutputStatusReadout } from "./outputStatus.js";
 import {
   initializePresetControls,
@@ -52,7 +52,7 @@ import { initResourceSlotDragHighlight } from "./signalPath/resourceFileDrag.js"
 import { initializeCustomEffectDesignerModal } from "./customEffectDesigner.js";
 import { initializeDialogModals } from "./dialogs.js";
 import { initializeModalEscape } from "./modalEscape.js";
-import { activateTab, initCompactStageDestinations, initCompactStagePersistence, initializeControlBarTabs, initializeIconBarTabs, initSettingsClose, initializePlayFooterPadsToggle, initializeTabButtons, switchMainPanel, initControlBarCollapse, initSignalPathCollapse } from "./navigation.js";
+import { activateTab, showChainView, initCompactStageDestinations, initCompactStagePersistence, initializeControlBarTabs, initializeIconBarTabs, initSettingsClose, initializePlayFooterPadsToggle, initializeTabButtons, switchMainPanel, initControlBarCollapse, initSignalPathCollapse } from "./navigation.js";
 // Loaded for its registration: navigation opens the Tones panel through tonesPanelLink.ts.
 import "./tonesPanel.js";
 import { handleDroppedRiffAudioFiles, initializeRiffLibraryPanel } from "./riffLibrary.js";
@@ -255,6 +255,7 @@ async function bootstrap(): Promise<void> {
   initializeControls();
   initializeInputModeControls();
   initOnScreenKeyboard();
+  setOnScreenKeyboardHomeHandler(showChainView);
   initializeOutputStatusReadout();
   initializeAmpCabPowerControls();
   initializePresetControls();

@@ -25,7 +25,7 @@
 #
 # A screen keyboard for typing into a hosted plugin's own window: a double tap in the plugin
 # window shows it, Enter or Esc hides it again (tools/pi-kiosk/plugin-keyboard.py).
-# Packages: sudo apt install python3-tk xinput xdotool x11-utils
+# Packages: sudo apt install python3-tk xinput xdotool x11-utils wmctrl
 #
 # Starting also sets the CPU governor to "performance". Left to save power, the Pi slows its
 # clock when the load is low and is then late with an audio block now and then. It stays
@@ -85,7 +85,7 @@ start() {
         keyboard_cmd="python3 $(printf '%q' "${SCRIPT_DIR}/tools/pi-kiosk/plugin-keyboard.py") & "
     else
         echo "  (No screen keyboard for plugin windows, missing:${missing}."
-        echo "   sudo apt install python3-tk xinput xdotool x11-utils)"
+        echo "   sudo apt install python3-tk xinput xdotool x11-utils wmctrl)"
     fi
     # labwc splits its startup command into plain arguments and starts no shell, so a
     # line with "&" or ";" must be handed to sh explicitly.
