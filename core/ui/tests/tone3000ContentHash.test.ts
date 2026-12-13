@@ -129,28 +129,36 @@ describe("Tone3000 content hash lookup", () => {
     });
   });
 
-  it("saves a match with updateLibraryResource, metadata and all", () => {
-    const row = localRow();
+  it("saves a match with updateLibraryResource, updating metadata and NAM category from Tone3000 gear", () => {
+    const row = { ...localRow(), category: "full-rig" };
     applyTone3000Match("nam", row, { tone: tone(57741, "Vox"), model: model(579453, 57741), others: 0 });
     expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
       type: "updateLibraryResource",
       resourceType: "nam",
       resourceId: "local-1",
+      category: "amp",
       metadata: expect.objectContaining({ toneId: "57741", contentHash: HASH }),
     }));
     expect(row.metadata.toneId).toBe("57741");
+    expect(row.category).toBe("amp");
   });
 
-  it("offers the lookup for local and Tone3000 rows with a content hash only", () => {
+  it("offers the lookup for local, presetArchive, and Tone3000 rows with a content hash", () => {
     expect(canLookUpOnTone3000(localRow())).toBe(true);
     expect(canLookUpOnTone3000({ ...localRow(), metadata: { provider: "tone3000", contentHash: HASH } })).toBe(true);
+    expect(canLookUpOnTone3000({ ...localRow(), metadata: { provider: "presetArchive", contentHash: HASH } })).toBe(true);
     expect(canLookUpOnTone3000({ ...localRow(), metadata: { provider: "local" } })).toBe(false);
     expect(canLookUpOnTone3000({ ...localRow(), metadata: { provider: "soundshed", contentHash: HASH } })).toBe(false);
 
     const panel = renderLibraryItemDetailsPanel(localRow(), { tone3000Lookup: true });
     expect(panel).toContain("resource-browser-details-tone3000-lookup-btn");
+    expect(panel).toContain("Identify on Tone3000");
     expect(panel).toContain("Content Hash");
     expect(renderLibraryItemDetailsPanel(localRow())).not.toContain("tone3000-lookup-btn");
+
+    const matchedPanel = renderLibraryItemDetailsPanel(localRow(), { tone3000Title: "Vox AC30", tone3000Lookup: true });
+    expect(matchedPanel).toContain("Open on Tone3000");
+    expect(matchedPanel).toContain("Look up on Tone3000");
   });
 
   it("fetches an archive's model by its content hash when its tone no longer lists it", async () => {
@@ -242,7 +250,7 @@ describe("Tone3000 content hash lookup", () => {
       expect(found).toMatchObject({ toneId: "57741", modelId: "579453", contentHash: HASH, tone3000MatchedBy: "contentHash" });
       const panel = renderFolderFileDetails(file(), state(true));
       expect(panel).toContain("Vox AC30 + Boosters (A2)");
-      expect(panel).not.toContain("tone3000-lookup-btn");
+      expect(panel).toContain("Look up on Tone3000");
       // The file's row now shows the matched tone's picture in its slot.
       const row = renderFolderFileRow(file(), state(true));
       expect(row).toContain('<img class="resource-browser-item-thumb" src="https://cdn.tone3000.com/p.jpg"');

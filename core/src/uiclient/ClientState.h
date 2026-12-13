@@ -173,6 +173,14 @@ struct CustomEffectEntry
     std::map<std::string, double> defaultParams;
 };
 
+struct ResourceUseItem
+{
+    std::string kind; // "preset", "blend", "composite", "effectPreset", "customEffect", "globalChain"
+    std::string id;
+    std::string name;
+    std::string effectType;
+};
+
 struct LibraryResource
 {
     std::string id;
@@ -183,8 +191,26 @@ struct LibraryResource
     std::string filePath;
     std::string hash;
     bool fileMissing = false;
+    std::uint64_t fileSizeBytes = 0;
+    bool inAppData = false;
+    bool inAppDataKnown = false;
+    bool inUse = false;
+    std::vector<std::string> usedBy;
+    std::vector<ResourceUseItem> usedByItems;
+    int usedByCount = 0;
     std::vector<std::string> tags;
     nlohmann::json metadata = nlohmann::json::object();
+};
+
+struct ResourceStorageStats
+{
+    std::uint64_t appDataTotalBytes = 0;
+    std::uint64_t appDataNamBytes = 0;
+    std::uint64_t appDataIrBytes = 0;
+    std::uint64_t appDataUnusedBytes = 0;
+    std::uint64_t appDataUnusedNamBytes = 0;
+    std::uint64_t appDataUnusedIrBytes = 0;
+    int appDataUnusedCount = 0;
 };
 
 /// One level tuple from the signal diagnostics feed ("sld").
@@ -617,10 +643,16 @@ struct RiffTake
     std::string id;
     std::string filePath;
     double durationSec = 0.0;
+    double fullDurationSec = 0.0;
+    double trimStartRatio = 0.0;
+    double trimEndRatio = 1.0;
     int bars = 0;
     double tempoBpm = 0.0;
     int timeSigNum = 4;
     int timeSigDen = 4;
+    bool metronomeClickEnabled = true;
+    std::string beatPattern;
+    std::string presetId;
     std::string presetName;
     std::string createdAt;
 };
@@ -668,13 +700,29 @@ struct RiffCapture
     int serial = 0;                         // counts takes made complete, so a view can reset its markers
 };
 
+/// Waveform & duration loaded on demand when Edit Riff -> Advanced opens, kept separate from
+/// RiffCapture so editing a library riff never leaks into New Riff.
+struct RiffEditAudio
+{
+    std::string takeId;
+    double fullDurationSec = 0.0;
+    double sampleRate = 0.0;
+    double trimStartRatio = 0.0;
+    double trimEndRatio = 1.0;
+    std::vector<float> peaks;
+    int serial = 0;
+};
+
 struct RiffState
 {
     bool known = false; // a riff library has arrived
     std::string path;
     std::vector<Riff> riffs;
     RiffCapture capture;
-    int savedSerial = 0; // counts "riffSaved", so a dialog can close on its own save
+    RiffEditAudio editAudio;
+    int savedSerial = 0;   // counts "riffSaved", so a dialog can close on its own save
+    int updatedSerial = 0; // counts "riffUpdated", so the edit dialog can close on its own save
+    int exportSerial = 0;  // counts "riffExported" / "riffExportFailed"
     std::string lastSavedRiffId;
 
     [[nodiscard]] const Riff* Find(const std::string& riffId) const;
@@ -898,9 +946,20 @@ struct ResourceFolderListing
     struct File
     {
         std::string name, path, resourceType;
+        std::string displayName, category;
         std::int64_t sizeBytes = 0;
+        std::int64_t mtimeNs = 0;
         bool inLibrary = false;
         std::string libraryId;
+        bool libraryCrossRef = false;
+        std::string indexEntryId;
+        std::string contentHash;
+        std::string indexStatus; // "present" | "offline" | "missing" | ""
+        int duplicateCount = 0;
+        bool movedOrHasOtherCopy = false;
+        std::vector<std::string> otherLocations;
+        nlohmann::json externalMetadata = nlohmann::json::object();
+        std::vector<std::string> tags;
         nlohmann::json metadata = nlohmann::json::object(); // filled in by resourceFolderMetadata
     };
 
@@ -911,8 +970,69 @@ struct ResourceFolderListing
     std::string error; // resourceFolderListingFailed
 };
 
+/// Result of a content-aware recursive query against local-index.db ("localIndexResults").
+struct LocalIndexResults
+{
+    std::string requestId;
+    std::string scope; // "subfolders" | "all"
+    std::string folderPath;
+    std::string status; // "" | "present" | "missing" | "offline"
+    bool duplicatesOnly = false;
+    std::vector<ResourceFolderListing::File> files;
+    std::vector<std::pair<std::string, int>> tagCounts;
+    /// Paging (the engine's extended queryLocalIndex): how many entries match before the page was
+    /// cut, where this page starts, and whether more follow. `total` is -1 from an engine that
+    /// does not page, whose reply is then everything there is.
+    int total = -1;
+    int offset = 0;
+    bool hasMore = false;
+};
+
+/// What a delete, a bulk delete or "Remove unused" did ("resourceCleanupResult"). `serial` counts
+/// the results received, so a page can tell a new one from the one it has shown.
+struct ResourceCleanupResult
+{
+    int requested = 0;
+    int removed = 0;
+    int skipped = 0;
+    int skippedUsed = 0;
+    int serial = 0;
+};
+
 /// What the engine's input and output can carry ("inputModeChanged"), for the input mode control
 /// (InputMode.h): a mode they cannot deliver is greyed, and a fallback is said.
+struct LocalIndexCategoryCount
+{
+    std::string resourceType; // "nam" | "ir"
+    std::string category;
+    int count = 0;
+};
+
+struct LocalIndexFacets
+{
+    bool known = false;
+    std::vector<LocalIndexCategoryCount> categories;
+    std::vector<std::pair<std::string, int>> tagCounts;
+    std::vector<std::pair<std::string, int>> namTagCounts;
+    std::vector<std::pair<std::string, int>> irTagCounts;
+};
+
+struct LocalIndexStatus
+{
+    bool known = false;
+    bool maintenanceAvailable = false;
+    bool running = false;
+    std::int64_t scanned = 0;
+    std::int64_t hashed = 0;
+    std::int64_t skipped = 0;
+    std::int64_t totalEntries = 0;
+    std::int64_t presentLocations = 0;
+    std::int64_t offlineLocations = 0;
+    std::int64_t missingLocations = 0;
+    std::int64_t duplicateEntries = 0;
+    LocalIndexFacets facets;
+};
+
 struct InputCapabilities
 {
     bool known = false;          // heard from the engine
@@ -921,6 +1041,15 @@ struct InputCapabilities
     int outputChannels = 2;
     std::string effectiveMode = "mono"; // what runs: "mono", "stereo" or "dualMono"
     int dualMonoShared = 0;             // in dual mono, hosted plugins that still hear both sides
+};
+
+/// Sustained audio noticed on the unselected mono input channel ("otherInputSignalDetected").
+struct OtherInputHint
+{
+    int activeChannel = -1;    // 0 = Input 1, 1 = Input 2, -1 = none
+    int selectedChannel = -1;  // 0 = Input 1, 1 = Input 2
+    std::string suggestedMode; // "mono1" or "mono2"
+    std::uint64_t serial = 0;  // bumped on every otherInputSignalDetected message
 };
 
 struct ClientState
@@ -986,6 +1115,7 @@ struct ClientState
     std::map<std::string, std::vector<LibraryResource>> resources; // by resource type
     /// The engine has sent the library at least once (an empty one has no types in `resources`).
     bool resourcesKnown = false;
+    ResourceStorageStats resourceStorage;
     std::vector<BlendSummary> blends;
     std::vector<CompositeSummary> composites;
     std::vector<CustomEffectEntry> customEffects; // the saved Custom Effects (Topic::Catalog)
@@ -1001,6 +1131,7 @@ struct ClientState
 
     GlobalSignalChainConfig globalChain;
     InputCapabilities inputCapabilities;
+    OtherInputHint otherInputHint;
     bool outputMuted = false;
     MixerState mixer;
 
@@ -1020,6 +1151,9 @@ struct ClientState
     std::map<std::string, ToneInstall> toneInstalls;
     std::map<std::string, ResourceImport> resourceImports; // by request id (Topic::Resources)
     ResourceFolderListing resourceFolder;                  // the folder last listed (Topic::ResourceFolders)
+    LocalIndexStatus localIndex;                           // local-index.db status (Topic::ResourceFolders)
+    LocalIndexResults localIndexResults;                   // last recursive/health index query (Topic::ResourceFolders)
+    ResourceCleanupResult resourceCleanup;                 // the last delete or cleanup's outcome (Topic::Resources)
     std::string pickedResourceFolder;                      // a folder the user just picked to add, until taken
     /// Folder files' content hashes the engine worked out (resourceFileContentHash), by
     /// FolderPathKey; "" when the file could not be read (Topic::ResourceFolders).

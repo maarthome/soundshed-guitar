@@ -5,7 +5,7 @@
  * published tone a file on disk comes from, found by its content hash (models/ContentHash.h), and
  * the files of one tone drawn as one group, as the Library groups a pack.
  *
- * - FolderToneLookup is "Look up details": the first kBatch listed files that still need it,
+ * - FolderToneLookup is "Identify on Tone3000": the first kBatch listed files that still need it,
  *   one after another. Each is hashed by the engine (hashResourceFile) unless its hash is known,
  *   looked up through Soundshed's relay (models/lookup), and its tone read (tones/<id>), a tone
  *   read once a batch. What is found is kept for the session by path; a file in the library has
@@ -108,8 +108,8 @@ struct EntryLookupNotice
 class FolderToneLookup
 {
   public:
-    /// The most files one "Look up details" looks up; the rest wait for the next.
-    static constexpr std::size_t kBatch = 10;
+    /// The most files one "Identify on Tone3000" looks up; the rest wait for the next.
+    static constexpr std::size_t kBatch = 50;
 
     /// How a batch ended, for the UI's notification.
     struct Summary
@@ -151,10 +151,11 @@ class FolderToneLookup
         return mBatch.size();
     }
 
-    /// Looks up the first kBatch of `files` that need it. `onChange` runs after each file (a match
+    /// Looks up the first kBatch of `files` that need it (or every lookable file when `force` is
+    /// true, for an explicit single-file details re-lookup). `onChange` runs after each file (a match
     /// regroups the list); `onFinished` once, at the end. Does nothing while a batch runs.
     void Start(const std::vector<FolderFile>& files, std::function<void()> onChange,
-               std::function<void(const Summary&)> onFinished);
+               std::function<void(const Summary&)> onFinished, bool force = false);
 
     /// Whether "Find on Tone3000" can look the entry up (canLookUpOnTone3000): a valid content hash
     /// on its metadata, and a provider that a match may re-attribute (none, "local", "tone3000").

@@ -11,6 +11,7 @@
 import { postMessage } from "./bridge.js";
 import { showNotification } from "./notifications.js";
 import type { ResourceType } from "./resourceBrowser/types.js";
+import { normalizeNamGearCategory } from "./signalPath/chainRules.js";
 import { uiState } from "./state.js";
 import type { Tone3000Model, Tone3000Tone } from "./tone3000ApiTypes.js";
 import { chooseContentHashMatch, fetchTone3000Tone, isContentHash, lookupTone3000ModelsByContentHash } from "./tone3000.js";
@@ -25,13 +26,14 @@ export interface Tone3000ContentHashMatch {
   others: number;
 }
 
-/** Providers whose rows a match may re-attribute: a local file, or a Tone3000 model whose ids moved. */
-const MATCHABLE_PROVIDERS = new Set(["", "local", "tone3000"]);
+/** Providers whose rows a match may re-attribute: local/imported files or a Tone3000 model whose ids moved. */
+const MATCHABLE_PROVIDERS = new Set(["", "local", "tone3000", "presetarchive"]);
 
 /** Whether the library row can be looked up on Tone3000 by its content hash. */
 export function canLookUpOnTone3000(resource: LibraryResource | undefined): boolean {
   const metadata = resource?.metadata ?? {};
-  return isContentHash(metadata.contentHash) && MATCHABLE_PROVIDERS.has(metadata.provider?.trim() ?? "");
+  const provider = (metadata.provider?.trim() ?? "").toLowerCase();
+  return isContentHash(metadata.contentHash) && MATCHABLE_PROVIDERS.has(provider);
 }
 
 /**
@@ -46,7 +48,7 @@ export async function findTone3000ByContentHash(resource: LibraryResource): Prom
  * The Tone3000 model with this content hash, and its tone, or null when Tone3000 has none it
  * shows. A file not in the library (the Folder tab's) has a hash but no row to look it up by.
  *
- * `toneCache` is for a batch of lookups (the Folder tab's "Look up details"): a tone read for one
+ * `toneCache` is for a batch of lookups ("Identify on Tone3000" for a list of files): a tone read for one
  * file is not asked for again, and a file whose model is also in a tone already found prefers that
  * tone, so files uploaded together end up in one group.
  */
@@ -106,6 +108,12 @@ export function withTone3000Match(existing: Record<string, string>, match: Tone3
 export function applyTone3000Match(resourceType: string, resource: LibraryResource, match: Tone3000ContentHashMatch): void {
   const metadata = withTone3000Match(resource.metadata ?? {}, match);
   resource.metadata = metadata;
+  if (resourceType === "nam") {
+    const matchedCategory = normalizeNamGearCategory(metadata.tone3000Category || metadata.gear || "");
+    if (matchedCategory) {
+      resource.category = matchedCategory;
+    }
+  }
   postMessage({
     type: "updateLibraryResource",
     resourceType,
@@ -118,7 +126,7 @@ export function applyTone3000Match(resourceType: string, resource: LibraryResour
 }
 
 /**
- * The library details panel's "Match on Tone3000": the row's model at Tone3000 by its content hash,
+ * The library details panel's "Identify on Tone3000": the row's model at Tone3000 by its content hash,
  * applied to the row when found, with what happened in a notification. `done` redraws the list
  * (receiving the matched resource and tone ids when a match was applied so the UI can reveal it).
  */
@@ -132,7 +140,7 @@ export async function lookUpOnTone3000(
     return;
   }
   button.disabled = true;
-  button.textContent = "Matching on Tone3000…";
+  button.textContent = "Identifying…";
   let matched: { resourceId: string; toneId: string } | undefined;
   try {
     const match = await findTone3000ByContentHash(resource);
@@ -146,7 +154,7 @@ export async function lookUpOnTone3000(
     const reposts = match.others > 0 ? ` (${match.others} other upload${match.others === 1 ? "" : "s"} share it)` : "";
     showNotification("Found on Tone3000", `"${match.tone.title}"${creator}${reposts}`);
   } catch (error) {
-    showNotification("Tone3000 lookup failed", error instanceof Error ? error.message : String(error));
+    showNotification("Could not identify on Tone3000", error instanceof Error ? error.message : String(error));
   } finally {
     done(matched);
   }

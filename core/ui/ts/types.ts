@@ -4,6 +4,7 @@ import type { LayoutLibrary } from "./layoutTypes.js";
 import type { CompositeEffectDefinition, CompositeSpec } from "./compositeTypes.js";
 import type { PracticeToolState } from "./practiceTool/types.js";
 import type { BlendLibrary } from "./blendTypes.js";
+import type { ResourceUseItem } from "./resourceBrowser/types.js";
 
 // The Practice Tool's own shapes live with the feature; re-exported here so
 // every importer keeps using ./types.js, exactly as practiceTool.ts fronts its
@@ -313,7 +314,15 @@ export interface LibraryResource {
   tags?: string[];
   metadata?: Record<string, string>;
   fileMissing?: boolean;
+  fileSizeBytes?: number;
+  inAppData?: boolean;
+  inUse?: boolean;
+  usedBy?: string[];
+  usedByItems?: ResourceUseItem[];
+  usedByCount?: number;
 }
+
+export type { ResourceStorageStats, ResourceUseItem } from "./resourceBrowser/types.js";
 
 export interface ResourceLibrary {
   nam?: LibraryResource[];
@@ -608,6 +617,9 @@ export interface RiffTake {
   id: string;
   filePath: string;
   durationSec: number;
+  fullDurationSec?: number;
+  trimStartRatio?: number;
+  trimEndRatio?: number;
   bars: number;
   tempoBpm: number;
   timeSigNum: number;
@@ -658,8 +670,7 @@ export interface RiffCaptureState {
   sampleRate: number;
   hasAudio?: boolean;
   waveformPeaks?: number[];
-  /** Samples from the start of recording to the nearest bar boundary (from arm trigger phase).
-   * Non-zero when recording started mid-bar in arm mode; used to auto-set the trim start. */
+  /** Samples from recording start to nearest bar boundary in arm mode (auto-sets trim start). */
   barAlignOffsetSamples?: number;
 }
 

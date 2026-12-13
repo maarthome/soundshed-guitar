@@ -20,6 +20,7 @@
 #include "controller/DemoPreviewService.h"
 #include "controller/HostStateRelay.h"
 #include "controller/MetronomeService.h"
+#include "controller/LocalFolderIndexer.h"
 #include "controller/PresetLevelMeter.h"
 #include "controller/ResourceFolderScanner.h"
 #include "controller/ResourceThumbnailService.h"
@@ -80,8 +81,38 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
     mMetronome = std::make_unique<MetronomeService>(mHost, mAppSettings, mResourceRoot, sendToUI);
     mTelemetry = std::make_unique<TelemetryPublisher>(mHost, mPresetMixer, sendToUI);
     mSignalTest = std::make_unique<SignalTestService>(sendToUI);
-    mResourceFolderScanner = std::make_unique<ResourceFolderScanner>(sendToUI, mResourceLibrary);
+    mResourceFolderScanner = std::make_unique<ResourceFolderScanner>(sendToUI, mResourceLibrary, &mLocalIndex);
     mResourceFolderScanner->RegisterMessageHandlers(mMessageHandlers);
+    mLocalFolderIndexer = std::make_unique<LocalFolderIndexer>(
+        sendToUI, mLocalIndex, mHost.IsStandalone(),
+        [this]() -> std::vector<IndexedFolderRoot> {
+            if (!mAppSettings.is_object())
+            {
+                return {};
+            }
+
+            const auto it = mAppSettings.find("resources.folderBrowser.roots");
+
+            if (it == mAppSettings.end())
+            {
+                return {};
+            }
+
+            return LocalFolderIndexer::ParseRootsFromSetting(*it);
+        },
+        [this](const storage::LocalIndexPruneResult& pruned) {
+            mHost.RunOnMainThread([this, alive = std::weak_ptr<const bool>(mAliveForPostedTasks), pruned]() {
+                if (alive.expired())
+                {
+                    return;
+                }
+
+                HealReferencesFromLocalIndex(pruned);
+                SendLocalIndexStatusToUI();
+            });
+        },
+        [this]() { SendLocalIndexStatusToUI(); });
+    mLocalFolderIndexer->RegisterMessageHandlers(mMessageHandlers);
     mResourceThumbnails = std::make_unique<ResourceThumbnailService>(sendToUI, mResourceLibrary);
     mResourceThumbnails->RegisterMessageHandlers(mMessageHandlers);
     mUiBackground = std::make_unique<UiBackgroundService>(mHost, sendToUI, onError);
@@ -131,58 +162,63 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
                                mHost.BrowseFileAsync(BrowseFileType::TablatureFile, "Open Tablature", std::move(done));
                            },
                            [this]() -> storage::JsonStore& { return Store(); }, sendToUI, onError});
-    mTone3000OAuth = std::make_unique<Tone3000OAuthService>(
-        Tone3000OAuthService::Callbacks{
-            [this](std::function<void()> fn) {
-                std::weak_ptr<const bool> alive = mAliveForPostedTasks;
-                mHost.RunOnMainThread([alive = std::move(alive), fn = std::move(fn)]() mutable {
-                    if (!alive.expired() && fn)
-                    {
-                        fn();
-                    }
-                });
-            },
-            sendToUI,
-            [this](const std::string& line) { AppendSessionLog(line); },
-            [this](const std::string& key) -> std::optional<nlohmann::json> {
-                if (mAppSettings.is_object() && mAppSettings.contains(key))
+    mTone3000OAuth = std::make_unique<Tone3000OAuthService>(Tone3000OAuthService::Callbacks{
+        [this](std::function<void()> fn) {
+            std::weak_ptr<const bool> alive = mAliveForPostedTasks;
+            mHost.RunOnMainThread([alive = std::move(alive), fn = std::move(fn)]() mutable {
+                if (!alive.expired() && fn)
                 {
-                    return mAppSettings[key];
+                    fn();
                 }
-                return std::nullopt;
-            },
-            [this](const net::Tone3000OAuthTokens& tokens, const std::string& username) {
-                if (!mAppSettings.is_object())
-                {
-                    mAppSettings = nlohmann::json::object();
-                }
-                mAppSettings[controller_detail::kTone3000OAuthAccessTokenSettingKey] = tokens.accessToken;
-                if (!tokens.refreshToken.empty())
-                {
-                    mAppSettings[controller_detail::kTone3000OAuthRefreshTokenSettingKey] = tokens.refreshToken;
-                }
-                mAppSettings[controller_detail::kTone3000OAuthExpiresAtSettingKey] = tokens.expiresAtMs;
-                if (!username.empty())
-                {
-                    mAppSettings[controller_detail::kTone3000OAuthUsernameSettingKey] = username;
-                }
+            });
+        },
+        sendToUI,
+        [this](const std::string& line) { AppendSessionLog(line); },
+        [this](const std::string& key) -> std::optional<nlohmann::json> {
+            if (mAppSettings.is_object() && mAppSettings.contains(key))
+            {
+                return mAppSettings[key];
+            }
+
+            return std::nullopt;
+        },
+        [this](const net::Tone3000OAuthTokens& tokens, const std::string& username) {
+            if (!mAppSettings.is_object())
+            {
+                mAppSettings = nlohmann::json::object();
+            }
+
+            mAppSettings[controller_detail::kTone3000OAuthAccessTokenSettingKey] = tokens.accessToken;
+
+            if (!tokens.refreshToken.empty())
+            {
+                mAppSettings[controller_detail::kTone3000OAuthRefreshTokenSettingKey] = tokens.refreshToken;
+            }
+
+            mAppSettings[controller_detail::kTone3000OAuthExpiresAtSettingKey] = tokens.expiresAtMs;
+
+            if (!username.empty())
+            {
+                mAppSettings[controller_detail::kTone3000OAuthUsernameSettingKey] = username;
+            }
+
+            SaveAppSettings();
+            nlohmann::json syncMsg = {{"type", "sharedSyncState"}, {"appSettings", mAppSettings}};
+            SendMessageToUI(syncMsg.dump());
+        },
+        [this]() {
+            if (mAppSettings.is_object())
+            {
+                mAppSettings.erase(controller_detail::kTone3000OAuthAccessTokenSettingKey);
+                mAppSettings.erase(controller_detail::kTone3000OAuthRefreshTokenSettingKey);
+                mAppSettings.erase(controller_detail::kTone3000OAuthExpiresAtSettingKey);
+                mAppSettings.erase(controller_detail::kTone3000OAuthUsernameSettingKey);
                 SaveAppSettings();
                 nlohmann::json syncMsg = {{"type", "sharedSyncState"}, {"appSettings", mAppSettings}};
                 SendMessageToUI(syncMsg.dump());
-            },
-            [this]() {
-                if (mAppSettings.is_object())
-                {
-                    mAppSettings.erase(controller_detail::kTone3000OAuthAccessTokenSettingKey);
-                    mAppSettings.erase(controller_detail::kTone3000OAuthRefreshTokenSettingKey);
-                    mAppSettings.erase(controller_detail::kTone3000OAuthExpiresAtSettingKey);
-                    mAppSettings.erase(controller_detail::kTone3000OAuthUsernameSettingKey);
-                    SaveAppSettings();
-                    nlohmann::json syncMsg = {{"type", "sharedSyncState"}, {"appSettings", mAppSettings}};
-                    SendMessageToUI(syncMsg.dump());
-                }
-            },
-        });
+            }
+        },
+    });
     mTone3000OAuth->RegisterMessageHandlers(mMessageHandlers);
     mHostStateRelay = std::make_unique<HostStateRelay>(mHost);
 }
@@ -214,6 +250,11 @@ PluginController::~PluginController()
     // alive, not part-way through member teardown.
     mResourceFolderScanner->Shutdown();
 
+    if (mLocalFolderIndexer)
+    {
+        mLocalFolderIndexer->Shutdown();
+    }
+
     // Likewise the level meter's worker, whose graphs read the resource library.
     mPresetLevelMeter->Shutdown();
 
@@ -232,7 +273,68 @@ PluginController::~PluginController()
     // This checkpoints the WAL so the -wal file does not grow across sessions.
     // Deliberately not Store(): a controller torn down without ever touching
     // storage should not open a database just to close it again.
+    mLocalIndex.Close();
     mStore.Close();
+}
+
+void PluginController::ScheduleLocalFolderIndexFromSettings()
+{
+    if (!mHost.IsStandalone() || !mLocalFolderIndexer)
+    {
+        return;
+    }
+
+    if (!mAppSettings.is_object())
+    {
+        return;
+    }
+
+    const auto it = mAppSettings.find("resources.folderBrowser.roots");
+
+    if (it == mAppSettings.end() || !it->is_array())
+    {
+        return;
+    }
+
+    auto roots = LocalFolderIndexer::ParseRootsFromSetting(*it);
+
+    if (!roots.empty() || LocalIndex().GetStats().totalEntries > 0)
+    {
+        (void)LocalIndex();
+        mLocalFolderIndexer->RequestIndexRoots(std::move(roots));
+    }
+}
+
+void PluginController::ApplyActiveIndexingSettingFromAppSettings()
+{
+    if (!mHost.IsStandalone() || !mLocalFolderIndexer)
+    {
+        return;
+    }
+
+    bool enabled = kActiveIndexingDefault;
+    std::vector<IndexedFolderRoot> roots;
+
+    if (mAppSettings.is_object())
+    {
+        if (const auto it = mAppSettings.find(kActiveIndexingSettingKey); it != mAppSettings.end() && it->is_boolean())
+        {
+            enabled = it->get<bool>();
+        }
+
+        if (const auto it = mAppSettings.find(kLocalFolderRootsSettingKey); enabled && it != mAppSettings.end())
+        {
+            roots = LocalFolderIndexer::ParseRootsFromSetting(*it);
+        }
+    }
+
+    if (!roots.empty())
+    {
+        // Opened here: the worker skips its pass while the index is closed.
+        (void)LocalIndex();
+    }
+
+    mLocalFolderIndexer->SetActiveRefresh(enabled, std::move(roots));
 }
 
 void PluginController::Initialize()
@@ -266,6 +368,7 @@ void PluginController::Initialize()
     // Goes through Store() so the once-flag is consumed here and a later access
     // does not try to open again.
     (void)Store();
+    (void)LocalIndex();
 
     mPresetMixer.SetResourceLibrary(&mResourceLibrary);
 
@@ -298,6 +401,11 @@ void PluginController::Initialize()
     LoadFactoryPresetArchives();
     LoadCompositeLibrary();
     LoadLayoutLibrary();
+
+    // Standalone-only: kick off a lightweight background incremental index of configured
+    // Local Folder roots after libraries are loaded so move-tolerant resolution, duplicates,
+    // metadata, and legacy missing-file auto-healing stay current.
+    ScheduleLocalFolderIndexFromSettings();
     {
         std::lock_guard<std::mutex> riffLock(mRiffLibraryMutex);
         mRiffLibraryIndex = LoadRiffLibraryIndex();
@@ -480,10 +588,49 @@ void PluginController::ProcessAudioLocked(float** inputs, float** outputs, int n
     // The block's MIDI first, so a footswitch pressed before it lands on it and not the next.
     DrainQueuedMidiLocked();
 
-    // Riff capture records the raw input, ahead of the demo clip; a take that fills up stops the click.
-    if (mRiffRecorder->HasTake() && mRiffRecorder->Process(inputs, numSamples))
+    // Watch raw hardware inputs before demo preview or test tones are mixed in, so only real
+    // input on the unselected channel can prompt an input switch.
+    if (!mOfflineRendering.load(std::memory_order_relaxed) && !(mDemoPreview && mDemoPreview->IsPreviewActive()) &&
+        !mSignalTest->IsActive())
     {
-        DeactivateRiffGuidance(false);
+        mPresetMixer.ObserveRawHardwareInput(inputs, numSamples);
+    }
+
+    // Riff capture records the host input ahead of the demo clip and calibration, applying the
+    // mixer's configured input fold (so a mono guitar on input 2 lands on both channels rather than
+    // playing back right-only); a take that fills up stops the click.
+    if (mRiffRecorder->HasTake())
+    {
+        RiffRecorder::InputFold fold = RiffRecorder::InputFold::Stereo;
+
+        if (mPresetMixer.GetInputChannelCount() < 2)
+        {
+            fold = RiffRecorder::InputFold::Left;
+        }
+        else if (!mPresetMixer.IsHostControlledInput() && mPresetMixer.IsMonoMode())
+        {
+            switch (mPresetMixer.GetInputChannel())
+            {
+            case MultiPresetMixer::kInputChannelRight:
+                fold = RiffRecorder::InputFold::Right;
+                break;
+            case MultiPresetMixer::kInputChannelSum:
+                fold = RiffRecorder::InputFold::Sum;
+                break;
+            default:
+                fold = RiffRecorder::InputFold::Left;
+                break;
+            }
+        }
+        else if (mPresetMixer.IsDualMono() && mPresetMixer.GetOutputChannelCount() < 2)
+        {
+            fold = RiffRecorder::InputFold::Sum;
+        }
+
+        if (mRiffRecorder->Process(inputs, numSamples, fold))
+        {
+            DeactivateRiffGuidance(false);
+        }
     }
 
     // Mix in demo audio preview if active
@@ -727,6 +874,8 @@ void PluginController::OnIdle()
 
     PollInputLevellingTraining();
 
+    PollOtherInputSignalHint();
+
     mTelemetry->OnIdle();
 
     mMetronome->OnIdle(mUIReady && mTelemetry->IsUiVisible());
@@ -819,10 +968,12 @@ void PluginController::DrainControlSurfaceRequests()
             StepPresetDirect(request.value);
             break;
         case Kind::Tuner:
+
             if (mTuner)
             {
                 mTuner->SetEnabled(request.value != 0);
             }
+
             break;
         }
     }

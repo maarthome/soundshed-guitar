@@ -3,8 +3,6 @@ import { uiState } from "./state.js";
 
 export const TONE3000_OFFICIAL_API_BASE = "https://www.tone3000.com/api/v1";
 export const SOUNDSHED_TONE3000_PROXY_API_BASE = "https://api-guitar.soundshed.com/v1/resourcesearch";
-const TONE3000_USE_SOUNDSHED_API_SETTING = "tone3000.useSoundshedToneSearchApi";
-const TONE3000_API_MODE_SETTING = "tone3000.apiMode";
 const TONE3000_PROXY_API_BASE_SETTING = "tone3000.proxyApiBaseUrl";
 
 export type Tone3000ApiMode = "official" | "proxy";
@@ -36,11 +34,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 function getStringSetting(key: string): string {
   const value = uiState.appSettings?.[key];
   return typeof value === "string" ? value.trim() : "";
-}
-
-function getBooleanSetting(key: string): boolean {
-  const value = uiState.appSettings?.[key];
-  return value === true;
 }
 
 function withTrailingSlash(value: string): string {
@@ -251,6 +244,26 @@ export function buildTone3000TrendingUrl(gear?: string): string {
 /** Creators, most downloaded first by default. The API returns at most 10 per page. */
 export function buildTone3000UsersUrl(sort: Tone3000UsersSort = "downloads", pageSize = 10): string {
   return buildTone3000ApiUrl("users", new URLSearchParams({ sort, page: "1", page_size: String(pageSize) }));
+}
+
+/** A model's 128-dim Tone2Vec embedding vector (A2 NAM models only). */
+export function buildTone3000ModelEmbeddingUrl(modelId: string | number): string {
+  return buildTone3000ApiUrl(`models/${encodeURIComponent(String(modelId))}/embedding`);
+}
+
+/** Presigned upload request endpoint for audio snippets (`POST`). */
+export function buildTone3000UploadsUrl(): string {
+  return buildTone3000ApiUrl("uploads");
+}
+
+/** Audio-to-Tone2Vec embedding endpoint (`POST`). */
+export function buildTone3000EmbeddingsUrl(): string {
+  return buildTone3000ApiUrl("embeddings");
+}
+
+/** Tone2Vec nearest-neighbour model search endpoint (`POST`). */
+export function buildTone3000SimilarModelsUrl(): string {
+  return buildTone3000ApiUrl("models/similar");
 }
 
 export function parseTone3000Pagination(

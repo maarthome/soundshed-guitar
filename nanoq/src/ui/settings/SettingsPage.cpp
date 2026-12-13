@@ -144,9 +144,9 @@ Ptr Shell::BuildSettingsPage()
     const std::string productName = mState.environment.nativeEditor ? "Soundshed Guitar" : "Soundshed Nano Q";
 
     // ── The sections ──
-    // Library only while Blend Tools is on, as the web UI's (settings/tabs.ts).
+    // Settings > Library holds behind-the-scenes admin tools (Composites, Blends, Layouts).
+    // Models and IRs are managed in Tones > Models & IRs.
     mSettingsLibraryShown =
-        guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ResourceLibrary) ||
         guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::BlendTools) ||
         guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::CompositeEffects) ||
         guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::EffectLayouts);
@@ -163,7 +163,7 @@ Ptr Shell::BuildSettingsPage()
 
     if (mSettingsLibraryShown)
     {
-        sections.emplace_back("Library", SettingsSection::Library);
+        sections.emplace_back("Collections", SettingsSection::Library);
     }
 
     sections.emplace_back("Help", SettingsSection::Help);
@@ -384,9 +384,8 @@ Ptr Shell::BuildSettingsPage()
                     Button::Style::Plain);
                 signOut->MinWidth(110).TextSize(metrics::kSmallText);
                 row("Account", Row({Middle(FixedHeight(32, signOut)), Stretch()}));
-                describe(username.empty()
-                             ? "Signed in to Tone3000. Favourites enabled."
-                             : "Signed in as @" + username + ". Favourites enabled.");
+                describe(username.empty() ? "Signed in to Tone3000. Favourites enabled."
+                                          : "Signed in as @" + username + ". Favourites enabled.");
             }
             else if (pending)
             {
@@ -451,10 +450,8 @@ Ptr Shell::BuildSettingsPage()
             guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ResourceLibrary);
         const bool showRiffLib = guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::RiffLibrary);
 
-        if (showResourceLib || showRiffLib)
-        {
-            heading("Library");
-        }
+        // Library Indexing is under it whatever is switched off.
+        heading("Library");
 
         if (showResourceLib)
         {
@@ -476,6 +473,15 @@ Ptr Shell::BuildSettingsPage()
                      "scope.");
             endCard();
         }
+
+        // Active indexing (the engine's kActiveIndexingSettingKey): only the standalone scans.
+        beginCard("Library Indexing");
+        toggle(
+            "Active indexing", [boolOr] { return boolOr("resources.folderBrowser.activeIndexing", false); },
+            setBool("resources.folderBrowser.activeIndexing"));
+        describe("Checks your model and IR folders for added, changed and removed files every few seconds while "
+                 "the standalone app is open. When off, folders are scanned at startup and when you choose Rescan.");
+        endCard();
 
         if (showRiffLib)
         {
@@ -938,7 +944,19 @@ Ptr Shell::BuildSettingsPage()
         break;
     }
     case SettingsSection::Library: {
-        heading("Library");
+        heading("Collections");
+
+        if (guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ResourceLibrary))
+        {
+            beginCard("Library");
+            describe("Browse, tag and tidy your models and IRs, and see what the app stores, in Tones \xE2\x86\x92 "
+                     "Library.");
+            auto openBtn = std::make_shared<Button>(
+                mTheme, "Open Library \xE2\x86\x92", [this] { OpenModelsIrs(false); }, Button::Style::Primary);
+            openBtn->TextSize(metrics::kSmallText);
+            card.push_back(FixedHeight(32, Row({FixedWidth(200, openBtn), Stretch()})));
+            endCard();
+        }
 
         const bool hasAdvanced =
             guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::CompositeEffects) ||
@@ -947,29 +965,8 @@ Ptr Shell::BuildSettingsPage()
 
         if (hasAdvanced)
         {
-            page.push_back(BuildSettingsTabs({"Resource Library", "Advanced"}, mLibrarySettingsTab));
-            page.push_back(VGap(12));
-        }
-        else
-        {
-            mLibrarySettingsTab = 0;
-        }
-
-        if (mLibrarySettingsTab == 1 && hasAdvanced)
-        {
             page.push_back(BuildLibraryAdvancedSection(textWidth));
             page.push_back(VGap(18));
-        }
-        else if (guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ResourceLibrary))
-        {
-            page.push_back(BuildLibrarySection(textWidth));
-            page.push_back(VGap(18));
-        }
-        else
-        {
-            beginCard("Resource Library");
-            describe("Turn on the Resource Library in User Interface > Features to manage your models and IRs here.");
-            endCard();
         }
 
         break;

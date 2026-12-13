@@ -1,6 +1,7 @@
 #include "ui/shell/Shell.h"
 
 #include "ui/input/SystemPreferences.h"
+#include "ui/library/ModelsIrsPage.h"
 #include "uiclient/ChainLayout.h"
 
 // The keyboard shortcuts, as the web UI's (docs/user-interface.md, keyboard shortcuts): chain
@@ -158,6 +159,12 @@ bool Shell::HandleKey(const el::key_info& k)
             return LayoutEditorKey(k);
         }
 
+        // An audition puts back what was there.
+        if (AuditionKey(k))
+        {
+            return true;
+        }
+
         // A Tone 3000 tone page steps back, as the web UI's.
         if (mPage == Page::Tones && mTonesSection == TonesSection::Tone3000 && HasTone3000TonePage())
         {
@@ -254,6 +261,18 @@ bool Shell::HandleKey(const el::key_info& k)
     if (k.modifiers & (el::mod_alt | el::mod_control | el::mod_super))
     {
         return false;
+    }
+
+    // While a model or IR is being auditioned: Up and Down step through its list, Enter keeps it.
+    if (AuditionKey(k))
+    {
+        return true;
+    }
+
+    // Models & IRs: Up and Down move its highlight, Enter listens to the row, Space ticks it.
+    if (mPage == Page::Tones && mTonesSection == TonesSection::ModelsIrs && mModelsIrs && mModelsIrs->Key(k))
+    {
+        return true;
     }
 
     const auto* node = mChainFocused ? SelectedNode() : nullptr;

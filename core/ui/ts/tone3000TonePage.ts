@@ -10,6 +10,7 @@
  */
 
 import { escapeHtml } from "./utils.js";
+import { dispatchResourceItemDragStart, inferTone3000ResourceType } from "./signalPath/resourceItemDragEvents.js";
 import { showNotification } from "./notifications.js";
 import { ensureTone3000Session, isTone3000AuthReady, isTone3000SignedIn, tone3000AuthenticatedFetch } from "./tone3000.js";
 import {
@@ -52,6 +53,8 @@ export interface Tone3000TonePageHooks {
   browseCreator(username: string, label: string): void;
   /** Shows a search in Search, kept to the gear's category when there is one. */
   searchFor(query: string, gear?: string): void;
+  /** Opens Tone2Vec similarity search seeded by an A2 model from this tone. */
+  findSimilarModel?: (tone: Tone3000Tone, model: Tone3000Model) => void;
   /** "Back to Discover", "Back to results": where Back goes once the last page is closed. */
   backLabel(): string;
   /** The last page closed: the tab shows its list again. */
@@ -188,18 +191,23 @@ function modelRowsMarkup(entry: PageEntry): string {
     return `<p class="t3k-page-muted">This tone has no models to import.</p>`;
   }
   const imported = getImportedTone3000ModelIds(entry.tone);
+  const allowSimilar = Boolean(hooks?.findSimilarModel) && !isTone3000IrTone(entry.tone);
   return `<ul class="t3k-model-list">${entry.models.map((model) => {
     const id = String(model.id);
     const architecture = model.architecture_version === "2" ? "A2" : model.architecture_version === "1" ? "A1" : "";
     const facts = [architecture, model.size && model.size !== "custom" ? model.size : ""].filter(Boolean).join(" · ");
+    const similarBtn = allowSimilar && model.architecture_version === "2"
+      ? `<button type="button" class="t3k-text-btn t3k-model-similar-btn" data-t3k-action="similar-model" data-model-id="${escapeHtml(id)}" title="Find similar A2 captures using Tone2Vec">Find similar</button>`
+      : "";
     return `
-      <li class="t3k-model-row">
+      <li class="t3k-model-row" data-resource-drag-item="true" data-model-id="${escapeHtml(id)}">
         <label>
           <input type="checkbox" class="t3k-model-select" data-model-id="${escapeHtml(id)}"${entry.selected.has(id) ? " checked" : ""}${entry.importing ? " disabled" : ""} />
           <span class="t3k-model-name">${escapeHtml(model.name || id)}</span>
           ${facts ? `<span class="t3k-model-facts">${escapeHtml(facts)}</span>` : ""}
           ${imported.has(id) ? `<span class="t3k-model-owned" title="Already in your library">✓</span>` : ""}
         </label>
+        ${similarBtn}
       </li>`;
   }).join("")}</ul>`;
 }
@@ -604,6 +612,16 @@ function handleClick(event: MouseEvent): void {
       if (tone) openTone3000TonePage(tone);
       break;
     }
+    case "similar-model": {
+      const modelId = target.dataset.modelId ?? "";
+      const model = entry.models?.find((m) => String(m.id) === modelId);
+      if (model && hooks.findSimilarModel) {
+        const tone = entry.tone;
+        closeTone3000TonePage(false);
+        hooks.findSimilarModel(tone, model);
+      }
+      break;
+    }
     default:
       break;
   }
@@ -616,6 +634,36 @@ export function initTone3000TonePage(element: HTMLElement, pageHooks: Tone3000To
   root = element;
   hooks = pageHooks;
   root.addEventListener("click", handleClick);
+  root.addEventListener("pointerdown", (event: PointerEvent) => {
+    if (event.button !== 0) {
+      return;
+    }
+    const target = event.target as Element | null;
+    if (!target || target.closest("input, button, a")) {
+      return;
+    }
+    const row = target.closest<HTMLElement>(".t3k-model-row[data-model-id]");
+    const entry = current();
+    if (!row || !entry?.models) {
+      return;
+    }
+    const modelId = row.dataset.modelId ?? "";
+    const model = entry.models.find((m) => String(m.id) === modelId);
+    if (!model) {
+      return;
+    }
+    dispatchResourceItemDragStart({
+      source: row,
+      pointerEvent: event,
+      payload: {
+        kind: "tone3000-model",
+        resourceType: inferTone3000ResourceType(entry.tone),
+        tone: entry.tone,
+        model,
+        name: model.name || modelId,
+      },
+    });
+  });
   root.addEventListener("change", (event) => {
     const input = event.target as HTMLInputElement | null;
     const entry = current();

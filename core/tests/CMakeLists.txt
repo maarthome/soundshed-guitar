@@ -66,6 +66,7 @@ set(TEST_SOURCES
     HostRestoreThreadTests.cpp
     HostStateThreadTests.cpp
     IdenticalInputFoldTests.cpp
+    OtherInputDetectorTests.cpp
     IRBuildOnPrepareTests.cpp
     IRCabAutomationRealtimeTests.cpp
     IRCabBlendCompTests.cpp
@@ -149,6 +150,11 @@ set(TEST_SOURCES
     PresetVoicePoolTests.cpp
     JsonStoreConcurrencyTests.cpp
     JsonStoreTests.cpp
+    LocalResourceIndexTests.cpp
+    LocalIndexFacetsTests.cpp
+    LocalIndexQueryTests.cpp
+    LocalIndexQueryMessageTests.cpp
+    LocalIndexActiveRefreshTests.cpp
     ResourceFilePathTests.cpp
     ResourceLibraryDeleteWorkflowTests.cpp
     ResourcePreviewWorkflowTests.cpp
@@ -158,6 +164,7 @@ set(TEST_SOURCES
     ReverbPresetTests.cpp
     VerbalTests.cpp
     RiffCaptureNoticeTests.cpp
+    RiffEditAndExportTests.cpp
     RiffRecorderTests.cpp
     RingModEffectTests.cpp
     DispersalEffectTests.cpp
@@ -207,12 +214,14 @@ set(TEST_SOURCES
     FolderToneGroupTests.cpp
     Tone3000EntryLookupTests.cpp
     LibraryManagerTagTests.cpp
+    ModelsIrsTests.cpp
     TransposeBenchmark.cpp
     TransposeEffectTests.cpp
     WahEffectTests.cpp
     WahEnvelopeTests.cpp
     WahLegacyMigrationTests.cpp
     Tone3000OAuthTests.cpp
+    Tone3000AudioSearchTests.cpp
 )
 
 if(GUITARFX_CORE_ENABLE_WASM_EFFECTS)
@@ -353,6 +362,7 @@ target_sources(MixerInstanceLockTests PRIVATE MixerInstanceLockSupport.cpp Mixer
 
 # Soundshed Nano Q's client library (core/src/uiclient) against a real headless controller.
 target_link_libraries(UiClientTests PRIVATE SoundshedUiClient)
+target_link_libraries(OtherInputDetectorTests PRIVATE SoundshedUiClient)
 target_link_libraries(CompositeEditWorkflowTests PRIVATE SoundshedUiClient)
 # The native UIs' half of the resource browser's thumbnails (uiclient/ResourceThumbnails.h).
 target_link_libraries(ResourceThumbnailClientTests PRIVATE SoundshedUiClient)
@@ -386,8 +396,11 @@ target_link_libraries(FolderToneGroupTests PRIVATE SoundshedUiClient)
 # A library entry's Find on Tone3000 and a tone's models of one architecture (FolderToneLookup.h, ToneService).
 target_link_libraries(Tone3000EntryLookupTests PRIVATE SoundshedUiClient)
 target_link_libraries(Tone3000OAuthTests PRIVATE SoundshedUiClient)
+target_link_libraries(Tone3000AudioSearchTests PRIVATE SoundshedUiClient)
 # Settings > Library's tag chips (uiclient/LibraryManager.h), against libraryData.ts.
 target_link_libraries(LibraryManagerTagTests PRIVATE SoundshedUiClient)
+# What Tones > Models & IRs works out before it draws (uiclient/ModelsIrs.h).
+target_link_libraries(ModelsIrsTests PRIVATE SoundshedUiClient)
 # The save dialog's preset inspector (uiclient/PresetInspect.h), against the web UI's validate.ts.
 target_link_libraries(PresetInspectTests PRIVATE SoundshedUiClient)
 # The settings flyouts' parameter rows (uiclient/ParamFormat.h), against flyoutParamControls.ts.

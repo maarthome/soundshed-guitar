@@ -1,5 +1,7 @@
 #include "uiclient/ResourceIndex.h"
 
+#include "uiclient/LibraryManager.h"
+
 #include "uiclient/UiCommands.h"
 
 #include <algorithm>
@@ -88,12 +90,12 @@ std::string NormalizeArchitectureBadge(const std::string& raw)
 {
     const auto value = Lower(Trim(raw));
 
-    if (value == "2" || value == "a2")
+    if (value == "2" || value == "a2" || value == "v2")
     {
         return "A2";
     }
 
-    if (value == "1" || value == "a1")
+    if (value == "1" || value == "a1" || value == "v1")
     {
         return "A1";
     }
@@ -288,7 +290,21 @@ std::vector<std::string> ResourceTags(const LibraryResource& resource)
 
 std::string ResourceCreator(const LibraryResource& resource)
 {
-    return Trim(FirstMeta(resource, {"creatorName", "authorUsername", "modeledBy", "creator", "provider"}));
+    auto creator = Trim(FirstMeta(resource, {"creatorName", "authorUsername", "modeledBy", "creator"}));
+
+    if (!creator.empty())
+    {
+        return creator;
+    }
+
+    // A provider stands in for a creator only when it is somebody: "local" and "built-in" say
+    // where the file is kept, which the row's origin already shows.
+    creator = Trim(FirstMeta(resource, {"provider"}));
+    std::string lower = creator;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool isStorage = lower == "local" || lower == "built-in" || lower == "builtin" || lower == "factory";
+    return isStorage ? std::string{} : creator;
 }
 
 std::string FormatGearDescription(const std::string& make, const std::string& model)
@@ -333,7 +349,7 @@ std::string ResourceMetaLine(const LibraryResource& resource, const std::string&
     }
 
     if (auto gear = FormatGearDescription(FirstMeta(resource, {"gearMake"}), FirstMeta(resource, {"gearModel"}));
-        !gear.empty())
+        !gear.empty() && !library_manager::IsPlaceholderGear(gear))
     {
         parts.push_back(std::move(gear));
     }
@@ -341,7 +357,7 @@ std::string ResourceMetaLine(const LibraryResource& resource, const std::string&
     auto toneType = Trim(FirstMeta(resource, {"toneType"}));
     std::replace(toneType.begin(), toneType.end(), '_', ' ');
 
-    if (!toneType.empty())
+    if (!toneType.empty() && !library_manager::IsPlaceholderGear(toneType))
     {
         parts.push_back(std::move(toneType));
     }
@@ -842,17 +858,27 @@ std::string FolderFileMetaLine(const ResourceFolderListing::File& file, const st
         }
     };
 
-    add(wantedType == file.resourceType ? std::string() : (file.resourceType == "ir" ? "IR / Cab" : "NAM"));
+    add(wantedType == file.resourceType ? std::string() : (file.resourceType == "ir" ? "IR" : "Model"));
 
     if (nam)
     {
         auto arch = JsonText(m, "architectureVersion");
         arch = arch.empty() ? JsonText(m, "architecture_version") : arch;
         add(NormalizeArchitectureBadge(arch.empty() ? JsonText(m, "architecture") : arch));
-        add(FormatGearDescription(JsonText(m, "gearMake"), JsonText(m, "gearModel")));
+
+        if (const auto gear = FormatGearDescription(JsonText(m, "gearMake"), JsonText(m, "gearModel"));
+            !library_manager::IsPlaceholderGear(gear))
+        {
+            add(gear);
+        }
+
         auto toneType = JsonText(m, "toneType");
         std::replace(toneType.begin(), toneType.end(), '_', ' ');
-        add(toneType);
+
+        if (!library_manager::IsPlaceholderGear(toneType))
+        {
+            add(toneType);
+        }
     }
     else
     {

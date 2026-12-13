@@ -4,7 +4,6 @@
  */
 
 import type { LibraryResource } from "../types.js";
-import { escapeHtml } from "../utils.js";
 
 export function normalizeFilterValue(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -78,14 +77,26 @@ export function getResourceTags(resource: Pick<LibraryResource, "tags" | "metada
 
 export function getResourceCreator(resource: Pick<LibraryResource, "metadata">): string {
   const metadata = resource.metadata ?? {};
-  return (
-    metadata.creatorName
-    ?? metadata.authorUsername
-    ?? metadata.modeledBy
-    ?? metadata.creator
-    ?? metadata.provider
-    ?? ""
-  ).trim();
+  const named = (metadata.creatorName ?? metadata.authorUsername ?? metadata.modeledBy ?? metadata.creator ?? "").trim();
+  if (named) {
+    return named;
+  }
+  // A provider stands in for a creator only when it is somebody: "local" and "built-in" say
+  // where the file is kept, which the row's origin already shows.
+  const provider = (metadata.provider ?? "").trim();
+  return /^(local|built-?in|factory)$/i.test(provider) ? "" : provider;
+}
+
+/** "bitsPerSample" and "sample_rate" as a details label: "Bits Per Sample", "Sample Rate". */
+export function formatMetadataLabel(key: string): string {
+  return key
+    .replace(/_/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim()
+    .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+    .replace(/\bSec\b/, "(s)")
+    .replace(/\bUrl\b/, "URL")
+    .replace(/\bId\b/, "ID");
 }
 
 export function getResourceLibraryFacets(resources: LibraryResource[]): { tags: string[]; creators: string[] } {
@@ -192,43 +203,4 @@ export function formatGearDescription(make: string | undefined, model: string | 
     return gearModel;
   }
   return [gearMake, gearModel].filter(Boolean).join(" ");
-}
-
-export interface ResourceMetaParts {
-  category?: string;
-  creator?: string;
-  architecture?: string;
-  gear?: string;
-  toneType?: string;
-  /** Plain values such as a sample rate or a duration, shown as they are. */
-  extra?: string[];
-  tags?: string[];
-}
-
-/**
- * The one line of metadata under a row's title, the same in the library and the
- * folder tab. Each part is a span; the stylesheet puts the separators between them,
- * so an empty part leaves no stray dot behind.
- */
-export function renderResourceMetaParts(parts: ResourceMetaParts): string {
-  const spans: string[] = [];
-  const plain = (value: string | undefined, className = "", title = ""): void => {
-    const text = (value ?? "").trim();
-    if (!text) return;
-    const classAttr = className ? ` class="${escapeHtml(className)}"` : "";
-    const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-    spans.push(`<span${classAttr}${titleAttr}>${escapeHtml(text)}</span>`);
-  };
-
-  plain(parts.category);
-  if (parts.creator?.trim()) plain(`by ${parts.creator.trim()}`, "resource-browser-creator");
-  plain(parts.architecture, "resource-browser-architecture-badge", "Model architecture");
-  plain(parts.gear, "resource-browser-gear-desc", parts.gear);
-  plain((parts.toneType ?? "").replace(/_/g, " "), "resource-browser-tone-type");
-  (parts.extra ?? []).forEach((value) => plain(value));
-  if (parts.tags?.length) {
-    const pills = parts.tags.map((tag) => `<span class="resource-browser-tag-pill">${escapeHtml(tag)}</span>`).join("");
-    spans.push(`<span class="resource-browser-tag-list" title="Tags">${pills}</span>`);
-  }
-  return spans.join("");
 }

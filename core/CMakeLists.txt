@@ -647,6 +647,9 @@ set(GUITARFX_CORE_SOURCES
     src/controller/TelemetryPublisher.cpp
     src/controller/ResourceFolderScanner.h
     src/controller/ResourceFolderScanner.cpp
+    src/controller/LocalFolderIndexer.h
+    src/controller/LocalFolderIndexer.cpp
+    src/controller/LocalFolderIndexerScan.cpp
     src/controller/ResourceThumbnailService.h
     src/controller/ResourceThumbnailService.cpp
     src/controller/UiBackgroundService.h
@@ -670,6 +673,7 @@ set(GUITARFX_CORE_SOURCES
     src/controller/PluginControllerTonePreview.cpp
     src/controller/PluginControllerPresetArchive.cpp
     src/controller/PluginControllerRiffs.cpp
+    src/controller/PluginControllerRiffEdit.cpp
     src/controller/PluginControllerLayouts.cpp
     src/controller/PluginControllerAutomation.cpp
     src/controller/PluginControllerHostedPlugins.cpp
@@ -678,6 +682,8 @@ set(GUITARFX_CORE_SOURCES
     src/controller/PluginControllerEffectAnalysis.cpp
     src/controller/PluginControllerSignalPath.cpp
     src/controller/PluginControllerResources.cpp
+    src/controller/PluginControllerLocalIndex.cpp
+    src/controller/PluginControllerResourceHealing.cpp
     src/controller/PluginControllerCustomEffects.cpp
     src/controller/PluginControllerPresets.cpp
     src/controller/PluginControllerPresetEdits.cpp
@@ -712,6 +718,7 @@ set(GUITARFX_CORE_SOURCES
     src/controller/internal/RemoteResourceRefs.cpp
     src/controller/internal/ResourceSources.h
     src/controller/internal/ResourceSources.cpp
+    src/controller/internal/ResourceTagSupport.h
     src/controller/internal/RiffSupport.h
     src/controller/internal/RiffSupport.cpp
     src/controller/internal/SettingsKeys.h
@@ -882,6 +889,15 @@ set(GUITARFX_CORE_SOURCES
     # Storage
     src/storage/JsonStore.h
     src/storage/JsonStore.cpp
+    src/storage/LocalResourceIndex.h
+    src/storage/LocalResourceIndex.cpp
+    src/storage/LocalResourceIndexFacets.cpp
+    src/storage/LocalResourceIndexPrune.cpp
+    src/storage/LocalResourceIndexInternal.h
+    src/storage/LocalResourceIndexQuery.cpp
+    src/storage/LocalResourceIndexSearch.cpp
+    src/storage/LocalResourceIndexText.h
+    src/storage/LocalResourceIndexText.cpp
     src/storage/StorageMigration.h
     src/storage/StorageMigration.cpp
 

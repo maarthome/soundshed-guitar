@@ -34,6 +34,7 @@ describe("the slot a resource browser is opened for", () => {
     // The match-an-IR picker still asks for "ir", the hint's old name.
     expect(irSlotCategory({ resourceType: "ir", libraryCategoryHint: "ir", contextKey: "ir-match" })).toBe("cab");
     expect(slotImportCategory({ resourceType: "nam", tone3000CategoryFilter: "pedal" }, "Some Folder")).toBe("pedal");
+    expect(slotImportCategory({ resourceType: "nam", tone3000CategoryFilter: "full-rig" }, "Amps")).toBe("Amps");
     expect(slotImportCategory({ resourceType: "nam" }, "Some Folder")).toBe("Some Folder");
   });
 
@@ -72,7 +73,7 @@ describe("a resource browser opened for an IR slot", () => {
 
   const controls = () => ({
     title: document.getElementById("resource-browser-title")!.textContent,
-    category: document.querySelector<HTMLSelectElement>("#resource-browser-library-category")!.value,
+    category: document.querySelector<HTMLButtonElement>("#resource-browser-kind")!.dataset.category ?? "all",
     gear: document.querySelector<HTMLSelectElement>("#resource-browser-tone3000-category")!.value,
     search: document.querySelector<HTMLInputElement>("#resource-browser-library-search")!,
   });

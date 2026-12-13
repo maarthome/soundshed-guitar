@@ -51,6 +51,39 @@ LibraryResource Resource(const nlohmann::json& entry, const std::string& type)
     resource.filePath = entry.value("filePath", "");
     resource.hash = entry.value("hash", "");
     resource.fileMissing = entry.value("fileMissing", false);
+    resource.fileSizeBytes = entry.value("fileSizeBytes", std::uint64_t{0});
+
+    if (const auto it = entry.find("inAppData"); it != entry.end() && it->is_boolean())
+    {
+        resource.inAppData = it->get<bool>();
+        resource.inAppDataKnown = true;
+    }
+
+    resource.inUse = entry.value("inUse", false);
+    resource.usedBy = StringArray(entry, "usedBy");
+
+    if (const auto it = entry.find("usedByItems"); it != entry.end() && it->is_array())
+    {
+        for (const auto& item : *it)
+        {
+            if (item.is_object())
+            {
+                resource.usedByItems.push_back({item.value("kind", "preset"), item.value("id", ""),
+                                                item.value("name", ""), item.value("effectType", "")});
+            }
+        }
+    }
+    else if (!resource.usedBy.empty())
+    {
+        for (const auto& label : resource.usedBy)
+        {
+            const bool isBlend = label.rfind("Blend: ", 0) == 0;
+            resource.usedByItems.push_back({isBlend ? "blend" : "preset", "", isBlend ? label.substr(7) : label, ""});
+        }
+    }
+
+    resource.usedByCount =
+        entry.value("usedByCount", static_cast<int>(std::max(resource.usedBy.size(), resource.usedByItems.size())));
     resource.tags = StringArray(entry, "tags");
 
     if (entry.contains("metadata") && entry["metadata"].is_object())

@@ -13,7 +13,7 @@ import { onPracticeToolTabFailed, onPracticeToolTabLoaded } from "./practiceTool
 import { Features, isFeatureEnabled } from "./featureFlags.js";
 import { onGateLearnStatus } from "./gateLearn.js";
 import { onAudioDeviceLevels, onAudioDeviceState } from "./messages/audioDeviceHandlers.js";
-import { onDemoAudioRenderFailed, onDemoAudioRenderSaved, onMetronomeBeat, onPracticeToolFileLoaded, onPracticeToolPlaybackEnded, onPracticeToolSmartMetronomeState, onPracticeToolStemsState, onPracticeToolTransportState, onPreviewComplete, onPreviewStarted, onPreviewStopped, onRiffCaptureCanceled, onRiffCaptureProgress, onRiffCaptureStarted, onRiffCaptureStopped, onRiffLibraryState, onRiffSaved } from "./messages/captureHandlers.js";
+import { onDemoAudioRenderFailed, onDemoAudioRenderSaved, onMetronomeBeat, onPracticeToolFileLoaded, onPracticeToolPlaybackEnded, onPracticeToolSmartMetronomeState, onPracticeToolStemsState, onPracticeToolTransportState, onPreviewComplete, onPreviewStarted, onPreviewStopped, onRiffCaptureCanceled, onRiffCaptureProgress, onRiffCaptureStarted, onRiffCaptureStopped, onRiffExported, onRiffExportFailed, onRiffLibraryState, onRiffSaved, onRiffUpdated } from "./messages/captureHandlers.js";
 import { onAutomation, onMidiLearnCapture, onMidiLog } from "./messages/controlSurfaceHandlers.js";
 import { onLooperLayers, onLooperProjectSaved, onLooperProjects, onLooperState, onLooperWaveforms } from "./messages/looperHandlers.js";
 import { DEBUG_SNAPSHOT_SKIP_TYPES, onCaptureDebugSnapshot, onDebugSnapshotWritten, scheduleUiDebugSnapshot } from "./messages/debugSnapshot.js";
@@ -22,15 +22,16 @@ import { onLayoutExportFailed, onLayoutExportSaved, onLayoutImageRenditionSaved,
 import { onNavigateToToneSharingDeepLink } from "./messages/mixerHandlers.js";
 import { onPresetLevelMeasureFailed, onPresetLevelMeasured } from "./messages/presetLevelHandlers.js";
 import { onEffectPresets, onPresetArchiveSessionEnded, onPresetArchiveSessionFailed, onPresetArchiveSessionStarted, onPresetData, onPresetDirtyChanged, onPresetExportFailed, onPresetExportSaved, onPresetFavorites, onPresetFolders, onPresetImported, onPresetList, onPresetLoaded, onPresetRatings, onPresetRecents, onPresetSaved, onSetlistCursorChanged, onSetlists } from "./messages/presetHandlers.js";
-import { onBlendExportFailed, onBlendExportSaved, onHostedPluginResourceLoadCompleted, onHostedPluginResourceLoadFailed, onIrLoaded, onLibraryExportFailed, onLibraryExportSaved, onModelLoaded, onNodeResourceBrowseCancelled, onResourceCleanupResult, onResourceData, onResourceDataFailed, onResourceDeleteFailed, onResourceFolderListing, onResourceFolderListingFailed, onResourceFolderMetadata, onResourceFolderPicked, onResourceImported, onResourceImportFailed, onResourceRemoved, onResourceUsageInfo, onToneSharingPackDeleteFailed } from "./messages/resourceHandlers.js";
+import { onBlendExportFailed, onBlendExportSaved, onHostedPluginResourceLoadCompleted, onHostedPluginResourceLoadFailed, onIrLoaded, onLibraryExportFailed, onLibraryExportSaved, onLocalIndexResults, onModelLoaded, onNodeResourceBrowseCancelled, onResourceCleanupResult, onResourceData, onResourceDataFailed, onResourceDeleteFailed, onResourceFolderListing, onResourceFolderListingFailed, onResourceFolderMetadata, onResourceFolderPicked, onResourceImported, onResourceImportFailed, onResourceRemoved, onResourceUsageInfo, onToneSharingPackDeleteFailed } from "./messages/resourceHandlers.js";
 import { onResourceFileContentHash } from "./resourceBrowser/folderTone3000.js";
+import { onLocalIndexStatus } from "./tonesPanel/models/data.js";
 import { onResourceThumbnails } from "./resourceBrowser/libraryThumbnails.js";
 import { onUiBackgroundImageSelected } from "./visualizerBackground.js";
 import { onSharedSyncState, onSharedSyncUpdated } from "./messages/sharedSync.js";
 import { onTone3000OAuthRefreshed, onTone3000OAuthStatus } from "./tone3000.js";
 import { onInputLevelling, onInputLevellingSaved, onInputLevellingTraining } from "./settings/inputCalibration.js";
 import { onGlobalSignalChainChanged, onSignalPathNodeConfigUpdated, onSignalPathNodeParamUpdated, onSignalPathTestResult, onSpatialPosition } from "./messages/signalPathHandlers.js";
-import { onAmpCabStateChanged, onAppInfo, onAppSettingChanged, onError, onInputModeChanged, onOutputMutedChanged, onResourceLibrary, onState, onTheme } from "./messages/stateHandlers.js";
+import { onAmpCabStateChanged, onAppInfo, onAppSettingChanged, onError, onInputModeChanged, onOtherInputSignalDetected, onOutputMutedChanged, onResourceLibrary, onState, onTheme } from "./messages/stateHandlers.js";
 import { onInstalledPresetArchiveDeleted, onPresetArchivesInstalled, onPresetArchivesInstallFailed } from "./toneSharingPanel/install.js";
 import { onPresetArchivePreviewed, onPresetArchivePreviewFailed } from "./toneSharingPanel/preview.js";
 import { onDspPerformance, onSld, onSldA, onSldL, onSldRoster, onSldS } from "./messages/telemetry.js";
@@ -60,6 +61,9 @@ const MESSAGE_HANDLERS: Record<string, MessageHandler> = {
   "riffCaptureStopped": onRiffCaptureStopped,
   "riffCaptureCanceled": onRiffCaptureCanceled,
   "riffSaved": onRiffSaved,
+  "riffUpdated": onRiffUpdated,
+  "riffExported": onRiffExported,
+  "riffExportFailed": onRiffExportFailed,
   "riffLibraryState": onRiffLibraryState,
   "practiceToolFileLoaded": onPracticeToolFileLoaded,
   "practiceToolTransportState": onPracticeToolTransportState,
@@ -100,6 +104,8 @@ const MESSAGE_HANDLERS: Record<string, MessageHandler> = {
   "resourceFolderListing": onResourceFolderListing,
   "resourceFolderMetadata": onResourceFolderMetadata,
   "resourceFileContentHash": onResourceFileContentHash,
+  "localIndexStatus": onLocalIndexStatus,
+  "localIndexResults": onLocalIndexResults,
   "resourceFolderListingFailed": onResourceFolderListingFailed,
   "resourceThumbnails": onResourceThumbnails,
   "hostedPluginResourceLoadFailed": onHostedPluginResourceLoadFailed,
@@ -166,6 +172,7 @@ const MESSAGE_HANDLERS: Record<string, MessageHandler> = {
   "captureDebugSnapshot": onCaptureDebugSnapshot,
   "debugSnapshotWritten": onDebugSnapshotWritten,
   "inputModeChanged": onInputModeChanged,
+  "otherInputSignalDetected": onOtherInputSignalDetected,
   "ampCabStateChanged": onAmpCabStateChanged,
   "dspPerformance": onDspPerformance,
   "sldRoster": onSldRoster,

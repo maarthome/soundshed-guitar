@@ -10,12 +10,14 @@
 
 #include "PluginController.h"
 
+#include "controller/LocalFolderIndexer.h"
 #include "controller/internal/BlendSupport.h"
 #include "controller/internal/ControllerUtils.h"
 #include "controller/internal/HostedPluginSupport.h"
 #include "controller/internal/IrResourceCategory.h"
 #include "controller/internal/NamResourceMetadata.h"
 #include "controller/internal/PresetArchiveSupport.h"
+#include "controller/internal/ResourceTagSupport.h"
 #include "models/ContentHash.h"
 #include "presets/PresetStorage.h"
 #include "resources/Lv2PluginSelector.h"
@@ -29,11 +31,22 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <fstream>
 #include <span>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+
+#ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+    #include <shellapi.h>
+#else
+    #include <unistd.h>
+#endif
 
 using namespace guitarfx::controller_detail;
 
@@ -1084,8 +1097,15 @@ void PluginController::EnsureResourceUsageDiskIndex() const
     mResourceUsageDiskIndex.clear();
 
     ForEachStoredResourceUse([this](const std::string& key, const ResourceUse& use) {
-        // Preserve first-found priority (user > factory > archive presets, then effect presets).
-        mResourceUsageDiskIndex.emplace(key, use);
+        auto& list = mResourceUsageDiskIndex[key];
+        const bool exists = std::any_of(list.begin(), list.end(), [&](const ResourceUse& existing) {
+            return existing.kind == use.kind && existing.id == use.id && existing.name == use.name;
+        });
+
+        if (!exists)
+        {
+            list.push_back(use);
+        }
     });
 
     mResourceUsageDiskIndexValid = true;
@@ -1124,15 +1144,17 @@ void PluginController::ForEachStoredResourceUse(
     const std::function<void(const std::string& key, const ResourceUse& use)>& visit) const
 {
     ForEachStoredPreset([&](const Preset& preset) {
-        const ResourceUse use{"preset", NameOrId(preset.name, preset.id, "Unnamed preset")};
+        const ResourceUse use{"preset", NameOrId(preset.name, preset.id, "Unnamed preset"), preset.id, {}};
         ForEachLibraryRef(preset,
                           [&](const ResourceRef& ref) { visit(ResourceKey(ref.resourceType, ref.resourceId), use); });
     });
 
-    ForEachEffectPresetResourceRef([&](const ResourceRef& ref, const std::string& presetName) {
+    ForEachEffectPresetResourceRef([&](const ResourceRef& ref, const std::string& presetName,
+                                       const std::string& presetId, const std::string& effectType) {
         if (ref.IsLibraryRef())
         {
-            visit(ResourceKey(ref.resourceType, ref.resourceId), ResourceUse{"effectPreset", presetName});
+            visit(ResourceKey(ref.resourceType, ref.resourceId),
+                  ResourceUse{"effectPreset", presetName, presetId, effectType});
         }
     });
 }
@@ -1145,7 +1167,7 @@ void PluginController::ForEachResourceUse(
                           [&](const ResourceRef& ref) { visit(ResourceKey(ref.resourceType, ref.resourceId), use); });
     };
     const auto visitPreset = [&](const Preset& preset) {
-        const ResourceUse use{"preset", NameOrId(preset.name, preset.id, "Unnamed preset")};
+        const ResourceUse use{"preset", NameOrId(preset.name, preset.id, "Unnamed preset"), preset.id, {}};
         ForEachLibraryRef(preset,
                           [&](const ResourceRef& ref) { visit(ResourceKey(ref.resourceType, ref.resourceId), use); });
     };
@@ -1172,9 +1194,12 @@ void PluginController::ForEachResourceUse(
     {
         EnsureResourceUsageDiskIndex();
 
-        for (const auto& [key, use] : mResourceUsageDiskIndex)
+        for (const auto& [key, uses] : mResourceUsageDiskIndex)
         {
-            visit(key, use);
+            for (const auto& use : uses)
+            {
+                visit(key, use);
+            }
         }
     }
 
@@ -1183,7 +1208,8 @@ void PluginController::ForEachResourceUse(
     {
         for (const auto& blend : mBlendLibrary)
         {
-            const ResourceUse use{"blend", NameOrId(blend.value("name", ""), blend.value("id", ""), "Unnamed blend")};
+            const std::string blendId = blend.value("id", "");
+            const ResourceUse use{"blend", NameOrId(blend.value("name", ""), blendId, "Unnamed blend"), blendId, {}};
 
             for (const auto& modelId : CollectBlendModelIds(blend))
             {
@@ -1194,7 +1220,8 @@ void PluginController::ForEachResourceUse(
 
     for (const auto& definition : mCompositeLibrary.GetAllDefinitions())
     {
-        visitGraph(definition.innerGraph, {"composite", NameOrId(definition.name, definition.id, "Unnamed composite")});
+        visitGraph(definition.innerGraph,
+                   {"composite", NameOrId(definition.name, definition.id, "Unnamed composite"), definition.id, {}});
     }
 
     for (const auto& entry : mCustomEffectLibrary.GetAllEntries())
@@ -1202,13 +1229,13 @@ void PluginController::ForEachResourceUse(
         if (!entry.moduleResourceType.empty() && !entry.moduleResourceId.empty())
         {
             visit(ResourceKey(entry.moduleResourceType, entry.moduleResourceId),
-                  {"customEffect", NameOrId(entry.name, entry.id, "Unnamed custom effect")});
+                  {"customEffect", NameOrId(entry.name, entry.id, "Unnamed custom effect"), entry.id, {}});
         }
     }
 
     const auto& globalChain = mPresetMixer.GetGlobalChainConfig();
-    visitGraph(globalChain.preChainGraph, {"globalChain", "pre-chain"});
-    visitGraph(globalChain.postChainGraph, {"globalChain", "post-chain"});
+    visitGraph(globalChain.preChainGraph, {"globalChain", "pre-chain", "pre-chain", {}});
+    visitGraph(globalChain.postChainGraph, {"globalChain", "post-chain", "post-chain", {}});
 }
 
 std::unordered_set<std::string> PluginController::CollectResourceKeysInUse() const
@@ -1231,22 +1258,53 @@ void PluginController::HandleQueryResourceUsageRequest(const nlohmann::json& pay
         return;
     }
 
-    // The resource browser asks once per row it shows, so what is stored comes from the index.
-    // It only greys out the delete button; the delete itself checks again, reading fresh.
-    const auto use = FindFirstResourceUse(resourceType, resourceId, StoredUseSource::UsageIndex);
+    // Collect all deduplicated uses from the usage index (plus live in-memory state).
+    const std::string wanted = ResourceKey(resourceType, resourceId);
+    std::vector<ResourceUse> uses;
+    ForEachResourceUse(StoredUseSource::UsageIndex, [&](const std::string& key, const ResourceUse& use) {
+        if (key != wanted)
+        {
+            return;
+        }
+
+        const bool seen = std::any_of(uses.begin(), uses.end(), [&](const ResourceUse& existing) {
+            return existing.kind == use.kind && existing.id == use.id && existing.name == use.name;
+        });
+
+        if (!seen)
+        {
+            uses.push_back(use);
+        }
+    });
+
+    nlohmann::json usesJson = nlohmann::json::array();
+
+    for (const auto& u : uses)
+    {
+        nlohmann::json item = {{"kind", u.kind}, {"id", u.id}, {"name", u.name}};
+
+        if (!u.effectType.empty())
+        {
+            item["effectType"] = u.effectType;
+        }
+
+        usesJson.push_back(std::move(item));
+    }
+
     nlohmann::json msg = {{"type", "resourceUsageInfo"},
                           {"resourceType", resourceType},
                           {"id", resourceId},
-                          {"inUse", use.has_value()},
+                          {"inUse", !uses.empty()},
                           {"presetName", ""},
                           {"blendName", ""},
                           {"usageKind", ""},
                           {"usageName", ""},
-                          {"detail", ""}};
+                          {"detail", ""},
+                          {"uses", std::move(usesJson)}};
 
-    if (use)
+    if (!uses.empty())
     {
-        AddResourceUseFields(msg, use->kind, use->name);
+        AddResourceUseFields(msg, uses.front().kind, uses.front().name);
     }
 
     SendMessageToUI(msg.dump());
@@ -1351,6 +1409,13 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
                 }
             }
         }
+
+        // Keep updated.tags as the single source of truth so stale metadata["tags"]
+        // can never resurrect deleted or renamed tags on subsequent UI reads.
+        if (!payload.contains("metadata"))
+        {
+            updated.metadata.erase("tags");
+        }
     }
 
     if (payload.contains("metadata") && payload["metadata"].is_object())
@@ -1379,6 +1444,19 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
         {
             updated.metadata["provider"] =
                 existing->metadata.contains("provider") ? existing->metadata.at("provider") : kLocalResourceProvider;
+        }
+
+        // Re-resolve a NAM model's category when metadata updates (e.g. Identify on Tone3000
+        // adding gear/tone3000Category), unless the caller explicitly changed category.
+        if (updated.type == "nam")
+        {
+            const bool explicitCategoryEdit =
+                payload.contains("category") && payload.value("category", updated.category) != existing->category;
+
+            if (!explicitCategoryEdit)
+            {
+                updated.category = ResolveResourceLibraryCategory(updated, updated.category);
+            }
         }
     }
 
@@ -1509,14 +1587,331 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
 
     mResourceLibrary.UpdateResource(resourceType, resourceId, updated);
     AppendUserLibraryResource(updated);
+
+    // Keep local-index.db tags aligned if this file is also indexed under Local Folders.
+    if (payload.contains("tags") && LocalIndex().IsOpen())
+    {
+        std::optional<storage::LocalIndexEntry> idxEntry;
+
+        if (const auto ch = updated.metadata.find(kContentHashMetadataKey);
+            ch != updated.metadata.end() && !ch->second.empty())
+        {
+            idxEntry = LocalIndex().FindByContentHash(ch->second);
+        }
+
+        if (!idxEntry && !updated.filePath.empty())
+        {
+            idxEntry = LocalIndex().FindByPath(util::PathToUtf8(updated.filePath));
+        }
+
+        if (idxEntry)
+        {
+            LocalIndex().UpdateEntryTags(idxEntry->id, updated.tags);
+        }
+    }
+
     BroadcastState();
     TouchSharedSyncState({"resourceLibrary"});
-    SendMessageToUI(nlohmann::json{{"type", "resourceImported"},
-                                   {"resourceType", updated.type},
-                                   {"id", updated.id},
-                                   {"name", updated.name},
-                                   {"filePath", util::PathToUtf8(updated.filePath)}}
-                        .dump());
+    // An edit is answered as an import is, so say whether the file is there: a client that took
+    // every `resourceImported` to mean "the file exists" showed an entry whose file is missing
+    // as present after a rename.
+    const bool fileMissing = updated.filePath.empty() || !util::PathExists(updated.filePath);
+    SendMessageToUI(nlohmann::json{
+        {"type", "resourceImported"},
+        {"resourceType", updated.type},
+        {"id", updated.id},
+        {"name", updated.name},
+        {"filePath", util::PathToUtf8(updated.filePath)},
+        {"fileMissing",
+         fileMissing}}.dump());
+}
+
+void PluginController::HandleBatchUpdateLibraryResourcesRequest(const nlohmann::json& payload)
+{
+    std::size_t updatedCount = 0;
+    int indexTagUpdatedCount = 0;
+
+    // 1. Library-wide tag rename/merge or delete
+    const bool hasRenameTag = payload.contains("renameTag") && payload["renameTag"].is_object();
+    const bool hasDeleteTag = payload.contains("deleteTag") && payload["deleteTag"].is_string();
+
+    if (hasRenameTag || hasDeleteTag)
+    {
+        const std::string oldTag = hasRenameTag ? payload["renameTag"].value("from", std::string())
+                                                : payload.value("deleteTag", std::string());
+        const std::string newTag = hasRenameTag ? payload["renameTag"].value("to", std::string()) : std::string();
+
+        if (!TrimWhitespace(oldTag).empty())
+        {
+            for (const auto& res : mResourceLibrary.GetAllResources())
+            {
+                if (IsBuiltInLibraryResource(res))
+                {
+                    continue;
+                }
+
+                auto tags = CollectEffectiveTags(res);
+
+                if (ReplaceOrRemoveTag(tags, oldTag, newTag))
+                {
+                    LibraryResource updated = res;
+                    updated.tags = std::move(tags);
+                    updated.metadata.erase("tags");
+                    mResourceLibrary.UpdateResource(updated.type, updated.id, updated);
+                    AppendUserLibraryResource(updated);
+                    ++updatedCount;
+                }
+            }
+
+            if (payload.value("syncLocalIndex", true) && LocalIndex().IsOpen())
+            {
+                indexTagUpdatedCount += LocalIndex().RenameOrDeleteTag(oldTag, newTag);
+            }
+        }
+    }
+
+    // 2. Per-item batch updates (name, category, tags, addTags, removeTags)
+    if (payload.contains("updates") && payload["updates"].is_array())
+    {
+        for (const auto& item : payload["updates"])
+        {
+            if (!item.is_object())
+            {
+                continue;
+            }
+
+            const std::string resourceType = item.value("resourceType", std::string());
+            const std::string resourceId = item.value("resourceId", std::string());
+
+            if (resourceType.empty() || resourceId.empty())
+            {
+                continue;
+            }
+
+            auto existing = mResourceLibrary.LookupResource(resourceType, resourceId);
+
+            if (!existing || IsBuiltInLibraryResource(*existing))
+            {
+                continue;
+            }
+
+            LibraryResource updated = *existing;
+            bool changed = false;
+
+            if (item.contains("name") && item["name"].is_string())
+            {
+                const std::string nextName = TrimWhitespace(item["name"].get<std::string>());
+
+                if (!nextName.empty() && nextName != updated.name)
+                {
+                    updated.name = nextName;
+                    changed = true;
+                }
+            }
+
+            if (item.contains("category") && item["category"].is_string())
+            {
+                const std::string nextCat = TrimWhitespace(item["category"].get<std::string>());
+
+                if (updated.type != "ir")
+                {
+                    if (!nextCat.empty() && nextCat != updated.category)
+                    {
+                        updated.category = nextCat;
+                        changed = true;
+                    }
+                }
+                else if (auto mapped = MapToIrLibraryCategory(nextCat))
+                {
+                    if (*mapped != updated.category)
+                    {
+                        updated.category = *mapped;
+                        changed = true;
+                    }
+                }
+            }
+
+            bool tagsChanged = false;
+            auto tags = CollectEffectiveTags(updated);
+
+            if (item.contains("tags") && item["tags"].is_array())
+            {
+                tags.clear();
+                std::unordered_set<std::string> seen;
+
+                for (const auto& v : item["tags"])
+                {
+                    if (!v.is_string())
+                    {
+                        continue;
+                    }
+
+                    const auto t = TrimWhitespace(v.get<std::string>());
+                    const auto norm = NormalizeTagKey(t);
+
+                    if (!norm.empty() && seen.insert(norm).second)
+                    {
+                        tags.push_back(t);
+                    }
+                }
+
+                tagsChanged = true;
+            }
+
+            if (item.contains("addTags") && item["addTags"].is_array())
+            {
+                std::unordered_set<std::string> seen;
+
+                for (const auto& t : tags)
+                {
+                    seen.insert(NormalizeTagKey(t));
+                }
+
+                for (const auto& v : item["addTags"])
+                {
+                    if (!v.is_string())
+                    {
+                        continue;
+                    }
+
+                    const auto t = TrimWhitespace(v.get<std::string>());
+                    const auto norm = NormalizeTagKey(t);
+
+                    if (!norm.empty() && seen.insert(norm).second)
+                    {
+                        tags.push_back(t);
+                        tagsChanged = true;
+                    }
+                }
+            }
+
+            if (item.contains("removeTags") && item["removeTags"].is_array())
+            {
+                for (const auto& v : item["removeTags"])
+                {
+                    if (!v.is_string())
+                    {
+                        continue;
+                    }
+
+                    if (ReplaceOrRemoveTag(tags, v.get<std::string>(), {}))
+                    {
+                        tagsChanged = true;
+                    }
+                }
+            }
+
+            if (tagsChanged)
+            {
+                updated.tags = std::move(tags);
+                updated.metadata.erase("tags");
+                changed = true;
+            }
+
+            if (changed)
+            {
+                mResourceLibrary.UpdateResource(resourceType, resourceId, updated);
+                AppendUserLibraryResource(updated);
+
+                if (tagsChanged && LocalIndex().IsOpen())
+                {
+                    std::optional<storage::LocalIndexEntry> idxEntry;
+
+                    if (const auto ch = updated.metadata.find(kContentHashMetadataKey);
+                        ch != updated.metadata.end() && !ch->second.empty())
+                    {
+                        idxEntry = LocalIndex().FindByContentHash(ch->second);
+                    }
+
+                    if (!idxEntry && !updated.filePath.empty())
+                    {
+                        idxEntry = LocalIndex().FindByPath(util::PathToUtf8(updated.filePath));
+                    }
+
+                    if (idxEntry)
+                    {
+                        LocalIndex().UpdateEntryTags(idxEntry->id, updated.tags);
+                    }
+                }
+
+                ++updatedCount;
+            }
+        }
+    }
+
+    if (updatedCount > 0)
+    {
+        TouchSharedSyncState({"resourceLibrary"});
+        SendResourceLibraryToUI(false);
+    }
+    else if (indexTagUpdatedCount > 0)
+    {
+        SendLocalIndexStatusToUI();
+    }
+}
+
+void PluginController::HandleRevealFileInFolderRequest(const nlohmann::json& payload)
+{
+    const std::string rawPath = payload.value("path", std::string());
+
+    if (rawPath.empty())
+    {
+        return;
+    }
+
+    const std::filesystem::path target = util::PathFromUtf8(rawPath);
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(target, ec) && !ec;
+    const std::filesystem::path parent = target.parent_path();
+    const bool parentExists = !parent.empty() && std::filesystem::exists(parent, ec) && !ec;
+
+    if (!exists && !parentExists)
+    {
+        ReportErrorToUI("Reveal in Folder", "File or folder does not exist on disk.");
+        return;
+    }
+
+#ifdef _WIN32
+
+    if (exists && !std::filesystem::is_directory(target, ec))
+    {
+        const std::wstring args = L"/select,\"" + target.wstring() + L"\"";
+        ::ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+    else
+    {
+        const std::filesystem::path openDir = exists ? target : parent;
+        ::ShellExecuteW(nullptr, L"open", openDir.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+#elif defined(__APPLE__)
+    const std::string pUtf8 = util::PathToUtf8(exists ? target : parent);
+
+    if (::fork() == 0)
+    {
+        if (exists && !std::filesystem::is_directory(target, ec))
+        {
+            ::execlp("open", "open", "-R", pUtf8.c_str(), static_cast<char*>(nullptr));
+        }
+        else
+        {
+            ::execlp("open", "open", pUtf8.c_str(), static_cast<char*>(nullptr));
+        }
+
+        ::_exit(127);
+    }
+
+#else
+    const std::string dirUtf8 =
+        util::PathToUtf8((exists && std::filesystem::is_directory(target, ec)) ? target : parent);
+
+    if (::fork() == 0)
+    {
+        ::execlp("xdg-open", "xdg-open", dirUtf8.c_str(), static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+
+#endif
 }
 
 void PluginController::HandleBrowseLibraryResourcePathRequest(const nlohmann::json& payload)
@@ -2104,13 +2499,66 @@ void PluginController::HandleCleanupResourceLibraryRequest(const nlohmann::json&
 
 std::optional<std::filesystem::path> PluginController::ResolveResourceRef(const ResourceRef& ref) const
 {
+    // 1. Direct local-index reference ("idx:<contentHash>"): resolves to whichever
+    //    present location holds that content, even after the file is moved or renamed.
+    if (storage::IsLocalIndexId(ref.resourceId))
+    {
+        if (auto resolved = LocalIndex().ResolvePresentPathByIdOrHash(ref.resourceId))
+        {
+            return resolved;
+        }
+    }
+
+    // 2. Standard ResourceLibrary lookup (checks that the target file exists).
     if (auto resolved = mResourceLibrary.ResolveResource(ref))
     {
         return resolved;
     }
 
+    // 3. Move-tolerant fallback via LocalResourceIndex using contentHash from
+    //    ResourceRef::source or from a library entry whose original file went missing.
+    if (const auto hashIt = ref.source.find("contentHash"); hashIt != ref.source.end() && !hashIt->second.empty())
+    {
+        if (auto resolved = LocalIndex().ResolvePresentPathByIdOrHash(hashIt->second))
+        {
+            return resolved;
+        }
+    }
+
+    if (ref.IsLibraryRef())
+    {
+        if (const auto libEntry = mResourceLibrary.LookupResource(ref.resourceType, ref.resourceId))
+        {
+            if (const auto hashIt = libEntry->metadata.find("contentHash");
+                hashIt != libEntry->metadata.end() && !hashIt->second.empty())
+            {
+                if (auto resolved = LocalIndex().ResolvePresentPathByIdOrHash(hashIt->second))
+                {
+                    return resolved;
+                }
+            }
+        }
+    }
+
+    // 4. Direct file path: if the file moved since it was referenced, look up its old
+    //    path in the index and follow its contentHash to the new present location.
     if (!ref.filePath.empty())
     {
+        std::error_code ec;
+
+        if (std::filesystem::exists(ref.filePath, ec) && !ec)
+        {
+            return ref.filePath;
+        }
+
+        if (const auto entry = LocalIndex().FindByPath(util::PathToUtf8(ref.filePath)))
+        {
+            if (auto resolved = LocalIndex().ResolvePresentPathByIdOrHash(entry->contentHash))
+            {
+                return resolved;
+            }
+        }
+
         return ref.filePath;
     }
 

@@ -9,6 +9,7 @@
 // hour (uiclient/TonesBrowse.h: Tone3000RowCache).
 
 #include "ui/dialogs/DialogChrome.h"
+#include "ui/presets/PresetDrag.h"
 #include "ui/shell/Shell.h"
 
 #include "ui/library/Tone3000Parts.h"
@@ -958,6 +959,7 @@ Ptr Shell::BuildTone3000TonePage(float width)
                 {
                     page->tone.favorites = std::max<std::int64_t>(0, page->tone.favorites + (wasFav ? -1 : 1));
                 }
+
                 mSession.Tones().ToggleTone3000Favorite(tone, [weakPage, wasFav](bool nowFav) {
                     if (nowFav == wasFav)
                     {
@@ -1211,7 +1213,31 @@ Ptr Shell::BuildTone3000TonePage(float width)
                     rows.push_back(VGap(2));
                 }
 
-                rows.push_back(row);
+                const std::string resType = guitarfx::uiclient::IsTone3000IrTone(p.tone) ? "ir" : "nam";
+                const std::string modelName = model.name.empty() ? model.id : model.name;
+                auto drag = std::make_shared<DragSource>(row);
+                drag->onDrag = [this, tone = p.tone, model, resType, modelName](el::point to, bool done) {
+                    ResourceChainDrag payload;
+                    payload.kind = ResourceChainDrag::Kind::Tone3000Model;
+                    payload.resourceType = resType;
+                    payload.tone = tone;
+                    payload.model = model;
+                    payload.name = modelName;
+                    DragResourceToChain(payload, to, done);
+                };
+
+                if (!ir && model.architecture == "2")
+                {
+                    auto similar = std::make_shared<t3k::TextLink>(mTheme, "Find similar", 11.0f, mTheme.Accent());
+                    similar->Tooltip("Find similar A2 captures using Tone2Vec");
+                    similar->onClick = [this, tone = p.tone, model] { FindSimilarTone3000Model(tone, model); };
+                    rows.push_back(
+                        FixedHeight(kModelRow, Row({drag, HGap(8), FixedWidth(similar->Width(), Middle(similar))})));
+                }
+                else
+                {
+                    rows.push_back(drag);
+                }
             }
 
             const float listHeight = static_cast<float>(p.models->size()) * (kModelRow + 2.0f) - 2.0f;

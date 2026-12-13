@@ -1419,6 +1419,22 @@ void TestEffectPresentationTable()
     Expect(ParseCssColour("rgba(255, 0, 0, 0.5)").value_or(0) == 0x80ff0000 &&
                ParseCssColour("#abc").value_or(0) == 0xffaabbcc,
            "css colours parse");
+
+    // FX chooser categories sort alphabetically by display name (including custom/unlisted categories).
+    std::vector<FxLibraryItem> sampleItems;
+
+    for (const char* cat :
+         {"utility", "reverb", "delay", "cab", "eq", "eqa", "blend", "amp", "composite", "filter", ""})
+    {
+        FxLibraryItem item;
+        item.category = cat;
+        sampleItems.push_back(std::move(item));
+    }
+
+    const std::vector<std::string> expectedCategories = {"amp", "blend", "cab",    "composite", "delay",
+                                                         "eqa", "eq",    "filter", "reverb",    "utility"};
+    Expect(OrderedFxCategories(sampleItems, table) == expectedCategories,
+           "FX categories sort alphabetically by display name");
 }
 
 void TestLayoutDecisions()
@@ -1509,7 +1525,7 @@ void TestFolderFileRows()
     Expect(FolderFileMetaLine(model, "nam", nullptr) ==
                "A2" + dot + "Marshall Plexi" + dot + "hi gain" + dot + "48000 Hz" + dot + "bright, crunch",
            "a folder model's line: architecture, gear, tone type, rate, tags");
-    Expect(FolderFileMetaLine(model, "ir", nullptr).rfind("NAM" + dot, 0) == 0,
+    Expect(FolderFileMetaLine(model, "ir", nullptr).rfind("Model" + dot, 0) == 0,
            "a folder file of the other type says what it is");
 
     ResourceFolderListing::File ir;
@@ -1594,7 +1610,8 @@ void TestCompositeEditMode()
     Expect(nlohmann::json::parse(sent.back()).value("type", "") == "newComposite" &&
                nlohmann::json::parse(sent.back()).value("name", "") == "Stack",
            "newComposite sent");
-    client.Enqueue(R"({"type":"compositeDefinitionAdded","definition":{"id":"c1","name":"Stack","category":"amp","innerGraph":{"nodes":[],"edges":[]},"exposedParams":[]}})");
+    client.Enqueue(
+        R"({"type":"compositeDefinitionAdded","definition":{"id":"c1","name":"Stack","category":"amp","innerGraph":{"nodes":[],"edges":[]},"exposedParams":[]}})");
     client.DrainPending();
     Expect(client.State().composites.size() == 1 && client.State().composites[0].name == "Stack",
            "compositeDefinitionAdded updates state.composites");
@@ -2668,7 +2685,7 @@ void TestLibraryManager()
                  {{"toneId", "7"}, {"toneTitle", "Plexi Pack"}, {"authorUsername", "maker"}}),
         resource("b", "Crunch B", "Amp", "C:/Users/x/AppData/Soundshed/resources/content/tone3000/b.nam",
                  {{"provider", "tone3000"}, {"toneId", "7"}, {"toneTitle", "Plexi Pack"}}),
-        resource("c", "Clean", "", "D:/Rigs/clean.nam", {{"creatorName", "Someone"}}),
+        resource("c", "Clean", "", "D:/Rigs/clean.nam", {{"provider", "built-in"}, {"creatorName", "Someone"}}),
         resource("d", "Lead", "Pedal", "C:/Users/x/Documents/lead.nam", nlohmann::json::object()),
     };
     state.resources["ir"] = {
@@ -2703,11 +2720,10 @@ void TestLibraryManager()
 
     const auto groups = lm::GroupByTone(all);
     Expect(groups.size() == 1 && groups[0].title == "Plexi Pack" && groups[0].items.size() == 2 &&
-               groups[0].typeLabel == "Amp Model" && groups[0].originLabel == "Tone3000" &&
-               lm::GroupMeta(groups[0]) ==
-                   "Amp Model \xC2\xB7 Amp \xC2\xB7 Tone3000 \xC2\xB7 2 models \xC2\xB7 by maker",
+               groups[0].typeLabel == "Model" && groups[0].originLabel == "Tone3000" &&
+               lm::GroupMeta(groups[0]) == "Model \xC2\xB7 Amp \xC2\xB7 Tone3000 \xC2\xB7 2 models \xC2\xB7 by maker",
            "entries of one tone are grouped, and ones with none left out");
-    Expect(lm::RowMeta(all[2]) == "Amp Model \xC2\xB7 Uncategorized \xC2\xB7 Built-in \xC2\xB7 by Someone",
+    Expect(lm::RowMeta(all[2]) == "Model \xC2\xB7 Uncategorized \xC2\xB7 Built-in \xC2\xB7 by Someone",
            "a row's meta line");
     Expect(lm::Summary(3, 5, false) == "Showing 3 of 5 resources" &&
                lm::Summary(1, 5, true) == "Showing 1 of 5 resources (grouped)",
@@ -2716,9 +2732,15 @@ void TestLibraryManager()
                lm::CanEdit(all[0]),
            "a local file's path can be set; a built-in entry cannot be edited");
 
+    // What the app stores itself and nothing uses: the Tone3000 downloads and the import, never
+    // the built-in entry or the local file.
     const auto unused = lm::CleanupCandidates(state, "all");
-    Expect(unused.size() == 1 && unused[0].resource->id == "e" && lm::CleanupCandidates(state, "nam").empty(),
-           "Remove unused offers the imported entries in its scope");
+    Expect(unused.size() == 3 && unused[0].resource->id == "a" && unused[1].resource->id == "b" &&
+               unused[2].resource->id == "e" && lm::CleanupCandidates(state, "nam").size() == 2 &&
+               lm::CleanupStats(state, "ir").count == 1,
+           "Remove unused offers what the app stores, in its scope");
+    state.resources["nam"][0].inUse = true;
+    Expect(lm::CleanupCandidates(state, "nam").size() == 1, "one in use is never offered");
 }
 
 void TestInputModeChoices()

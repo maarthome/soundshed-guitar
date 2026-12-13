@@ -1,75 +1,79 @@
 /**
- * Finding library resources no preset references any more, and removing them.
+ * Finding the models and IRs the app stores that no preset or blend uses any more, and how
+ * much space they take. The Models & IRs page's tools menu removes them ("Remove unused…").
  */
 
-import { postMessage } from "../bridge.js";
-import { showConfirm } from "../dialogs.js";
-import { Features, isFeatureEnabled } from "../featureFlags.js";
-import { showNotification } from "../notifications.js";
-import { libraryCleanupButton, libraryCleanupRow, libraryCleanupSelect } from "./dom.js";
-import { getLibraryItems, inferResourceOrigin } from "./libraryData.js";
+import type { ResourceStorageStats } from "../types.js";
+import { getLibraryItems, inferResourceOrigin, type LibraryItem } from "./libraryData.js";
 import { buildUsedResourceSet } from "./resourceUsage.js";
 
-export function initLibraryCleanup(): void {
-  if (!libraryCleanupButton) {
-    return;
-  }
+let lastEngineStorage: ResourceStorageStats | null = null;
 
-  if (libraryCleanupButton.dataset.bound === "true") {
-    return;
-  }
-
-  libraryCleanupButton.dataset.bound = "true";
-  libraryCleanupButton.addEventListener("click", () => void cleanupUnusedResources());
+export function setResourceStorageStats(stats: ResourceStorageStats | null): void {
+  lastEngineStorage = stats;
 }
 
-export function updateResourceCleanupVisibility(enabled: boolean): void {
-  if (libraryCleanupRow) {
-    libraryCleanupRow.toggleAttribute("hidden", !enabled);
-  }
-  if (libraryCleanupSelect) {
-    libraryCleanupSelect.disabled = !enabled;
-  }
-  if (libraryCleanupButton) {
-    libraryCleanupButton.disabled = !enabled;
-  }
+export function getResourceStorageStats(): ResourceStorageStats | null {
+  return lastEngineStorage;
 }
 
-export async function cleanupUnusedResources(): Promise<void> {
-  if (!isFeatureEnabled(Features.ResourceCleanup)) {
-    showNotification("Cleanup unavailable", "Enable Resource Cleanup Tools in Settings > User Interface > Features to use Resource Library cleanup.");
-    return;
+/** True when a library entry is a NAM/IR copy managed under Soundshed's app data (never external local files or built-ins). */
+export function isAppDataManagedResource(item: LibraryItem): boolean {
+  if (item.type !== "nam" && item.type !== "ir") {
+    return false;
   }
+  if (typeof item.inAppData === "boolean") {
+    return item.inAppData;
+  }
+  const origin = inferResourceOrigin(item.filePath, item.metadata);
+  return origin === "Tone3000" || origin === "Imported";
+}
 
-  const scope = libraryCleanupSelect?.value ?? "all";
+export interface AppDataCleanupSummary {
+  totalBytes: number;
+  unusedBytes: number;
+  unusedCount: number;
+  deletable: LibraryItem[];
+}
+
+export function getAppDataCleanupSummary(scope = "all"): AppDataCleanupSummary {
   const allItems = getLibraryItems();
   const usedResources = buildUsedResourceSet();
 
-  const unused = allItems.filter((item) => !usedResources.has(`${item.type}:${item.id}`));
-  const scoped = scope === "all"
-    ? unused
-    : unused.filter((item) => item.type === scope);
-  const deletable = scoped.filter((item) => inferResourceOrigin(item.filePath, item.metadata) === "Imported");
-  const skippedBuiltIn = scoped.length - deletable.length;
+  const inScope = (item: LibraryItem): boolean =>
+    (item.type === "nam" || item.type === "ir") && (scope === "all" || item.type === scope);
 
-  if (!deletable.length) {
-    showNotification("Cleanup", skippedBuiltIn ? "No unused imported resources found." : "No unused resources found.");
-    return;
+  const managed = allItems.filter((item) => inScope(item) && isAppDataManagedResource(item));
+  const deletable = managed.filter((item) => !usedResources.has(`${item.type}:${item.id}`));
+
+  let totalBytes = 0;
+  let unusedBytes = 0;
+  for (const item of managed) {
+    totalBytes += item.fileSizeBytes ?? 0;
+  }
+  for (const item of deletable) {
+    unusedBytes += item.fileSizeBytes ?? 0;
   }
 
-  const scopeLabel = scope === "all" ? "all unused resources" : `unused ${scope.toUpperCase()} resources`;
-  const message = `Remove ${deletable.length} ${scopeLabel}?`
-    + (skippedBuiltIn ? ` ${skippedBuiltIn} built-in resources will be kept.` : "");
-
-  const confirmed = await showConfirm(message, "Cleanup");
-  if (!confirmed) {
-    return;
+  if (totalBytes === 0 && lastEngineStorage) {
+    totalBytes = scope === "nam"
+      ? lastEngineStorage.appDataNamBytes
+      : scope === "ir"
+        ? lastEngineStorage.appDataIrBytes
+        : lastEngineStorage.appDataTotalBytes;
+  }
+  if (unusedBytes === 0 && lastEngineStorage) {
+    unusedBytes = scope === "nam"
+      ? lastEngineStorage.appDataUnusedNamBytes
+      : scope === "ir"
+        ? lastEngineStorage.appDataUnusedIrBytes
+        : lastEngineStorage.appDataUnusedBytes;
   }
 
-  postMessage({
-    type: "cleanupResourceLibrary",
-    scope,
-    removeFiles: true,
-    resources: deletable.map((item) => ({ type: item.type, id: item.id })),
-  });
+  return {
+    totalBytes,
+    unusedBytes,
+    unusedCount: deletable.length,
+    deletable,
+  };
 }

@@ -4,6 +4,7 @@
 #include "dsp/EffectGuids.h"
 #include "ui/debug/DrawProbe.h"
 #include "ui/input/SystemPreferences.h"
+#include "ui/library/ModelsIrsPage.h"
 #include "ui/shell/ShellIcons.h"
 #include "ui/widgets/Tooltip.h"
 #include "ui/widgets/ControlSkin.h"
@@ -131,23 +132,83 @@ void Shell::Subscribe()
     // pads for it.
     on(Topic::Setlists, kPage);
     on(Topic::Catalog, kChain | kPage);
-    // Settings shows the library only in its Library section, and refills just that list there:
-    // a rebuild would take the search box's focus and the page's scroll (and every row asks
-    // whether it is in use, each answer a Resources change).
-    mSubscriptions.push_back(client.Subscribe(Topic::Resources, [this] {
+    // Models & IRs refills its own regions (ModelsIrsPage.h): a rebuild would take the search
+    // box's focus and the list's scroll (and every row asks whether it is in use, each answer a
+    // Resources change).
+    const auto onModelsIrs = [this] {
+        return mModelsIrs && mPage == Page::Tones && mTonesSection == TonesSection::ModelsIrs;
+    };
+    mSubscriptions.push_back(client.Subscribe(Topic::Resources, [this, onModelsIrs] {
         Mark(kChain);
+        // A file starred before it was in the library is starred once its entry is there.
+        ResolvePendingResourceStars();
 
-        if (mPage != Page::Settings)
+        if (onModelsIrs())
+        {
+            mModelsIrs->LibraryChanged();
+        }
+        else if (mPage != Page::Settings)
         {
             Mark(kPage);
         }
-        else if (mSettingsSection == SettingsSection::Library)
+        else if (mSettingsSection == SettingsSection::Library && mLibraryManager.advancedResults)
         {
-            RefreshLibraryResults();
+            // Settings lists the blends and composites in its Library section, and refills just
+            // that list: a rebuild would take the search box's focus and the page's scroll.
+            Fill(*mLibraryManager.advancedResults, BuildLibraryAdvancedResults(mLibraryManager.textWidth));
+            mSession.View().layout();
+            mSession.View().refresh();
+        }
+    }));
+    // An audition is of one node of one preset: it is over, saying nothing, once either has gone.
+    // The rows say which models and IRs are in the chain (In use): they are made again when
+    // those change.
+    mSubscriptions.push_back(client.Subscribe(Topic::ActivePreset, [this, onModelsIrs] {
+        (void)LiveAudition();
+
+        if (const auto stamp = ChainResourceStamp(); stamp != mChainResourceStamp)
+        {
+            mChainResourceStamp = stamp;
+
+            if (onModelsIrs())
+            {
+                mModelsIrs->ChainChanged();
+            }
+        }
+    }));
+    // The saved filters, the stars and the saved folders are settings: the page follows them
+    // when one changes, here or in the web UI, and only then.
+    mSubscriptions.push_back(client.Subscribe(Topic::Session, [this, onModelsIrs] {
+        std::size_t stamp = 0;
+
+        for (const char* key : {guitarfx::uiclient::library_manager::kSavedFiltersSetting, "resources.favorites",
+                                "resources.folderBrowser.roots", "resources.library.groupPacks"})
+        {
+            const auto it = mState.appSettings.find(key);
+            stamp = stamp * 31 + (it == mState.appSettings.end() ? 0 : std::hash<std::string>{}(it->dump()));
+        }
+
+        if (stamp == mSavedFiltersStamp)
+        {
+            return;
+        }
+
+        mSavedFiltersStamp = stamp;
+
+        if (onModelsIrs())
+        {
+            mModelsIrs->SettingsChanged();
+        }
+    }));
+    mSubscriptions.push_back(client.Subscribe(Topic::ResourceFolders, [this, onModelsIrs] {
+        if (onModelsIrs())
+        {
+            mModelsIrs->FoldersChanged();
         }
     }));
     on(Topic::Tones, kPage);
     on(Topic::GlobalChain, kTransport);
+    mSubscriptions.push_back(client.Subscribe(Topic::GlobalChain, [this] { SyncOtherInputHint(); }));
 
     // The global Pickup Match's tab, and off while its feature is (PickupMatchTab.cpp).
     for (const auto topic : {Topic::Session, Topic::GlobalChain, Topic::Catalog})
@@ -208,8 +269,7 @@ void Shell::Subscribe()
         mLayoutImages->Clear();
         Mark(kChain); // a card's avatar is its layout's picture (ChainSignature)
 
-        if (PlayShown() ||
-            (mPage == Page::Settings && mSettingsSection == SettingsSection::Library && mLibrarySettingsTab == 1))
+        if (PlayShown() || (mPage == Page::Settings && mSettingsSection == SettingsSection::Library))
         {
             Mark(kPage);
         }
@@ -225,15 +285,13 @@ void Shell::Subscribe()
         else if (mPage == Page::Settings)
         {
             const bool libraryNow =
-                guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ResourceLibrary) ||
                 guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::BlendTools) ||
                 guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::CompositeEffects) ||
                 guitarfx::uiclient::IsFeatureEnabled(mState, guitarfx::uiclient::Feature::EffectLayouts);
 
             if (guitarfx::uiclient::visualizer_background::Url(mState.appSettings).value_or(std::string()) !=
                     mSettingsPanelBackground ||
-                libraryNow != mSettingsLibraryShown ||
-                (mSettingsSection == SettingsSection::Library && mLibrarySettingsTab == 1))
+                libraryNow != mSettingsLibraryShown || mSettingsSection == SettingsSection::Library)
             {
                 Mark(kPage);
             }
@@ -439,6 +497,13 @@ void Shell::Rebuild()
         mSceneSignature.clear();
     }
 
+    // In wide mode the Tones page shows the chain strip above its tabs so resources can be
+    // dragged onto compatible nodes; make sure the chain and scenes are populated when entering.
+    if (mWide && mPage == Page::Tones && mChainSignature.empty())
+    {
+        mDirty |= kChain | kScenes;
+    }
+
     EnsureSelection();
     SelectAddedNode();
 
@@ -480,6 +545,10 @@ void Shell::Rebuild()
     // would drop the drag.
     if ((mDirty & kPage) && PlayShown() && mState.activePreset)
     {
+        // The Tones and Jam pages are forgotten, so coming back to one builds it again: with its
+        // signature kept, a page that had not changed while away was never put back.
+        mTonesSignature.clear();
+        mJamSignature.clear();
         const auto signature = EffectPageSignature();
 
         if (signature == mEffectSignature)

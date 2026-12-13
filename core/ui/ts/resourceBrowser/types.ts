@@ -4,6 +4,7 @@
  */
 
 import type { Tone3000Architecture, Tone3000Model, Tone3000Tone } from "../tone3000ApiTypes.js";
+import type { LibraryResource } from "../types.js";
 
 export type ResourceBrowserOptions = {
   resourceType: "nam" | "ir";
@@ -72,11 +73,84 @@ export interface FolderListingFile {
   name: string;
   path: string;
   resourceType: ResourceType;
+  displayName?: string;
+  category?: string;
   sizeBytes?: number;
+  mtimeNs?: number;
   alreadyInLibrary?: boolean;
   libraryId?: string;
+  libraryCrossRef?: boolean;
+  indexEntryId?: string;
+  contentHash?: string;
+  indexStatus?: "present" | "offline" | "missing";
+  duplicateCount?: number;
+  movedOrHasOtherCopy?: boolean;
+  otherLocations?: string[];
+  externalMetadata?: Record<string, string>;
+  tags?: string[];
   metadata?: Record<string, string>;
   metadataPending?: boolean;
+}
+
+export interface LocalIndexCategoryCount {
+  resourceType: ResourceType;
+  category: string;
+  count: number;
+}
+
+export interface LocalIndexFacetsPayload {
+  categories?: LocalIndexCategoryCount[];
+  tagCounts?: Array<[string, number]>;
+  namTagCounts?: Array<[string, number]>;
+  irTagCounts?: Array<[string, number]>;
+}
+
+export interface LocalIndexStatusPayload {
+  maintenanceAvailable?: boolean;
+  running?: boolean;
+  scanned?: number;
+  hashed?: number;
+  skipped?: number;
+  removedMissing?: number;
+  stats?: {
+    totalEntries?: number;
+    presentLocations?: number;
+    offlineLocations?: number;
+    missingLocations?: number;
+    duplicateEntries?: number;
+  };
+  facets?: LocalIndexFacetsPayload;
+}
+
+export interface ResourceUseItem {
+  kind: string;
+  id: string;
+  name: string;
+  effectType?: string;
+}
+
+export interface ResourceStorageStats {
+  appDataTotalBytes: number;
+  appDataNamBytes: number;
+  appDataIrBytes: number;
+  appDataUnusedBytes: number;
+  appDataUnusedNamBytes: number;
+  appDataUnusedIrBytes: number;
+  appDataUnusedCount: number;
+}
+
+export interface LocalIndexResultsPayload {
+  requestId?: string;
+  scope?: string;
+  folderPath?: string;
+  status?: string;
+  duplicatesOnly?: boolean;
+  files?: FolderListingFile[];
+  tagCounts?: Array<[string, number]>;
+  /** Every match before the page was cut; absent from an engine that does not page. */
+  total?: number;
+  offset?: number;
+  hasMore?: boolean;
 }
 
 export interface FolderListing {
@@ -102,16 +176,21 @@ export type FolderVirtualEntry =
   | { key: string; kind: "dir"; dir: FolderListingDir }
   | { key: string; kind: "group"; group: FolderFileGroup; open: boolean; holdsSelected: boolean }
   /** `groupMember`: drawn under its group's header. */
-  | { key: string; kind: "file"; file: FolderListingFile; groupMember?: boolean };
+  | { key: string; kind: "file"; file: FolderListingFile; groupMember?: boolean }
+  | { key: string; kind: "library"; resource: LibraryResource }
+  | { key: string; kind: "foot"; text: string };
 
 export interface PersistedResourceBrowserState {
   activeTab: ResourceBrowserTab;
+  sourceKey?: string;
   librarySearch: string;
   libraryCategory: string;
   libraryArchitecture: string;
   libraryCreator: string;
   libraryTagFilters: string[];
   libraryFavoritesOnly?: boolean;
+  librarySort?: "name" | "recent" | "size" | "creator" | "used";
+  libraryStatus?: "all" | "used" | "unused" | "missing" | "in-library" | "not-in-library" | "not-found" | "offline";
   tone3000Search: string;
   tone3000Category: string;
   tone3000Sort: string;

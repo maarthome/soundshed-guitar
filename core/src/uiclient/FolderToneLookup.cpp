@@ -1,5 +1,5 @@
 /**
- * FolderToneLookup.cpp - "Look up details" and the tone groups of the resource browser's Folder
+ * FolderToneLookup.cpp - "Identify on Tone3000" and the tone groups of the resource browser's Folder
  * tab, for the native UIs (FolderToneLookup.h).
  */
 
@@ -246,6 +246,11 @@ const nlohmann::json* FolderToneLookup::DetailsFor(const FolderFile& file) const
         return &it->second;
     }
 
+    if (file.externalMetadata.is_object() && !Trim(Str(file.externalMetadata, "toneId")).empty())
+    {
+        return &file.externalMetadata;
+    }
+
     const auto* entry = LibraryEntry(file);
     return entry != nullptr && !Trim(Str(entry->metadata, "toneId")).empty() ? &entry->metadata : nullptr;
 }
@@ -257,7 +262,7 @@ bool FolderToneLookup::NeedsLookup(const FolderFile& file) const
 }
 
 void FolderToneLookup::Start(const std::vector<FolderFile>& files, std::function<void()> onChange,
-                             std::function<void(const Summary&)> onFinished)
+                             std::function<void(const Summary&)> onFinished, bool force)
 {
     if (mRunning)
     {
@@ -269,7 +274,7 @@ void FolderToneLookup::Start(const std::vector<FolderFile>& files, std::function
 
     for (const auto& file : files)
     {
-        if (NeedsLookup(file))
+        if (force ? CanLookUp(file) : NeedsLookup(file))
         {
             ++wanted;
 
@@ -320,6 +325,11 @@ void FolderToneLookup::Next()
     if (const auto* entry = LibraryEntry(file))
     {
         hash = Str(entry->metadata, kContentHashMetadataKey);
+    }
+
+    if (!IsContentHash(hash) && IsContentHash(file.contentHash))
+    {
+        hash = file.contentHash;
     }
 
     if (!IsContentHash(hash))
@@ -542,13 +552,22 @@ void FolderToneLookup::Matched(const Match& match)
 {
     const auto& file = mBatch[mDone];
 
+    nlohmann::json matchedMeta;
+
     if (const auto* entry = LibraryEntry(file))
     {
-        mMatches[FolderPathKey(file.path)] = ApplyToEntry(file.resourceType, *entry, match, mCurrentHash);
+        matchedMeta = ApplyToEntry(file.resourceType, *entry, match, mCurrentHash);
     }
     else
     {
-        mMatches[FolderPathKey(file.path)] = MatchMetadata(match.tone, match.model, file.resourceType, mCurrentHash);
+        matchedMeta = MatchMetadata(match.tone, match.model, file.resourceType, mCurrentHash);
+    }
+
+    mMatches[FolderPathKey(file.path)] = matchedMeta;
+
+    if (!mCurrentHash.empty() && matchedMeta.is_object())
+    {
+        mClient.Send("saveLocalIndexExternalMetadata", {{"contentHash", mCurrentHash}, {"metadata", matchedMeta}});
     }
 
     FileDone(true);
@@ -558,9 +577,11 @@ void FolderToneLookup::Matched(const Match& match)
 
 bool FolderToneLookup::CanLookUpEntry(const LibraryResource& resource)
 {
-    const auto provider = Trim(Str(resource.metadata, "provider"));
+    auto provider = Trim(Str(resource.metadata, "provider"));
+    std::transform(provider.begin(), provider.end(), provider.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return IsContentHash(Str(resource.metadata, kContentHashMetadataKey)) &&
-           (provider.empty() || provider == "local" || provider == "tone3000");
+           (provider.empty() || provider == "local" || provider == "tone3000" || provider == "presetarchive");
 }
 
 bool FolderToneLookup::LookingUpEntry(const std::string& resourceType, const std::string& resourceId) const

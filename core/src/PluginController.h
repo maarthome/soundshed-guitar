@@ -28,6 +28,7 @@
 #include "resources/CustomEffectLibrary.h"
 #include "resources/ResourceLibrary.h"
 #include "storage/JsonStore.h"
+#include "storage/LocalResourceIndex.h"
 #include "storage/StorageMigration.h"
 #include "util/FileSystem.h"
 
@@ -58,6 +59,7 @@ class DemoPreviewService;
 class MetronomeService;
 class SignalTestService;
 class ResourceFolderScanner;
+class LocalFolderIndexer;
 class ResourceThumbnailService;
 class UiBackgroundService;
 class PresetLevelMeter;
@@ -167,6 +169,8 @@ class PluginController
     {
         return mResourceLibrary;
     }
+
+    [[nodiscard]] std::optional<std::filesystem::path> ResolveResourceRef(const ResourceRef& ref) const;
 
     [[nodiscard]] const std::optional<Preset>& GetActivePreset() const
     {
@@ -440,6 +444,9 @@ class PluginController
     /// Pushes inputModeChanged: the chosen mode, what is in force, and what the input and
     /// output can carry. After a setInputMode, and whenever the channel counts change.
     void SendInputModeToUI();
+    /// Polls OtherInputDetector and sends otherInputSignalDetected when sustained audio arrives
+    /// on the unselected mono input channel in standalone mode.
+    void PollOtherInputSignalHint();
     void HandleSetAmpCabStateRequest(const nlohmann::json& payload);
     void HandleDeleteLayoutRequest(const nlohmann::json& payload);
     void HandleSetMetronomeRequest(const nlohmann::json& payload);
@@ -461,6 +468,12 @@ class PluginController
     void HandleDeleteLibraryResourceRequest(const nlohmann::json& payload);
     void HandleQueryResourceUsageRequest(const nlohmann::json& payload);
     void HandleUpdateLibraryResourceRequest(const nlohmann::json& payload);
+    void HandleBatchUpdateLibraryResourcesRequest(const nlohmann::json& payload);
+    void HandleQueryLocalIndexRequest(const nlohmann::json& payload);
+    void HandleUpdateLocalIndexEntryRequest(const nlohmann::json& payload);
+    void HandleBatchUpdateLocalIndexEntriesRequest(const nlohmann::json& payload);
+    void HandleRemoveMissingLocalIndexEntriesRequest();
+    void HandleRevealFileInFolderRequest(const nlohmann::json& payload);
     void HandleBrowseLibraryResourcePathRequest(const nlohmann::json& payload);
     void HandleBrowseResourceFolderRequest();
     void HandleDeleteImportedToneSharingPackRequest(const nlohmann::json& payload);
@@ -539,6 +552,8 @@ class PluginController
     void HandleTrimCapturedRiffRequest(const nlohmann::json& payload);
     void HandleLoadRiffTakeForEditRequest(const nlohmann::json& payload);
     void HandleSaveRiffTakeRequest(const nlohmann::json& payload);
+    void HandleUpdateRiffRequest(const nlohmann::json& payload);
+    void HandleExportRiffTakeRequest(const nlohmann::json& payload);
     void HandleDeleteRiffRequest(const nlohmann::json& payload);
     void HandleSetRiffFavoriteRequest(const nlohmann::json& payload);
     void HandleMarkRiffUsedRequest(const nlohmann::json& payload);
@@ -572,10 +587,12 @@ class PluginController
     void HandleApplyEffectPresetRequest(const nlohmann::json& payload);
     void HandleDeleteEffectPresetRequest(const nlohmann::json& payload);
     void BroadcastEffectPresets();
-    /// Calls visit(ref, presetName) for every resource reference the saved effect presets carry,
-    /// library or not, read fresh from storage, then for those the factory archives' carry.
+    /// Calls visit(ref, presetName, presetId, effectType) for every resource reference the saved
+    /// effect presets carry, library or not, read fresh from storage, then for those the factory
+    /// archives' carry.
     void ForEachEffectPresetResourceRef(
-        const std::function<void(const ResourceRef& ref, const std::string& presetName)>& visit) const;
+        const std::function<void(const ResourceRef& ref, const std::string& presetName, const std::string& presetId,
+                                 const std::string& effectType)>& visit) const;
     void HandleSetSetlistsRequest(const nlohmann::json& payload);
 
     // Engine-owned preset edits (controller/PluginControllerPresetEdits.cpp): what every UI asks
@@ -976,6 +993,7 @@ class PluginController
     /// The `resourceLibrary` message. With `onlyIfChanged` it is skipped when this page already
     /// has the library at its current revision, which is how every broadcast calls it.
     void SendResourceLibraryToUI(bool onlyIfChanged);
+    void SendLocalIndexStatusToUI(int removedMissing = 0);
     void SendCustomEffectLibraryToUI();
     void SendEffectCatalogToUI();
     void SendPresetListToUI();
@@ -992,14 +1010,16 @@ class PluginController
                                    const std::filesystem::path& filePath, bool applyPreset = true);
     bool UpdateResourceForNodeId(const std::string& nodeId, const ResourceRef& ref, bool applyPreset = true);
     void RefreshWasmNodeDescriptor(GraphNode& node);
-    [[nodiscard]] std::optional<std::filesystem::path> ResolveResourceRef(const ResourceRef& ref) const;
 
     /// Something that refers to a library resource. `kind` is "preset", "effectPreset", "blend",
-    /// "composite", "customEffect" or "globalChain"; `name` is what the user knows it by.
+    /// "composite", "customEffect" or "globalChain"; `name` is what the user knows it by, `id`
+    /// identifies the target to load or edit, and `effectType` is set for effect presets.
     struct ResourceUse
     {
         std::string kind;
         std::string name;
+        std::string id;
+        std::string effectType;
     };
     /// Where a usage walk gets what is stored (presets and effect presets): read fresh, or from
     /// the usage index. Anything that deletes a file on the answer reads fresh; the index can
@@ -1120,6 +1140,19 @@ class PluginController
      */
     [[nodiscard]] storage::JsonStore& Store() const;
     [[nodiscard]] std::filesystem::path ResolveDocumentStorePath() const;
+    /// Semi-permanent local folder index (`local-index.db`), opened lazily on first touch.
+    [[nodiscard]] storage::LocalResourceIndex& LocalIndex() const;
+    [[nodiscard]] std::filesystem::path ResolveLocalResourceIndexPath() const;
+    void OpenLocalResourceIndex() const;
+    /// Standalone-only: queues a lightweight incremental background index over configured folder roots.
+    void ScheduleLocalFolderIndexFromSettings();
+    /// Standalone-only: turns the indexer's timed passes on or off as the Active indexing setting
+    /// says, over the folder roots saved now.
+    void ApplyActiveIndexingSettingFromAppSettings();
+    /// Message thread: heals library resources, stored/active presets, effect presets, and
+    /// global chain references whose paths pointed into removed folders or missing files when
+    /// a surviving copy is present in `LocalIndex()`.
+    void HealReferencesFromLocalIndex(const storage::LocalIndexPruneResult& pruned);
     /// Directory that resource file paths are stored relative to.
     [[nodiscard]] std::filesystem::path ResolveResourcesRoot() const;
 
@@ -1205,6 +1238,9 @@ class PluginController
     /// on every subsequent access.
     mutable std::once_flag mStoreOpenOnce;
 
+    mutable storage::LocalResourceIndex mLocalIndex;
+    mutable std::once_flag mLocalIndexOpenOnce;
+
     // Resources and libraries
     ResourceLibrary mResourceLibrary;
     nlohmann::json mBlendLibrary = nlohmann::json::array();
@@ -1253,9 +1289,9 @@ class PluginController
     std::optional<PresetArchiveSessionState> mPresetArchiveSession;
 
     // Cached index of what is stored that references each library resource: presets (user >
-    // factory > archive), then effect presets. Maps "resourceType:resourceId" -> the first use
-    // found. Only the usage query reads it; everything in memory is checked live.
-    mutable std::unordered_map<std::string, ResourceUse> mResourceUsageDiskIndex;
+    // factory > archive), then effect presets. Maps "resourceType:resourceId" -> all deduplicated
+    // stored uses. Only the usage query / library broadcast reads it; everything in memory is live.
+    mutable std::unordered_map<std::string, std::vector<ResourceUse>> mResourceUsageDiskIndex;
     mutable bool mResourceUsageDiskIndexValid{false};
 
     // Active preset state
@@ -1406,6 +1442,8 @@ class PluginController
     /// Answers "listResourceFolder" itself. Shut down explicitly in the destructor, ahead of
     /// the members its detached workers publish through.
     std::unique_ptr<ResourceFolderScanner> mResourceFolderScanner;
+    /// Standalone-only background indexer for Local Folders (`local-index.db`).
+    std::unique_ptr<LocalFolderIndexer> mLocalFolderIndexer;
     /// Answers "getResourceThumbnails" and "saveResourceThumbnail": the browser's tone pictures.
     std::unique_ptr<ResourceThumbnailService> mResourceThumbnails;
     /// Answers "browseUiBackgroundImage" and "clearUiBackgroundImage": the play page's own picture.

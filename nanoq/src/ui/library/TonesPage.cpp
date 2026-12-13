@@ -17,7 +17,9 @@
 
 #include "ui/dialogs/DialogChrome.h"
 #include "ui/shell/Shell.h"
+#include "ui/shell/FrameParts.h"
 
+#include "ui/library/ModelsIrsPage.h"
 #include "ui/library/ToneCard.h"
 
 #include "uiclient/FeatureFlags.h"
@@ -48,9 +50,9 @@ Ptr SectionTitle(const Theme& theme, const std::string& text)
 std::string Shell::TonesPageSignature() const
 {
     const auto section = ResolveTonesSection(mTonesSection);
-    const std::string head = std::to_string(static_cast<int>(section)) +
-                             (TonesSectionOn(TonesSection::Community) ? "c" : "") +
-                             (TonesSectionOn(TonesSection::Tone3000) ? "t" : "") + "#";
+    const std::string head =
+        std::to_string(static_cast<int>(section)) + (TonesSectionOn(TonesSection::Community) ? "c" : "") +
+        (TonesSectionOn(TonesSection::Tone3000) ? "t" : "") + (mWide ? (ChainCollapsed() ? "w0" : "w1") : "n") + "#";
 
     if (section == TonesSection::Local)
     {
@@ -60,6 +62,13 @@ std::string Shell::TonesPageSignature() const
     if (section == TonesSection::Tone3000)
     {
         return head + TonesTone3000Signature();
+    }
+
+    if (section == TonesSection::ModelsIrs)
+    {
+        // The page refills its own regions (ModelsIrsPage.h): its signature holds only what the
+        // whole of it is built again for.
+        return head + ModelsIrsPage::Signature(*this);
     }
 
     const auto& service = mSession.Tones();
@@ -471,6 +480,7 @@ Ptr Shell::BuildTonesCommunity()
             {
                 actions.push_back({"ui-edit", false, true, {}, [this, id = tone.id] { OpenPackFlow(id); }});
             }
+
             actions.push_back({"ui-trash", false, true, {}, [this, tone] { DeleteMyTone(tone); }});
         }
 
@@ -488,6 +498,7 @@ Ptr Shell::BuildTonesCommunity()
                 auto card = std::make_shared<ToneCard>(mTheme, mIcons, tone, image, contentWidth, 32.0f);
                 card->row = true;
                 card->actions = actionsFor(tone);
+
                 if (!tone.IsPack())
                 {
                     card->onOpen = [this, tone] { OpenCommunityPresetDetail(tone); };
@@ -516,6 +527,7 @@ Ptr Shell::BuildTonesCommunity()
             {
                 auto card = std::make_shared<ToneCard>(mTheme, mIcons, list[j], image, width, height);
                 card->actions = actionsFor(list[j]);
+
                 if (!list[j].IsPack())
                 {
                     card->onOpen = [this, tone = list[j]] { OpenCommunityPresetDetail(tone); };
@@ -1099,7 +1111,8 @@ Shell::TonesSection Shell::ResolveTonesSection(TonesSection wanted) const
     }
 
     // Your Presets has no feature switch, so there is always one.
-    for (const auto section : {TonesSection::Community, TonesSection::Local, TonesSection::Tone3000})
+    for (const auto section :
+         {TonesSection::Community, TonesSection::Local, TonesSection::Tone3000, TonesSection::ModelsIrs})
     {
         if (TonesSectionOn(section))
         {
@@ -1132,7 +1145,7 @@ Ptr Shell::BuildTonesPage()
 
     for (const auto& [label, which] :
          {std::pair{"Community Presets", TonesSection::Community}, std::pair{"Your Presets", TonesSection::Local},
-          std::pair{"Tone 3000", TonesSection::Tone3000}})
+          std::pair{"Tone 3000", TonesSection::Tone3000}, std::pair{"Library", TonesSection::ModelsIrs}})
     {
         if (!TonesSectionOn(which))
         {
@@ -1168,6 +1181,9 @@ Ptr Shell::BuildTonesPage()
     case TonesSection::Tone3000:
         content = BuildTonesTone3000();
         break;
+    case TonesSection::ModelsIrs:
+        content = ModelsIrs().Build();
+        break;
     default:
         content = BuildTonesCommunity();
         break;
@@ -1178,9 +1194,55 @@ Ptr Shell::BuildTonesPage()
     const float padX = mWide ? 24.0f : 10.0f;
     const float stripHeight = metrics::Hit(28.0f, 40.0f);
     tabs.push_back(Stretch());
-    auto strip = Pad(padX, mWide ? 18.0f : 8.0f, padX, mWide ? 10.0f : 6.0f, FixedHeight(stripHeight, Row(tabs)));
+    auto strip = Pad(padX, mWide ? 14.0f : 8.0f, padX, mWide ? 8.0f : 6.0f, FixedHeight(stripHeight, Row(tabs)));
     auto rule =
         Pad(padX, 0, padX, 0, FixedHeight(1, Fill(mTheme.Text().opacity(0.06f), std::make_shared<el::element>())));
-    return Over(Col({strip, rule, content}), std::make_shared<StageBackdrop>(mTheme));
+
+    std::vector<Ptr> pageRows;
+
+    // In wide mode keep the signal chain strip above the Tones tabs (matching the web UI) so
+    // models and IRs from Models & IRs and Tone 3000 can be dragged onto nodes.
+    if (mWide)
+    {
+        if (ChainCollapsed())
+        {
+            auto unfold = std::make_shared<CollapseToggle>(mTheme, mIcons, "SIGNAL CHAIN", true);
+            unfold->onClick = [this] { SetChainCollapsed(false); };
+            auto collapsedRow =
+                Over(FixedHeight(metrics::kCollapsedBarHeight, Row({HGap(4), Pad(0, 2, 0, 2, unfold), Stretch()})),
+                     std::make_shared<StageBackdrop>(mTheme));
+            pageRows.push_back(collapsedRow);
+        }
+        else
+        {
+            auto chain = Over(Col({mSceneSlot, mChainSlot}), std::make_shared<StageBackdrop>(mTheme));
+            pageRows.push_back(chain);
+        }
+
+        pageRows.push_back(FixedHeight(1, Fill(mTheme.Text().opacity(0.06f), std::make_shared<el::element>())));
+    }
+
+    pageRows.push_back(strip);
+    pageRows.push_back(rule);
+    pageRows.push_back(content);
+    return Over(Col(std::move(pageRows)), std::make_shared<StageBackdrop>(mTheme));
+}
+
+ModelsIrsPage& Shell::ModelsIrs()
+{
+    if (!mModelsIrs)
+    {
+        mModelsIrs = std::make_shared<ModelsIrsPage>(*this);
+    }
+
+    return *mModelsIrs;
+}
+
+void Shell::OpenModelsIrs(bool folders)
+{
+    mTonesSection = TonesSection::ModelsIrs;
+    ModelsIrs().Open(folders);
+    ShowPage(Page::Tones);
+    Mark(kPage);
 }
 } // namespace nanoq::ui

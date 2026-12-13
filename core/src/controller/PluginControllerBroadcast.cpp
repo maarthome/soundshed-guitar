@@ -24,7 +24,9 @@
 #include "util/PathEncoding.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <unordered_map>
 
 using namespace guitarfx::controller_detail;
 
@@ -61,11 +63,78 @@ void PluginController::SendResourceLibraryToUI(bool onlyIfChanged)
     }
 
     // Per-type entries for UI rendering. By far the largest payload the UI receives (~800 KB
-    // on a developer library), and it stats every file on disk to fill in "fileMissing", which
-    // is why it is not part of every state broadcast.
+    // on a developer library), and it stats every file on disk to fill in "fileMissing" and
+    // "fileSizeBytes", which is why it is not part of every state broadcast.
     nlohmann::json libraryInfo = nlohmann::json::object();
     auto allResources = mResourceLibrary.GetAllResources();
     libraryInfo["totalCount"] = allResources.size();
+
+    // Collect scene-aware resource usage once from the usage index so both WebView and Nano Q
+    // have accurate IN USE badges, usage filters, and "Used by" lists without N per-row queries.
+    struct UsageList
+    {
+        std::vector<std::string> names;
+        std::vector<ResourceUse> items;
+        int totalCount = 0;
+    };
+
+    std::unordered_map<std::string, UsageList> usageByKey;
+    ForEachResourceUse(StoredUseSource::UsageIndex, [&](const std::string& key, const ResourceUse& use) {
+        auto& slot = usageByKey[key];
+        const bool seen = std::any_of(slot.items.begin(), slot.items.end(), [&](const ResourceUse& existing) {
+            return existing.kind == use.kind && existing.id == use.id && existing.name == use.name;
+        });
+
+        if (!seen)
+        {
+            ++slot.totalCount;
+            slot.items.push_back(use);
+            const std::string label = (use.kind == "blend" ? "Blend: " : "") + use.name;
+
+            if (slot.names.size() < 8 && std::find(slot.names.begin(), slot.names.end(), label) == slot.names.end())
+            {
+                slot.names.push_back(label);
+            }
+        }
+    });
+
+    std::error_code canonEc;
+    const auto appDataContentRoot = std::filesystem::weakly_canonical(ResolveResourcesRoot() / "content", canonEc);
+    const auto appDataContentNorm = [&]() {
+        std::string s =
+            util::PathToUtf8(canonEc ? (ResolveResourcesRoot() / "content").lexically_normal() : appDataContentRoot);
+        std::replace(s.begin(), s.end(), '\\', '/');
+
+        while (s.size() > 1 && s.back() == '/')
+        {
+            s.pop_back();
+        }
+
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    }();
+    const auto isUnderAppData = [&](const std::filesystem::path& p) -> bool {
+        if (p.empty() || appDataContentNorm.empty())
+        {
+            return false;
+        }
+
+        std::string s = util::PathToUtf8(p.lexically_normal());
+        std::replace(s.begin(), s.end(), '\\', '/');
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s.size() > appDataContentNorm.size() && s.rfind(appDataContentNorm, 0) == 0 &&
+               s[appDataContentNorm.size()] == '/';
+    };
+
+    std::uint64_t appDataTotalBytes = 0;
+    std::uint64_t appDataNamBytes = 0;
+    std::uint64_t appDataIrBytes = 0;
+    std::uint64_t appDataUnusedBytes = 0;
+    std::uint64_t appDataUnusedNamBytes = 0;
+    std::uint64_t appDataUnusedIrBytes = 0;
+    int appDataUnusedCount = 0;
 
     for (const auto& resource : allResources)
     {
@@ -91,11 +160,95 @@ void PluginController::SendResourceLibraryToUI(bool onlyIfChanged)
         }
 
         const bool hasPath = !resource.filePath.empty();
-        const bool exists = hasPath && std::filesystem::exists(resource.filePath);
+        std::error_code existsEc;
+        const bool exists = hasPath && std::filesystem::exists(resource.filePath, existsEc) && !existsEc;
         entry["fileMissing"] = !(hasPath && exists);
+
+        std::uint64_t fileSize = 0;
+
+        if (exists)
+        {
+            std::error_code sizeEc;
+            const auto sz = std::filesystem::file_size(resource.filePath, sizeEc);
+
+            if (!sizeEc)
+            {
+                fileSize = static_cast<std::uint64_t>(sz);
+            }
+        }
+
+        entry["fileSizeBytes"] = fileSize;
+
+        const bool inAppData = hasPath && isUnderAppData(resource.filePath);
+        entry["inAppData"] = inAppData;
+
+        const std::string usageKey = type + ":" + resource.id;
+        const auto usageIt = usageByKey.find(usageKey);
+        const bool inUse = usageIt != usageByKey.end() && usageIt->second.totalCount > 0;
+        entry["inUse"] = inUse;
+
+        if (inUse)
+        {
+            entry["usedBy"] = usageIt->second.names;
+            entry["usedByCount"] = usageIt->second.totalCount;
+            nlohmann::json itemsJson = nlohmann::json::array();
+
+            for (const auto& u : usageIt->second.items)
+            {
+                nlohmann::json item = {{"kind", u.kind}, {"id", u.id}, {"name", u.name}};
+
+                if (!u.effectType.empty())
+                {
+                    item["effectType"] = u.effectType;
+                }
+
+                itemsJson.push_back(std::move(item));
+            }
+
+            entry["usedByItems"] = std::move(itemsJson);
+        }
+
+        if (inAppData && (type == "nam" || type == "ir"))
+        {
+            appDataTotalBytes += fileSize;
+
+            if (type == "nam")
+            {
+                appDataNamBytes += fileSize;
+            }
+            else
+            {
+                appDataIrBytes += fileSize;
+            }
+
+            if (!inUse)
+            {
+                ++appDataUnusedCount;
+                appDataUnusedBytes += fileSize;
+
+                if (type == "nam")
+                {
+                    appDataUnusedNamBytes += fileSize;
+                }
+                else
+                {
+                    appDataUnusedIrBytes += fileSize;
+                }
+            }
+        }
 
         libraryInfo[type].push_back(entry);
     }
+
+    libraryInfo["storage"] = {
+        {"appDataTotalBytes", appDataTotalBytes},
+        {"appDataNamBytes", appDataNamBytes},
+        {"appDataIrBytes", appDataIrBytes},
+        {"appDataUnusedBytes", appDataUnusedBytes},
+        {"appDataUnusedNamBytes", appDataUnusedNamBytes},
+        {"appDataUnusedIrBytes", appDataUnusedIrBytes},
+        {"appDataUnusedCount", appDataUnusedCount},
+    };
 
     nlohmann::json msg;
     msg["type"] = "resourceLibrary";
@@ -103,6 +256,11 @@ void PluginController::SendResourceLibraryToUI(bool onlyIfChanged)
     msg["resourceLibrary"] = std::move(libraryInfo);
     SendMessageToUI(msg.dump());
     mResourceLibraryRevisionSent = revision;
+
+    if (mLocalIndex.IsOpen())
+    {
+        SendLocalIndexStatusToUI();
+    }
 }
 
 void PluginController::BroadcastState(StateScope scope)
@@ -190,12 +348,9 @@ void PluginController::BroadcastState(StateScope scope)
 
     for (const auto& cfg : slotConfigs)
     {
-        presetConfigs[cfg.id] = {{"name", cfg.name},
-                                 {"mix", cfg.mix},
-                                 {"pan", cfg.pan},
-                                 {"mute", cfg.mute},
-                                 {"solo", cfg.solo},
-                                 {"inputSource", PresetInputSourceToString(cfg.inputSource)}};
+        presetConfigs[cfg.id] = {{"name", cfg.name}, {"mix", cfg.mix},
+                                 {"pan", cfg.pan},   {"mute", cfg.mute},
+                                 {"solo", cfg.solo}, {"inputSource", PresetInputSourceToString(cfg.inputSource)}};
     }
 
     mixer["presets"] = std::move(presetConfigs);
