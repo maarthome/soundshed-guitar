@@ -104,7 +104,9 @@ export function showAddEffectDropdown(button: HTMLElement, onChoose: (payload: F
     const margin = 8;
     const uiZoom = getUiZoom();
     const viewportWidth = window.innerWidth / uiZoom;
-    const viewportHeight = window.innerHeight / uiZoom;
+    // The on-screen keyboard docked at the bottom takes its height off the screen (--osk-height).
+    const keyboardHeight = Number.parseFloat(document.documentElement.style.getPropertyValue("--osk-height")) || 0;
+    const viewportHeight = (window.innerHeight - keyboardHeight) / uiZoom;
 
     dropdown.style.width = `${Math.min(560, viewportWidth - margin * 2)}px`;
     dropdown.style.height = `${Math.min(440, viewportHeight - margin * 2)}px`;

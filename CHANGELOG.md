@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **Typing a search keeps the window open and the list visible (my_gui)**: a key on the on-screen keyboard no longer counts as a tap outside the window you type in, which closed Add effect after one letter. For letters, the keyboard sits at the bottom of the screen and the Add effect chooser shrinks above it, so its list stays visible.
 * **Networking in Pi builds (my_gui)**: `build_linux.sh` now builds the app's own HTTP with libcurl whenever libcurl is installed. Upstream does so only together with the native UI, which `build_pi.sh` leaves out, so Tone3000 sign-in said "Networking is not available in this build".
 * **Personal build settings file (my_gui)**: `build_pi.sh` first loads `~/.config/soundshed-guitar/build.env` when it is there, for settings that stay out of the repository, such as your own Tone3000 publishable key (`GUITARFX_TONE3000_PUBLISHABLE_KEY`), which Settings > Tone3000 sign-in needs.
 * **Small confirm and notice boxes (my_gui)**: questions such as "Discard unsaved changes?" open as a small box in the middle of the screen (250 px wide) instead of across the full width on a small screen. Dialogs where you type text keep their size.

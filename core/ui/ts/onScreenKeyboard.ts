@@ -294,6 +294,11 @@ function ensureKeyboard(): HTMLElement {
   };
   element.addEventListener("pointerdown", onPress);
   element.addEventListener("mousedown", onPress);
+  // A tap on the keyboard is not a tap outside the window being typed in: menus and choosers
+  // that close on an outside click must not see it.
+  for (const type of ["click", "mouseup", "pointerup", "touchstart", "touchend"]) {
+    element.addEventListener(type, (event) => event.stopPropagation());
+  }
   for (const type of ["pointerup", "pointercancel", "pointerleave", "mouseup", "mouseleave"]) {
     element.addEventListener(type, stopRepeat);
   }
@@ -339,9 +344,17 @@ function measure(): void {
 
   let left: number;
   let top: number;
+  let docked = 0;
+  const dockTop = window.innerHeight - height - margin;
   if (draggedTo) {
     left = clampLeft(draggedTo.left);
     top = clampTop(draggedTo.top);
+  } else if (layout !== "numeric" && target && target.getBoundingClientRect().bottom <= dockTop - margin) {
+    // Letters (a search or a name) sit at the bottom of the screen, and what the field belongs to
+    // (a search's result list) makes room above them: see --osk-height.
+    left = clampLeft(window.innerWidth / 2 - width / 2);
+    top = dockTop;
+    docked = height + margin * 2;
   } else {
     if (!target) {
       return;
@@ -377,6 +390,19 @@ function measure(): void {
   }
   keyboard.style.left = `${left}px`;
   keyboard.style.top = `${top}px`;
+  setDockedHeight(docked);
+}
+
+/** Publishes how much of the screen's bottom the keyboard takes (--osk-height, 0 when it floats
+ *  or is closed), and tells panels that size themselves to the window, with a resize event. */
+function setDockedHeight(height: number): void {
+  const root = document.documentElement;
+  const next = `${Math.round(height)}px`;
+  if (root.style.getPropertyValue("--osk-height") === next) {
+    return;
+  }
+  root.style.setProperty("--osk-height", next);
+  window.dispatchEvent(new Event("resize"));
 }
 
 /** Drags the keyboard by its display line, with pointer or mouse events (the Pi's web view
@@ -454,6 +480,7 @@ function close(): void {
   if (keyboard) {
     keyboard.hidden = true;
   }
+  setDockedHeight(0);
   draggedTo = null;
   target = null;
 }
