@@ -487,6 +487,16 @@ build_for_arch() {
     if [[ "$SKIP_CONFIGURE" == false ]]; then
         echo ""
         echo "▶ Configuring CMake for ${target_arch}…"
+        # A build folder made where the repository used to be (it was moved) cannot be reused:
+        # CMake refuses it. Start that one afresh.
+        if [[ -f "${build_dir}/CMakeCache.txt" ]]; then
+            local cached_source
+            cached_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "${build_dir}/CMakeCache.txt")"
+            if [[ -n "$cached_source" && "$cached_source" != "${SCRIPT_DIR}/juce" ]]; then
+                echo "  The build folder was made for ${cached_source}; starting it afresh"
+                rm -rf "$build_dir"
+            fi
+        fi
         mapfile -t generator_args < <(choose_generator_args)
         configure_args=(
             -Wno-dev
