@@ -144,11 +144,24 @@ def watch_taps(events_out):
     last_tap = None
     event_type = re.compile(r"EVENT type \d+ \((\w+)\)")
 
+    # xinput prints an event's type on one line and its details on the lines after it; a button
+    # event's "detail:" is the button. Only the left button (1) and touches count: the scroll
+    # wheel is buttons 4 to 7, and two scroll steps must not look like a double tap.
+    pending = None
     for line in events.stdout:
         match = event_type.search(line)
-        if not match:
+        if match:
+            pending = match.group(1)
+            if pending.startswith("RawTouch"):
+                kind, pending = pending, None
+            else:
+                continue
+        elif pending and line.strip().startswith("detail:"):
+            kind, pending = pending, None
+            if kind in ("RawButtonPress", "RawButtonRelease") and line.split(":", 1)[1].strip() != "1":
+                continue
+        else:
             continue
-        kind = match.group(1)
         if kind in ("RawButtonPress", "RawTouchBegin"):
             pressed_at = time.monotonic()
             pressed_where = pointer()[:2]
