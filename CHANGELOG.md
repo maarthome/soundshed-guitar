@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **Networking in Pi builds (my_gui)**: `build_linux.sh` now builds the app's own HTTP with libcurl whenever libcurl is installed. Upstream does so only together with the native UI, which `build_pi.sh` leaves out, so Tone3000 sign-in said "Networking is not available in this build".
 * **Personal build settings file (my_gui)**: `build_pi.sh` first loads `~/.config/soundshed-guitar/build.env` when it is there, for settings that stay out of the repository, such as your own Tone3000 publishable key (`GUITARFX_TONE3000_PUBLISHABLE_KEY`), which Settings > Tone3000 sign-in needs.
 * **Small confirm and notice boxes (my_gui)**: questions such as "Discard unsaved changes?" open as a small box in the middle of the screen (250 px wide) instead of across the full width on a small screen. Dialogs where you type text keep their size.
 * **No flickering "Unsaved" while editing values (my_gui)**: the preset status ("User • Unsaved") and the red save button now change only once the unsaved state has held for half a second. While a value was edited, the interface and the engine briefly disagreed about it, so the status flickered. With the on-screen keyboard, a knob's typed value is also set once, on Done or Enter, instead of after every digit (5, 55, 555…), so the effect no longer jumps through the numbers being typed.

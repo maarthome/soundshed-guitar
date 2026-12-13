@@ -516,6 +516,15 @@ build_for_arch() {
             configure_args+=( -DCMAKE_TOOLCHAIN_FILE="$toolchain_file" )
         fi
 
+        # my_gui: the app's own HTTP (Tone3000 sign-in, model downloads) needs libcurl on Linux.
+        # Upstream switches it on only together with the native UI, which the Pi build leaves out,
+        # so ask for it whenever libcurl is there.
+        if pkg-config --exists libcurl 2>/dev/null; then
+            configure_args+=( -DGUITARFX_UICLIENT_CURL=ON )
+        else
+            echo "  (No libcurl: Tone3000 sign-in and downloads unavailable. sudo apt install libcurl4-openssl-dev)"
+        fi
+
         # GUITARFX_CPU_FLAGS tunes the compile for one CPU (build_pi.sh sets -mcpu=cortex-a76 on
         # a Pi 5). The binary then runs only on that CPU or newer. Unset, the flags are cleared,
         # so a build tree that had them goes back to a generic build.
