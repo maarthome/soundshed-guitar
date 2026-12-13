@@ -25,6 +25,9 @@ import { getNodeResourceAtIndex } from "../nodeResources.js";
 import { requestNodeParamsRefresh } from "../render.js";
 import { nodeParamsPanelElement } from "../state.js";
 
+/** Where each plugin host's list was scrolled to, kept across redraws of its panel (my_gui). */
+const pluginListScroll = new Map<string, number>();
+
 export function bindHostedPluginActionControls(node: GraphNode): void {
   const openButtons = nodeParamsPanelElement?.querySelectorAll<HTMLButtonElement>(".plugin-host-open-btn");
   openButtons?.forEach((openButton) => openButton.addEventListener("click", () => {
@@ -53,8 +56,18 @@ export function bindHostedPluginListControls(node: GraphNode): void {
       return;
     }
 
+    // my_gui: a redraw (choosing a plugin loads it, which redraws the panel) keeps the list where
+    // it was scrolled to. Scrolling the chosen plugin into view instead moved the list under the
+    // finger, so the second tap of a double tap hit another plugin.
+    const scrollKey = `${nodeId}:${resourceIndex}`;
+    const savedScroll = pluginListScroll.get(scrollKey);
     const selectedItem = list.querySelector<HTMLElement>(".plugin-host-item.is-selected");
-    selectedItem?.scrollIntoView({ block: "nearest" });
+    if (savedScroll !== undefined) {
+      list.scrollTop = savedScroll;
+    } else {
+      selectedItem?.scrollIntoView({ block: "nearest" });
+    }
+    list.addEventListener("scroll", () => pluginListScroll.set(scrollKey, list.scrollTop), { passive: true });
 
     const getItems = (): HTMLElement[] => Array.from(
       list.querySelectorAll<HTMLElement>(".plugin-host-item[data-resource-id]"),
