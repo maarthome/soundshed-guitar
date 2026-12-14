@@ -42,6 +42,7 @@ import { onSystemStats } from "./systemStats.js";
 import { onSystemPowerState } from "./systemPower.js";
 import type { MessageHandler } from "./messages/types.js";
 import { onOpenSettings } from "./navigation.js";
+import { onUpdateCheckResult } from "./updateCheck.js";
 import { onWindowChromeState } from "./windowChrome.js";
 
 export { handleMixerStateMessage } from "./messages/mixerHandlers.js";
@@ -126,6 +127,7 @@ const MESSAGE_HANDLERS: Record<string, MessageHandler> = {
   "presetArchiveSessionFailed": onPresetArchiveSessionFailed,
   "presetList": onPresetList,
   "appInfo": onAppInfo,
+  "updateCheckResult": onUpdateCheckResult,
   "appSettingChanged": onAppSettingChanged,
   "uiBackgroundImageSelected": onUiBackgroundImageSelected,
   "inputLevelling": onInputLevelling,

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use crate::model_ext::ExtendedState;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const INPUT_NODE_ID: &str = "__input__";
@@ -97,9 +98,14 @@ pub struct Preset {
     pub name: String,
     pub category: String,
     pub description: String,
+    pub tags: Vec<String>,
+    pub designed_peak_input_dbfs: Option<f64>,
     pub graph: SignalGraph,
     pub scenes: Vec<PresetScene>,
     pub active_scene_id: String,
+    /// The preset as the engine last sent it. A full resend (undo, redo, A/B) starts from this so
+    /// fields the UI does not model (scene overrides, hosted plugin state, metadata) survive.
+    pub raw: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -110,6 +116,17 @@ pub struct PresetSummary {
     pub source: String,
     pub description: String,
     pub tags: Vec<String>,
+    /// The Tone Sharing item this preset was installed from (`toneSharingOrigin.itemId`), if any.
+    pub tone_sharing_item_id: String,
+    /// The Tone Sharing pack it came in (`toneSharingOrigin.importedFromPackId`), if any.
+    pub tone_sharing_pack_id: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ParamLabelInfo {
+    pub group: String,
+    pub subgroup: String,
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -125,6 +142,7 @@ pub struct EffectParamInfo {
     pub advanced: bool,
     pub log_taper: bool,
     pub labels: Vec<String>,
+    pub label_info: Vec<ParamLabelInfo>,
     pub control: String,
     pub visible_when_key: String,
     pub visible_when_values: Vec<i32>,
@@ -136,6 +154,8 @@ pub struct EffectPresetInfo {
     pub name: String,
     pub source: String,
     pub parameters: BTreeMap<String, f64>,
+    /// A factory preset's parameterOrder: these keys are set first, in this order.
+    pub parameter_order: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -156,6 +176,7 @@ pub struct EffectTypeInfo {
     pub parameters: Vec<EffectParamInfo>,
     pub presets: Vec<EffectPresetInfo>,
     pub exposed_resources: Vec<ExposedResourceInfo>,
+    pub catalog_hidden: bool,
 }
 
 impl EffectTypeInfo {
@@ -178,6 +199,20 @@ pub struct LibraryResource {
     pub file_path: String,
     pub tags: Vec<String>,
     pub favorite: bool,
+    pub input_level_dbu: Option<f64>,
+    pub output_level_dbu: Option<f64>,
+    pub file_missing: bool,
+    pub sample_rate: i32,
+    pub size_bytes: u64,
+    pub modified_ms: u64,
+    pub content_hash: String,
+    /// Where it was downloaded from (metadata provider/providerKey), to match a preset's saved source.
+    pub provider: String,
+    pub provider_key: String,
+    pub esr: Option<f64>,
+    /// True when the app keeps its own copy of the file (imported or downloaded), as the
+    /// engine's `inAppData` says. Only these are candidates for "Remove unused".
+    pub in_app_data: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -193,12 +228,25 @@ pub struct GlobalChainConfig {
     pub input_mode: String,
     pub gate_enabled: bool,
     pub gate_threshold_db: f64,
+    pub gate_attack_ms: f64,
+    pub gate_hold_ms: f64,
+    pub gate_release_ms: f64,
+    pub gate_hysteresis_db: f64,
+    pub gate_range_db: f64,
+    pub gate_stereo_link: bool,
+    pub pickup_enabled: bool,
+    pub pickup_params: BTreeMap<String, f64>,
     pub transpose_semitones: f64,
     pub eq_enabled: bool,
     pub eq_bands: [GlobalEqBand; 4],
+    pub eq_low_shape: i32,  // 0 = shelf, 1 = cut
+    pub eq_high_shape: i32, // 0 = shelf, 1 = cut
     pub doubler_enabled: bool,
     pub doubler_delay_ms: f64,
+    pub doubler_mix: f64,
+    pub doubler_detune: f64,
     pub output_gain_db: f64,
+    pub limiter_enabled: bool,
 }
 
 impl Default for GlobalChainConfig {
@@ -208,6 +256,14 @@ impl Default for GlobalChainConfig {
             input_mode: "mono1".to_string(),
             gate_enabled: false,
             gate_threshold_db: -60.0,
+            gate_attack_ms: 1.0,
+            gate_hold_ms: 50.0,
+            gate_release_ms: 120.0,
+            gate_hysteresis_db: 6.0,
+            gate_range_db: -80.0,
+            gate_stereo_link: true,
+            pickup_enabled: false,
+            pickup_params: BTreeMap::new(),
             transpose_semitones: 0.0,
             eq_enabled: false,
             eq_bands: [
@@ -216,9 +272,14 @@ impl Default for GlobalChainConfig {
                 GlobalEqBand { freq_hz: 2000.0, gain_db: 0.0, q: 1.0 },
                 GlobalEqBand { freq_hz: 6000.0, gain_db: 0.0, q: 0.7 },
             ],
+            eq_low_shape: 0,
+            eq_high_shape: 0,
             doubler_enabled: false,
             doubler_delay_ms: 15.0,
+            doubler_mix: 0.5,
+            doubler_detune: 0.0,
             output_gain_db: 0.0,
+            limiter_enabled: false,
         }
     }
 }
@@ -418,6 +479,27 @@ pub fn format_param_value(p: &EffectParamInfo, value: f64) -> String {
     }
 
     let unit = if p.unit == "amount" { "" } else { p.unit.as_str() };
+    if unit == "pan" {
+        let pct = (value * 100.0).round() as i32;
+        return if pct == 0 {
+            "C".to_string()
+        } else if pct < 0 {
+            format!("L{}", -pct)
+        } else {
+            format!("R{pct}")
+        };
+    }
+    if unit == "blend" {
+        let b_pct = (value.clamp(0.0, 1.0) * 100.0).round() as i32;
+        let a_pct = 100 - b_pct;
+        return if b_pct == 0 {
+            "A".to_string()
+        } else if a_pct == 0 {
+            "B".to_string()
+        } else {
+            format!("{a_pct}/{b_pct}")
+        };
+    }
     if unit == "Hz" && value.abs() >= 999.5 {
         let khz = value / 1000.0;
         let dec = if khz.abs() >= 10.0 { 1 } else { 2 };
@@ -481,15 +563,47 @@ pub fn is_mixer_type(t: &str) -> bool {
 /// Keeps chain undo/redo history and A/B snapshot buffers.
 #[derive(Clone, Debug, Default)]
 pub struct ChainHistory {
+    pub scope_key: String, // "presetId::sceneId"
     pub undo_stack: Vec<SignalGraph>,
     pub redo_stack: Vec<SignalGraph>,
     pub active_slot_b: bool,
     pub slot_a: Option<SignalGraph>,
     pub slot_b: Option<SignalGraph>,
+    /// The node a knob last moved on, and when: moves on it that follow within
+    /// PARAM_COALESCE_MS are one undo step, as the WebView's 320 ms commit debounce makes a drag.
+    pub last_param_edit: Option<(String, std::time::Instant)>,
 }
 
+/// How long a knob must rest before its next move is a new undo step.
+pub const PARAM_COALESCE_MS: u128 = 700;
+
 impl ChainHistory {
+    pub fn reset_for(&mut self, scope_key: String) {
+        if self.scope_key != scope_key {
+            self.scope_key = scope_key;
+            self.undo_stack.clear();
+            self.redo_stack.clear();
+            self.slot_a = None;
+            self.slot_b = None;
+            self.active_slot_b = false;
+            self.last_param_edit = None;
+        }
+    }
+
+    /// Records `graph` before a parameter change on `node_id`, unless it continues the last one.
+    pub fn push_param_undo(&mut self, graph: &SignalGraph, node_id: &str) {
+        let continues = self
+            .last_param_edit
+            .as_ref()
+            .is_some_and(|(id, at)| id == node_id && at.elapsed().as_millis() < PARAM_COALESCE_MS);
+        if !continues {
+            self.push_undo(graph.clone());
+        }
+        self.last_param_edit = Some((node_id.to_string(), std::time::Instant::now()));
+    }
+
     pub fn push_undo(&mut self, graph: SignalGraph) {
+        self.last_param_edit = None;
         self.undo_stack.push(graph);
         if self.undo_stack.len() > 32 {
             self.undo_stack.remove(0);
@@ -507,6 +621,7 @@ pub struct ClientState {
     pub active_preset_id: String,
     pub active_scene_id: String,
     pub active_preset_dirty: bool,
+    pub active_preset_created: bool,
     pub active_preset: Option<Preset>,
     pub preset_list: Vec<PresetSummary>,
     pub favorite_preset_ids: HashSet<String>,
@@ -520,15 +635,28 @@ pub struct ClientState {
     pub active_demo_clip_id: String,
     pub demo_playing: bool,
     pub demo_repeat: bool,
+    pub demo_render_sample_rate: i32,
     pub metronome_bpm: f64,
     pub metronome_enabled: bool,
     pub response_curve: Option<ResponseCurve>,
+    pub response_bands_db: Vec<Vec<f64>>,
+    pub response_summary: BTreeMap<String, f64>,
     pub spectrum_bins: Vec<f64>,
+    pub output_spectrum_bins: Vec<f64>,
     pub spectrum_freqs: Vec<f64>,
+    pub spectrum_updated_at: Option<std::time::Instant>,
     pub preset_trail: Vec<String>,
     pub preset_trail_pos: usize,
     pub chain_history: ChainHistory,
     pub toast: Option<String>,
+    pub toast_at: Option<std::time::Instant>,
+    pub simple_cab_match_node_id: String,
+    pub pending_open_settings: bool,
+    /// The host's saved UI view (`uiViewState` in `state`), until the app has restored from it.
+    pub pending_ui_view_state: Option<serde_json::Value>,
+    pub pending_dropped_files: Vec<String>,
+    pub preset_saved_seq: u64,
+    pub ext: ExtendedState,
 }
 
 impl Default for ClientState {
@@ -541,6 +669,7 @@ impl Default for ClientState {
             active_preset_id: String::new(),
             active_scene_id: String::new(),
             active_preset_dirty: false,
+            active_preset_created: false,
             active_preset: None,
             preset_list: Vec::new(),
             favorite_preset_ids: HashSet::new(),
@@ -551,22 +680,41 @@ impl Default for ClientState {
             telemetry: TelemetryState::default(),
             missing_node_resources: HashSet::new(),
             demo_clips: vec![DemoClip {
-                id: "guitar-riff-01".to_string(),
+                id: "di-riff-01".to_string(),
                 name: "Guitar Riff 01".to_string(),
             }],
-            active_demo_clip_id: "guitar-riff-01".to_string(),
+            active_demo_clip_id: "di-riff-01".to_string(),
             demo_playing: false,
-            demo_repeat: true,
+            demo_repeat: false,
+            demo_render_sample_rate: 0,
             metronome_bpm: 120.0,
             metronome_enabled: false,
             response_curve: None,
+            response_bands_db: Vec::new(),
+            response_summary: BTreeMap::new(),
             spectrum_bins: Vec::new(),
+            output_spectrum_bins: Vec::new(),
             spectrum_freqs: Vec::new(),
+            spectrum_updated_at: None,
             preset_trail: Vec::new(),
             preset_trail_pos: 0,
             chain_history: ChainHistory::default(),
             toast: None,
+            toast_at: None,
+            simple_cab_match_node_id: String::new(),
+            pending_open_settings: false,
+            pending_ui_view_state: None,
+            pending_dropped_files: Vec::new(),
+            preset_saved_seq: 0,
+            ext: ExtendedState::default(),
         }
+    }
+}
+
+impl ClientState {
+    pub fn set_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some(msg.into());
+        self.toast_at = Some(std::time::Instant::now());
     }
 }
 
@@ -577,6 +725,29 @@ impl ClientState {
 
     pub fn find_preset_summary(&self, id: &str) -> Option<&PresetSummary> {
         self.preset_list.iter().find(|p| p.id == id)
+    }
+
+    /// The shared preset source filter (presets.sourceFilter: "all", "user" or "factory"), as the
+    /// WebView chooser, Your Presets and Nano Q keep it; "factory" only while factory packs are on.
+    pub fn preset_source_filter(&self) -> &'static str {
+        match self.ext.setting_str("presets.sourceFilter", "all").trim().to_lowercase().as_str() {
+            "user" => "user",
+            "factory" if self.ext.feature_enabled("factoryPresetPacks") => "factory",
+            _ => "all",
+        }
+    }
+
+    /// Whether a preset passes the source filter, and the factory packs feature.
+    pub fn preset_passes_source(&self, p: &PresetSummary) -> bool {
+        let factory = p.source == "factory";
+        if factory && !self.ext.feature_enabled("factoryPresetPacks") {
+            return false;
+        }
+        match self.preset_source_filter() {
+            "user" => !factory,
+            "factory" => factory,
+            _ => true,
+        }
     }
 
     pub fn find_library_resource(&self, res_type: &str, id: &str) -> Option<&LibraryResource> {
@@ -682,6 +853,24 @@ impl ClientState {
         if node.id == INPUT_NODE_ID || node.id == OUTPUT_NODE_ID {
             return String::new();
         }
+        // When a user manually renamed a resource-backed node, show the loaded resource name as subtitle
+        if !node.title.trim().is_empty() {
+            if let Some(res) = node.resource_at(0) {
+                if !res.resource_id.is_empty() {
+                    if let Some(lib) = self.find_library_resource(&res.resource_type, &res.resource_id) {
+                        if !lib.name.is_empty() && !lib.name.eq_ignore_ascii_case(node.title.trim()) {
+                            return lib.name.clone();
+                        }
+                    }
+                } else if !res.file_path.is_empty() {
+                    if let Some(stem) = std::path::Path::new(&res.file_path).file_stem().and_then(|s| s.to_str()) {
+                        if !stem.eq_ignore_ascii_case(node.title.trim()) {
+                            return stem.to_string();
+                        }
+                    }
+                }
+            }
+        }
         if let Some(info) = self.find_effect_type(&node.node_type) {
             let disp = self.node_display_name(node);
             if !disp.eq_ignore_ascii_case(&info.name) {
@@ -703,5 +892,29 @@ impl ClientState {
             }
         }
         String::new()
+    }
+}
+
+#[cfg(test)]
+mod chain_history_tests {
+    use super::*;
+
+    #[test]
+    fn a_knob_drag_is_one_undo_step_and_another_node_starts_a_new_one() {
+        let mut h = ChainHistory::default();
+        let g = SignalGraph::default();
+        h.push_param_undo(&g, "amp");
+        h.push_param_undo(&g, "amp");
+        h.push_param_undo(&g, "amp");
+        assert_eq!(h.undo_stack.len(), 1);
+        h.push_param_undo(&g, "delay");
+        assert_eq!(h.undo_stack.len(), 2);
+        // A rest longer than the window, or any other edit in between, ends the step.
+        h.last_param_edit = Some(("delay".into(), std::time::Instant::now() - std::time::Duration::from_millis(PARAM_COALESCE_MS as u64 + 50)));
+        h.push_param_undo(&g, "delay");
+        assert_eq!(h.undo_stack.len(), 3);
+        h.push_undo(g.clone());
+        h.push_param_undo(&g, "delay");
+        assert_eq!(h.undo_stack.len(), 5);
     }
 }
