@@ -14,8 +14,8 @@
 
 import { POINTER_DRAG_THRESHOLD_PX, cancelPointerDrag, swallowNextClick } from "./pointerDrag.js";
 
-/** How long a touch has to stay put to count as a long press. */
-export const LONG_PRESS_MS = 500;
+/** How long a touch has to stay put to count as a long press (my_gui: 1.5 s). */
+export const LONG_PRESS_MS = 1500;
 
 /** Movement past this gives the long press up: the finger is scrolling or dragging. */
 export const LONG_PRESS_MOVE_TOLERANCE_PX = POINTER_DRAG_THRESHOLD_PX;
@@ -75,6 +75,7 @@ function fireLongPress(): void {
 }
 
 function onPointerDown(event: PointerEvent): void {
+  lastPointerDownAt = Date.now();
   clearPress();
   if (event.pointerType !== "touch" || !event.isPrimary || !(event.target instanceof Element)) {
     return;
@@ -88,6 +89,41 @@ function onPointerDown(event: PointerEvent): void {
     fired: false,
     opened: false,
   };
+}
+
+/** When the last pointerdown came: a mousedown just after it is its twin, already handled. */
+let lastPointerDownAt = 0;
+const MOUSE_PRESS_ID = -1;
+
+/** my_gui: the Pi's WebKitGTK sends a touch as mouse events only, with no pointer events, so a
+ *  left-button press held still counts as a long press too. */
+function onMouseDown(event: MouseEvent): void {
+  if (Date.now() - lastPointerDownAt < 400 || event.button !== 0 || !(event.target instanceof Element)) {
+    return;
+  }
+  clearPress();
+  press = {
+    pointerId: MOUSE_PRESS_ID,
+    target: event.target,
+    startX: event.clientX,
+    startY: event.clientY,
+    timer: window.setTimeout(fireLongPress, LONG_PRESS_MS),
+    fired: false,
+    opened: false,
+  };
+}
+
+function onMouseMove(event: MouseEvent): void {
+  if (!press || press.fired || press.pointerId !== MOUSE_PRESS_ID) return;
+  if (Math.hypot(event.clientX - press.startX, event.clientY - press.startY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
+    clearPress();
+  }
+}
+
+function onMouseUp(): void {
+  if (press?.pointerId === MOUSE_PRESS_ID) {
+    clearPress();
+  }
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -123,6 +159,9 @@ export function initializeTouchLongPress(): void {
   document.addEventListener("pointerup", onPointerEnd, true);
   document.addEventListener("pointercancel", onPointerEnd, true);
   document.addEventListener("contextmenu", onNativeContextMenu, true);
+  document.addEventListener("mousedown", onMouseDown, true);
+  document.addEventListener("mousemove", onMouseMove, true);
+  document.addEventListener("mouseup", onMouseUp, true);
 }
 
 /** Test hook: forget the pending press and the listeners. */
@@ -133,5 +172,8 @@ export function resetTouchLongPressForTests(): void {
   document.removeEventListener("pointerup", onPointerEnd, true);
   document.removeEventListener("pointercancel", onPointerEnd, true);
   document.removeEventListener("contextmenu", onNativeContextMenu, true);
+  document.removeEventListener("mousedown", onMouseDown, true);
+  document.removeEventListener("mousemove", onMouseMove, true);
+  document.removeEventListener("mouseup", onMouseUp, true);
   bound = false;
 }

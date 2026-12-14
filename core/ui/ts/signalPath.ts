@@ -855,12 +855,12 @@ function bindNodeClickHandlers(preset: Preset): void {
     return preset.graph?.nodes.find((n) => n.id === nodeId);
   };
 
-  const selectNodeElement = (node: GraphNode, el: HTMLElement, focusElement: boolean): void => {
+  const selectNodeElement = (node: GraphNode, el: HTMLElement, focusElement: boolean, reveal = false): void => {
     forgetExpectedAddedNode();
     setSelectedNodeId(node.id);
     showNodeParamsPanel(node, preset);
-    // Compact shows chain and params one at a time: bring the controls forward or a tap looks like a no-op.
-    revealCompactNodeDetail();
+    // my_gui: compact shows chain and params one at a time; only a double tap brings the controls forward.
+    if (reveal) revealCompactNodeDetail();
 
       nodeElements.forEach((n) => n.classList.remove("selected"));
       el.classList.add("selected");
@@ -875,33 +875,31 @@ function bindNodeClickHandlers(preset: Preset): void {
 
   nodeElements.forEach((element) => {
     const el = element as HTMLElement;
+    // my_gui: a tap selects the box and stays on the chain; a double tap opens its edit screen and,
+    // for a hosted plugin, the plugin's own window. Taps are counted here: the Pi sends no dblclick.
+    let lastTap = 0;
+    let doubleTappedAt = 0;
     onTapOrClick(el, () => {
-      const nodeId = el.dataset.nodeId;
-      if (nodeId && preset.graph) {
-        const node = preset.graph.nodes.find((n) => n.id === nodeId);
-        if (node) {
-          selectNodeElement(node, el, true);
-          openHostedPluginEditorOnClick(node);
-        }
+      const node = getGraphNode(el.dataset.nodeId ?? "");
+      if (!node) return;
+      const now = Date.now();
+      const isDoubleTap = now - lastTap <= 500;
+      lastTap = isDoubleTap ? 0 : now;
+      selectNodeElement(node, el, true, isDoubleTap);
+      if (isDoubleTap) {
+        doubleTappedAt = now;
+        openHostedPluginEditorOnClick(node);
       }
     });
-
-    // A press selects the node through focus and the compact panel slides in under the finger,
-    // so the release (and any click) lands there: a hosted plugin's window opens here instead.
-    let pressedAt = 0;
-    el.addEventListener("mousedown", () => (pressedAt = Date.now()));
     el.addEventListener("focus", () => {
-      const node = el.dataset.nodeId ? preset.graph?.nodes.find((n) => n.id === el.dataset.nodeId) : undefined;
-      if (!node || getSelectedNodeId() === node.id) {
-        return;
-      }
-      selectNodeElement(node, el, false);
-      if (Date.now() - pressedAt < 600) openHostedPluginEditorOnClick(node);
+      const node = getGraphNode(el.dataset.nodeId ?? "");
+      if (node && getSelectedNodeId() !== node.id) selectNodeElement(node, el, false);
     });
 
+    // A desktop double-click replaces the effect, unless it was the double tap just handled.
     el.addEventListener("dblclick", () => {
       const node = getGraphNode(el.dataset.nodeId ?? "");
-      if (node) {
+      if (node && Date.now() - doubleTappedAt > 700) {
         openReplaceChooser(node, preset, replaceNodeWithFxItem);
       }
     });
