@@ -511,9 +511,41 @@ function close(): void {
 export function initOnScreenKeyboard(): void {
   traceFirstPointerEvents();
   logUiDiagnostic(`keyboard: mode=${mode()} enabled=${isEnabled()} compact=${isCompact()} coarse=${window.matchMedia("(pointer: coarse)").matches}`);
+  // my_gui: the keyboard comes only with a double tap. On a text field (a search, a name) the
+  // double tap on the field itself opens it; a knob's value opens its own field on a double tap
+  // (knob.ts), and the keyboard follows that field's focus. A single tap or plain focus does not.
+  let lastFieldTap: { field: Field; at: number } | null = null;
+  document.addEventListener(
+    "mouseup",
+    (event) => {
+      const field = asField(event.target);
+      if (!field || event.button !== 0 || !isEnabled()) {
+        lastFieldTap = null;
+        return;
+      }
+      const now = Date.now();
+      const since = lastFieldTap && lastFieldTap.field === field ? now - lastFieldTap.at : Infinity;
+      if (since < 40) {
+        return; // the same release reported twice
+      }
+      if (since <= 500) {
+        lastFieldTap = null;
+        if (target !== field) {
+          if (target) {
+            restoreField(target);
+          }
+          open(field);
+        }
+        return;
+      }
+      lastFieldTap = { field, at: now };
+    },
+    true,
+  );
+
   document.addEventListener("focusin", (event) => {
     const field = asField(event.target);
-    if (!field || !isEnabled()) {
+    if (!field || !isEnabled() || !field.classList.contains("knob-inline-editor")) {
       return;
     }
     if (target && target !== field) {

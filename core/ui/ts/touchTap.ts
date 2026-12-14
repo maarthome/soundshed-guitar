@@ -31,6 +31,7 @@ export function onTapOrClick(element: HTMLElement, action: (event: Event) => voi
   let downAt = 0;
   let downId: number | null = null;
   let tappedAt = 0;
+  let tappedFamily = "";
 
   // Every pointer type: the Pi's touchscreen reaches the web view as a mouse, and the click
   // that should follow its release does not always come. Its WebKitGTK sends no pointer events
@@ -49,10 +50,14 @@ export function onTapOrClick(element: HTMLElement, action: (event: Event) => voi
     if (Math.hypot(x - downX, y - downY) > TAP_PX || Date.now() - downAt > TAP_MS) {
       return;
     }
-    if (Date.now() - tappedAt < TWIN_MS) {
-      return; // the mouse twin of a pointer release just handled
+    // The same release reported twice (a pointer event, then its mouse twin) acts once; two
+    // separate taps, however quick (a double tap), both act.
+    const family = event.type.startsWith("pointer") ? "pointer" : "mouse";
+    if (Date.now() - tappedAt < TWIN_MS && family !== tappedFamily) {
+      return;
     }
     tappedAt = Date.now();
+    tappedFamily = family;
     action(event);
   };
   const MOUSE_ID = -1;

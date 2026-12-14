@@ -133,10 +133,16 @@ export class GenericKnob {
     // With the on-screen keyboard a single tap opens the editor: the web view may not send a
     // double tap, and the keyboard follows the field.
     if (this.editableValueElement) {
+      // A double tap on the value opens it for typing (with the on-screen keyboard). The web
+      // view on the Pi sends no dblclick for a touch, so the two taps are counted here.
+      let lastValueTap = 0;
       onTapOrClick(this.editableValueElement, (e) => {
         const enabled = isOnScreenKeyboardEnabled();
-        logUiDiagnostic(`value tap: param=${this.paramId} keyboard=${enabled}`);
-        if (enabled) {
+        const now = Date.now();
+        const isDoubleTap = now - lastValueTap <= 500;
+        lastValueTap = isDoubleTap ? 0 : now;
+        logUiDiagnostic(`value tap: param=${this.paramId} keyboard=${enabled} double=${isDoubleTap}`);
+        if (enabled && isDoubleTap && !this.editableValueElement?.querySelector("input")) {
           this.onValueDoubleClick(e as MouseEvent);
         }
       });

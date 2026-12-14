@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **On-screen keyboard only on a double tap on a field (my_gui)**: the keyboard opens only when you double-tap a text field (a search, a name) or a knob's value; a single tap, a tap anywhere else, or a field taking focus no longer opens it. A tap outside the field closes it.
 * **Layout designer side by side on a wide, low screen (my_gui)**: on a compact screen wider than it is tall (the Pi's 800x480), Layers and Properties sit in a scrollable column on the left and the canvas on the right, so everything can be reached. Before, they were stacked under the canvas and the bottom was cut off.
 * **Plugin list stays put when you pick a plugin (my_gui)**: choosing a plugin in the plugin host's list loads it and redraws the panel; the list now keeps its scroll position instead of scrolling the chosen plugin to the bottom edge, which put a different plugin under your finger for the second tap of a double tap.
 * **Scrolling no longer opens the plugin keyboard (my_gui)**: only a double tap or a double click with the left button opens it; the scroll wheel's steps counted as taps before.
