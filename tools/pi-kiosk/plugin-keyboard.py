@@ -5,8 +5,11 @@ Every hosted plugin (LV2, VST3, CLAP) draws its own window, which Soundshed's on
 cannot reach, and the plugin does not tell the system when one of its fields is being edited.
 This helper shows a simple keyboard of its own:
 
-  * a double tap inside any plugin window shows it (that is how a value is opened for editing)
-    and empties the field, so what is typed replaces the value,
+  * it opens with the ⌨ button, which appears in the screen's bottom-right corner once a plugin
+    window has been tapped: tap the plugin's value field (the plugin opens it), then ⌨. Taps in
+    a plugin window never open it themselves, since a plugin's value fields and a synth's piano
+    keys cannot be told apart from outside the plugin. Opening empties the field, so what is
+    typed replaces the value,
   * keys: 1-0, a-z with Shift, minus, point, comma, Space, Backspace, Clear (empties the field),
     Tab, Esc, Enter, ✕ to close the keyboard alone, and ⌂ to close the keyboard and the plugin
     window, back to Soundshed's main screen,
@@ -38,10 +41,10 @@ import time
 
 TAP_SECONDS = 0.45          # a press longer than this is a drag or a hold, not a tap
 TAP_PIXELS = 12             # nor is one that moved further than this
-DOUBLE_TAP_SECONDS = 0.5    # the second tap of a double tap comes within this
-DOUBLE_TAP_PIXELS = 30      # and this close to the first
 MAIN_WINDOW_HINTS = ("soundshed guitar",)   # Soundshed's own window (lower case)
 KEYBOARD_TITLE = "Plugin keyboard"
+BUTTON_TITLE = "Plugin keyboard button"
+BUTTON_SIZE = (56, 44)          # the ⌨ button, in the screen's bottom-right corner
 KEYBOARD_WIDTH = 440
 KEYBOARD_HEIGHT = 165
 # Around a double tap: the value field there, and a knob above it. The keyboard stays clear.
@@ -158,7 +161,6 @@ def watch_taps(events_out):
     )
     pressed_at = None
     pressed_where = (0, 0)
-    last_tap = None
     event_type = re.compile(r"EVENT type \d+ \((\w+)\)")
 
     # xinput prints an event's type on one line and its details on the lines after it; a button
@@ -194,30 +196,18 @@ def watch_taps(events_out):
 
         name = window_name(window)
         lowered = name.lower()
-        if name == KEYBOARD_TITLE:
-            continue  # a key on the keyboard itself
+        if name in (KEYBOARD_TITLE, BUTTON_TITLE):
+            continue  # a key on the keyboard, or the ⌨ button
         if not name:
             events_out.put(("hide", f"tap at {x},{y} outside any named window"))
-            last_tap = None
             continue
         if any(hint in lowered for hint in MAIN_WINDOW_HINTS):
-            last_tap = None
             events_out.put(("hide", f"tap in '{name}'"))
             continue
-        # A tap in any other window than the one the keyboard was opened for also ends it.
-        events_out.put(("tap", name))
-
-        now = time.monotonic()
-        if (
-            last_tap is not None
-            and now - last_tap[0] <= DOUBLE_TAP_SECONDS
-            and abs(x - last_tap[1]) + abs(y - last_tap[2]) <= DOUBLE_TAP_PIXELS
-        ):
-            last_tap = None
-            target = deepest_window_at(window, x, y)
-            events_out.put(("show", target, x, y, name, f"double tap in '{name}' at {x},{y}"))
-        else:
-            last_tap = (now, x, y)
+        # A tap in a plugin window: where the ⌨ button will type, and where the keyboard goes.
+        # It never opens the keyboard itself: a plugin's value fields and a synth's piano keys
+        # look the same from here, so fast playing would.
+        events_out.put(("plugin_tap", deepest_window_at(window, x, y), x, y, name))
 
 
 # ── The keyboard ──────────────────────────────────────────────────────────────
@@ -312,6 +302,33 @@ class Keyboard:
                     self.shift_button = button
 
         self.owner = ""
+        self.last_plugin = None   # (target window, x, y, name) of the last tap in a plugin window
+
+        # The ⌨ button: a small window of its own in the bottom-right corner, there while a
+        # plugin window is in use. It never takes the keyboard focus either.
+        self.button_win = tk.Toplevel(self.root)
+        self.button_win.title(BUTTON_TITLE)
+        self.button_win.overrideredirect(True)
+        self.button_win.attributes("-topmost", True)
+        tk.Button(
+            self.button_win,
+            text="⌨",
+            font=("DejaVu Sans", 20, "bold"),
+            takefocus=0,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            bg="#2e6bd6",
+            fg="#ffffff",
+            activebackground="#4a86f0",
+            activeforeground="#ffffff",
+            command=self.toggle_from_button,
+        ).pack(fill="both", expand=True)
+        bw, bh = BUTTON_SIZE
+        self.button_win.geometry(f"{bw}x{bh}+{self.width - bw - 6}+{self.screen_h - bh - 6}")
+        self.button_win.withdraw()
+        self.button_shown = False
+
         self.root.withdraw()
         self.visible = False
         self.root.after(50, self.poll)
@@ -375,6 +392,8 @@ class Keyboard:
         plugin's state."""
         window = top_level_window(self.target) or named_window(self.target)
         self.hide("⌂")
+        self.last_plugin = None
+        self.show_button(False)
         if not window:
             log("⌂: no plugin window found")
             return
@@ -416,30 +435,54 @@ class Keyboard:
         self.visible = False
         self.root.withdraw()
 
+    def toggle_from_button(self):
+        """⌨: open the keyboard for the plugin window last tapped (or close it again)."""
+        if self.visible:
+            self.hide("⌨")
+            return
+        if not self.last_plugin:
+            log("⌨: no plugin window tapped yet")
+            return
+        target, x, y, name = self.last_plugin
+        self.owner = name
+        self.show(target, x, y, f"⌨ for '{name}' (last tap at {x},{y})")
+
+    def show_button(self, on):
+        if on and not self.button_shown:
+            self.button_win.deiconify()
+            self.button_win.lift()
+        elif not on and self.button_shown:
+            self.button_win.withdraw()
+        self.button_shown = on
+
+    @staticmethod
+    def window_gone(window):
+        try:
+            info = subprocess.run(["xwininfo", "-id", window], capture_output=True, text=True, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return info.returncode != 0 or "IsUnMapped" in info.stdout or "IsUnviewable" in info.stdout
+
     def watch_target(self):
-        """Hides the keyboard once the plugin window it types into is gone (closed, removed)."""
-        if self.visible and self.target:
-            try:
-                info = subprocess.run(
-                    ["xwininfo", "-id", self.target], capture_output=True, text=True, timeout=2
-                )
-                gone = info.returncode != 0 or "IsUnMapped" in info.stdout or "IsUnviewable" in info.stdout
-            except (OSError, subprocess.SubprocessError):
-                gone = False
-            if gone:
-                self.hide("plugin window closed")
+        """Hides the keyboard and the ⌨ button once the plugin window is gone (closed, removed)."""
+        if self.last_plugin and self.window_gone(self.last_plugin[0]):
+            self.last_plugin = None
+            self.show_button(False)
+            self.hide("plugin window closed")
+        elif self.visible and self.target and self.window_gone(self.target):
+            self.hide("plugin window closed")
         self.root.after(1000, self.watch_target)
 
     def poll(self):
         try:
             while True:
                 event = self.events.get_nowait()
-                if event[0] == "show":
-                    self.show(event[1], event[2], event[3], event[5])
-                    self.owner = event[4]
-                elif event[0] == "tap":
-                    if self.visible and event[1] != self.owner:
-                        self.hide(f"tap in '{event[1]}'")
+                if event[0] == "plugin_tap":
+                    _, target, x, y, name = event
+                    if self.visible and name != self.owner:
+                        self.hide(f"tap in '{name}'")
+                    self.last_plugin = (target, x, y, name)
+                    self.show_button(True)
                 else:
                     self.hide(event[1])
         except queue.Empty:

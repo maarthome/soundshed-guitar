@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **Plugin keyboard opens with a ⌨ button (my_gui)**: tapping in a plugin window no longer opens the plugin keyboard, so playing a synth's on-screen piano fast cannot pop it up. Once a plugin window has been tapped, a ⌨ button appears in the bottom-right corner of the screen: tap the plugin's value field, then ⌨. It disappears with the plugin window.
 * **Chain taps and long press (my_gui)**: a single tap on an effect box in the chain only selects it; a double tap opens its edit screen and, for a hosted plugin, the plugin's own window. Holding a finger still for 1.5 s opens the right-click menu (MIDI Learn on knobs), now also on the Pi, whose web view reports touches as mouse events.
 * **On-screen keyboard only on a double tap on a field (my_gui)**: the keyboard opens only when you double-tap a text field (a search, a name) or a knob's value; a single tap, a tap anywhere else, or a field taking focus no longer opens it. A tap outside the field closes it.
 * **Layout designer side by side on a wide, low screen (my_gui)**: on a compact screen wider than it is tall (the Pi's 800x480), Layers and Properties sit in a scrollable column on the left and the canvas on the right, so everything can be reached. Before, they were stacked under the canvas and the bottom was cut off.

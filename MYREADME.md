@@ -40,8 +40,8 @@ The full list of my changes is in `CHANGELOG.md` under **Unreleased**: every ent
 - **ccache** is used when installed, so rebuilds after a merge are much faster.
   `GUITARFX_NO_CCACHE=1` turns it off.
 - **Kiosk screen keyboard for plugin windows.** Every hosted plugin (LV2, VST3, CLAP) draws its
-  own window, which the app's keyboard cannot reach. Double-tap in a plugin window (where you
-  edit a value) and a simple keyboard appears: numbers, letters, Backspace, Clear, Tab, Esc and
+  own window, which the app's keyboard cannot reach. Tap the value field in a plugin window, then the
+  ⌨ button in the bottom-right corner, and a simple keyboard appears: numbers, letters, Backspace, Clear, Tab, Esc and
   Enter. Enter, Esc or a tap back in Soundshed hides it. This is `tools/pi-kiosk/plugin-keyboard.py`, started by the kiosk; its log is
   `~/.cache/soundshed-plugin-keyboard.log`.
 
