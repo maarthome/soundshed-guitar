@@ -265,3 +265,14 @@
 #equipment-tab-appearance .effect-colors-chip[aria-checked="true"] {
   box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--text-primary);
 }
+
+/* my_gui: a long press on a chain box or on an effect panel's title bar opens the MIDI Learn
+   menu; it must not select the effect's name as text on the way. */
+.signal-node,
+.signal-node *,
+.default-effect-shell-header,
+.default-effect-shell-header * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}

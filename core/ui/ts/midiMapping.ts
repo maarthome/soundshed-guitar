@@ -106,14 +106,22 @@ export function bypassTargetLabel(effectLabel: string, paramId: string): string 
 /**
  * An effect's on/off button — the bypass button on its tile in the signal chain, or the
  * switch in its panel — drives `node.<type>.enabled`, so a footswitch's 127 turns it on. So
- * does the tile itself (my_gui), long-pressed on the main screen.
+ * does the tile itself (my_gui), long-pressed on the main screen, and the title bar of the
+ * effect's edit panel.
  */
 function resolveNodeBypass(element: Element, context: MidiLearnTargetContext): MidiLearnTarget | null {
   const button = element.closest<HTMLElement>(".signal-node-bypass, .node-bypass-btn[data-node-id]");
   // my_gui: a long press anywhere on an effect's box in the chain learns its on/off too, unless
   // it is on a parameter control drawn inside the box.
   const box = button ? null : findNodeParamControl(element) ? null : element.closest<HTMLElement>(".signal-node[data-node-id]");
-  const nodeId = button?.dataset.nodeId ?? button?.closest<HTMLElement>(".signal-node[data-node-id]")?.dataset.nodeId ?? box?.dataset.nodeId;
+  // my_gui: so does a long press on the title bar of an effect's edit panel (its name, LED and
+  // the space around them): the panel's own on/off switch names the node.
+  const panelHeader = button || box || element.closest("button, input, select") ? null : element.closest(".default-effect-shell-header");
+  const panelSwitch = panelHeader?.querySelector<HTMLElement>(".node-bypass-btn[data-node-id]");
+  const nodeId = button?.dataset.nodeId
+    ?? button?.closest<HTMLElement>(".signal-node[data-node-id]")?.dataset.nodeId
+    ?? box?.dataset.nodeId
+    ?? panelSwitch?.dataset.nodeId;
   if (!nodeId) {
     return null;
   }
