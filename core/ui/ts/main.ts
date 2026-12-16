@@ -3,6 +3,7 @@ import "./legacyWebKit.js";
 import { initializeControls, initializeAmpCabPowerControls, refreshEqModalVisualization } from "./controls.js";
 import { initializeInputModeControls } from "./inputMode.js";
 import { initOnScreenKeyboard, setOnScreenKeyboardHomeHandler } from "./onScreenKeyboard.js";
+import { initializeTouchTooltips } from "./touchTooltips.js";
 import { initializeOutputStatusReadout } from "./outputStatus.js";
 import {
   initializePresetControls,
@@ -256,6 +257,7 @@ async function bootstrap(): Promise<void> {
   initializeInputModeControls();
   initOnScreenKeyboard();
   setOnScreenKeyboardHomeHandler(showChainView);
+  initializeTouchTooltips();
   initializeOutputStatusReadout();
   initializeAmpCabPowerControls();
   initializePresetControls();
