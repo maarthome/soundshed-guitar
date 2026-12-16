@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **MIDI Learn on the Plugin Host's knobs and on selector switches (my_gui)**: a long press on the Mix, Input or Output knob in a hosted plugin's edit panel now opens the MIDI Learn menu, as it does for the built-in effects. A long press on a selector switch (a drop-down choice such as a mode) in any effect panel does too.
 * **MIDI Learn for on/off from an effect's edit panel (my_gui)**: a long press on the title bar of an effect's edit panel (its name, LED and the space around them) opens the same on/off MIDI Learn menu as its box in the chain. Effect names in the chain and in that title bar are no longer selected as text by a long press.
 * **✕ on the MIDI Learn menu (my_gui)**: the MIDI Learn menu has a ✕ in its title bar, and a tap outside it closes it on the Pi too (it only listened for pointer events, which the Pi's web view does not send, so the menu could not be closed).
 * **MIDI Learn for an effect's on/off from the chain (my_gui)**: a long press (1.5 s) anywhere on an effect's box in the signal chain on the main screen opens its MIDI Learn menu for switching that effect on and off (a footswitch), not only on its small bypass button.

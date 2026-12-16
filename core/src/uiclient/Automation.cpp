@@ -34,10 +34,11 @@ struct RoutingNode
 
 const RoutingNode kRoutingNodes[] = {{"input", "Input"}, {"output", "Output"}};
 
-/// Effect types whose parameters belong to what a node has loaded, not to its type.
+/// Effect types whose parameters belong to what a node has loaded, not to its type. (my_gui:
+/// the Plugin Host's Mix, Input and Output are declared by its type, so they are learnable.)
 bool HasPerNodeParameters(const std::string& type)
 {
-    return type == EffectGuids::kPluginHost || type == EffectGuids::kWasmHost;
+    return type == EffectGuids::kWasmHost;
 }
 
 std::string NextNumberedSlotId(const std::vector<AutomationSlotInfo>& slots, const std::string& prefix)

@@ -244,7 +244,8 @@ describe("resolveMidiLearnTarget", () => {
     `;
     expect(resolveAt("#missing-node")).toBeNull();
     expect(resolveAt("#undeclared")).toBeNull();
-    expect(resolveAt("#plugin")).toBeNull();
+    // my_gui: the Plugin Host's own declared knobs (Mix, Input, Output) are learnable.
+    expect(resolveAt("#plugin")?.address).toBe(`node.${EffectGuids.kPluginHost}.mix`);
     expect(resolveAt("#inline-editor")).toBeNull();
   });
 

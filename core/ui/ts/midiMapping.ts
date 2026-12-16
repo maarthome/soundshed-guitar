@@ -42,7 +42,7 @@ const GLOBAL_KNOB_ADDRESSES = new Map<string, string>([
   ["output", "global.outputTrim"],
 ]);
 
-const NODE_PARAM_CONTROL_SELECTOR = [".node-param-knob", ".node-param-toggle", ".node-param-slider", ".node-param-blend-slider"]
+const NODE_PARAM_CONTROL_SELECTOR = [".node-param-knob", ".node-param-toggle", ".node-param-slider", ".node-param-blend-slider", ".enum-picker-trigger"]
   .map((selector) => `${selector}[data-node-id][data-param-key]`)
   .join(", ");
 
@@ -50,11 +50,13 @@ const NODE_PARAM_CONTROL_SELECTOR = [".node-param-knob", ".node-param-toggle", "
 const NODE_PARAM_GROUP_SELECTOR = ".node-param-group, .node-param-blend-group, .custom-layout-control";
 
 /**
- * Effect types whose parameters belong to what a node has loaded — a plugin, a WASM
- * module — rather than to the type. A `node.*` address names only the type, so it
- * cannot say which of those parameters it means.
+ * Effect types whose parameters belong to what a node has loaded — a WASM module —
+ * rather than to the type. A `node.*` address names only the type, so it cannot say
+ * which of those parameters it means. (my_gui: the Plugin Host is not one: the knobs
+ * on its panel, Mix, Input and Output, are declared by the type, so they learn like any
+ * other effect's; the hosted plugin's own controls live in its own window.)
  */
-const PER_NODE_PARAMETER_TYPES = new Set<string>([EffectGuids.kPluginHost, EffectGuids.kWasmHost]);
+const PER_NODE_PARAMETER_TYPES = new Set<string>([EffectGuids.kWasmHost]);
 
 const TEXT_ENTRY_SELECTOR = "input:not([type='checkbox']):not([type='range']), textarea, select, [contenteditable=''], [contenteditable='true']";
 
