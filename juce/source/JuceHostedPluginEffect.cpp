@@ -1102,6 +1102,61 @@ namespace
 constexpr int kHostedParamLongPressMs = 1500;
 constexpr const char* kHostedParamPrefix = "hp:";
 
+/// my_gui: a short message over the hosted plugin's window, near where it was touched (MIDI
+/// Learn: "listening", "mapped"). A desktop window of its own, so a plugin's native view can
+/// not cover it; it ignores touches and goes away by itself.
+class HostedPluginToast final : public juce::Component, private juce::Timer
+{
+  public:
+    HostedPluginToast(const juce::String& text, int lifetimeMs) : mText(text)
+    {
+        setAlwaysOnTop(true);
+        setInterceptsMouseClicks(false, false);
+        const int width = juce::jlimit(200, 440, mText.length() * 9 + 40);
+        juce::Rectangle<int> area(0, 0, 800, 480);
+
+        if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        {
+            area = display->userBounds.toNearestInt();
+        }
+
+        const auto mouse = juce::Desktop::getMousePosition();
+        auto bounds = juce::Rectangle<int>(mouse.x - width / 2, mouse.y - 70, width, 44);
+        setBounds(bounds.constrainedWithin(area));
+        addToDesktop(juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresMouseClicks);
+        setVisible(true);
+        toFront(false);
+        startTimer(lifetimeMs);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.setColour(juce::Colour(0xee202428));
+        g.fillRoundedRectangle(getLocalBounds().toFloat(), 8.0f);
+        g.setColour(juce::Colour(0xff4fc3f7));
+        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 8.0f, 1.0f);
+        g.setColour(juce::Colours::white);
+        g.setFont(17.0f);
+        g.drawFittedText(mText, getLocalBounds().reduced(12, 4), juce::Justification::centred, 2);
+    }
+
+  private:
+    void timerCallback() override
+    {
+        delete this;
+    }
+
+    juce::String mText;
+};
+
+juce::Component::SafePointer<HostedPluginToast> sHostedPluginToast;
+
+void ShowHostedPluginToast(const juce::String& text, int lifetimeMs)
+{
+    delete sHostedPluginToast.getComponent();
+    sHostedPluginToast = new HostedPluginToast(text, lifetimeMs);
+}
+
 /// The plugin parameter index an "hp:<index>" key names, or -1.
 int HostedParamIndex(const std::string& key)
 {
@@ -1266,6 +1321,13 @@ void JuceHostedPluginEffect::SetConfig(const std::string& key, const std::string
                                 ", prepared=" + std::string{mPrepared ? "true" : "false"} +
                                 ", pluginLoaded=" + std::string{mPlugin ? "true" : "false"});
         ApplyPendingPluginState();
+        return;
+    }
+
+    if (key == "hostedParamLearnStatus")
+    {
+        // my_gui: the controller reports a MIDI Learn on one of this plugin's controls.
+        juce::MessageManager::callAsync([text = juce::String(value)]() { ShowHostedPluginToast(text, 3500); });
         return;
     }
 
@@ -2920,7 +2982,34 @@ void JuceHostedPluginEffect::WatchHostedParamLongPress(int parameterIndex)
             }
 
             held->serial.fetch_add(1, std::memory_order_acq_rel);
-            callback("hostedParamLongPress", std::to_string(parameterIndex) + "\n" + name);
+
+            // The menu opens over the plugin's window, which stays open: the next control can
+            // be learned straight after. Its header sits under the finger, so lifting it picks
+            // nothing.
+            const auto mouse = juce::Desktop::getMousePosition();
+            juce::PopupMenu menu;
+            menu.addSectionHeader(juce::String(name).isEmpty() ? juce::String("Control ") + juce::String(parameterIndex)
+                                                               : juce::String(name));
+            menu.addItem(1, "MIDI Learn for this preset...");
+            menu.addItem(2, "Clear MIDI mapping");
+            menu.addSeparator();
+            menu.addItem(3, "Cancel");
+            const auto payload = std::to_string(parameterIndex) + "\n" + name;
+            menu.showMenuAsync(juce::PopupMenu::Options()
+                                   .withTargetScreenArea(juce::Rectangle<int>(mouse.x, mouse.y, 1, 1))
+                                   .withStandardItemHeight(40)
+                                   .withMinimumWidth(240),
+                               [callback, payload](int choice) {
+                                   if (choice == 1)
+                                   {
+                                       callback("hostedParamMidiLearn", "learn\n" + payload);
+                                       ShowHostedPluginToast("Move a MIDI knob, slider or pedal...", 10000);
+                                   }
+                                   else if (choice == 2)
+                                   {
+                                       callback("hostedParamMidiLearn", "clear\n" + payload);
+                                   }
+                               });
         });
 }
 

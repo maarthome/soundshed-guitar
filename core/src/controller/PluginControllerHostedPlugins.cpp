@@ -276,29 +276,58 @@ void PluginController::HandleRuntimeNodeConfigChanged(const std::string& presetI
         return;
     }
 
-    // my_gui: a control held still in a hosted plugin's own window asks for MIDI Learn on it.
-    // The UI shows its menu; the plugin's window closes so that menu can be seen.
-    if (key == "hostedParamLongPress")
+    // my_gui: MIDI Learn on a hosted plugin's own control, picked from the menu its window shows
+    // on a long press: "learn|clear\n<index>\n<name>". A per-preset mapping on this node.
+    if (key == "hostedParamMidiLearn")
     {
-        const auto newline = value.find('\n');
-        const std::string index = value.substr(0, newline);
-        const std::string name = newline == std::string::npos ? std::string{} : value.substr(newline + 1);
+        const auto first = value.find('\n');
+        const auto second = first == std::string::npos ? std::string::npos : value.find('\n', first + 1);
+
+        if (second == std::string::npos)
+        {
+            return;
+        }
+
+        const std::string action = value.substr(0, first);
+        const std::string index = value.substr(first + 1, second - first - 1);
+        std::string name = value.substr(second + 1);
 
         if (index.empty() || index.find_first_not_of("0123456789") != std::string::npos)
         {
             return;
         }
 
-        AppendSessionLog("[Automation] long press on hosted plugin control " + index + " (" + name + ") of node " +
-                         nodeId);
-        SendMessageToUI(nlohmann::json{{"type", "hostedPluginParamLongPress"},
+        if (name.empty())
+        {
+            name = "Control " + index;
+        }
+
+        const auto* node = mActivePreset ? mActivePreset->graph.FindNode(nodeId) : nullptr;
+        std::string pluginName = node ? node->title : std::string{};
+
+        if (pluginName.empty())
+        {
+            if (auto* processor = mPresetMixer.GetNodeProcessor(presetId, nodeId))
+            {
+                pluginName = processor->GetConfig("pluginName");
+            }
+        }
+
+        if (pluginName.empty())
+        {
+            pluginName = "Plugin";
+        }
+
+        const std::string address = std::string("node.") + EffectGuids::kPluginHost + ".hp:" + index;
+        AppendSessionLog("[Automation] MIDI " + action + " on hosted plugin control " + index + " (" + name +
+                         ") of node " + nodeId);
+        HandleUIMessage(nlohmann::json{{"type", action == "clear" ? "clearControlMidiLearn" : "armControlMidiLearn"},
+                                       {"address", address},
+                                       {"scope", "preset"},
                                        {"presetId", presetId},
                                        {"nodeId", nodeId},
-                                       {"paramKey", "hp:" + index},
-                                       {"paramName", name}}
+                                       {"label", pluginName + ": " + name}}
                             .dump());
-        HandleUpdateSignalPathNodeConfigRequest(
-            nlohmann::json{{"nodeId", nodeId}, {"key", "showPluginEditor"}, {"value", "0"}, {"persist", false}});
         return;
     }
 

@@ -24,11 +24,6 @@ export interface MidiLearnTarget {
   nodeId?: string;
   /** The label for a per-preset mapping, which drives this node: it names the node. */
   nodeLabel?: string;
-  /**
-   * my_gui: only a per-preset mapping makes sense, as for a hosted plugin's own control
-   * ("hp:<index>"): which control an index is depends on the plugin a node has loaded.
-   */
-  nodeOnly?: boolean;
 }
 
 export interface MidiLearnTargetContext {

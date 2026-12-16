@@ -42,7 +42,6 @@ import {
 } from "./midiMapping.js";
 import type { MidiLearnTarget } from "./midiMapping.js";
 import { showNotification } from "./notifications.js";
-import { EffectGuids } from "./effectGuids.js";
 import { EffectTypeRegistry } from "./presetV2.js";
 import { getNodeDisplayName } from "./signalPath/nodeLabels.js";
 import { getActivePresetForRender, uiState } from "./state.js";
@@ -113,34 +112,6 @@ function handleContextMenu(event: MouseEvent): void {
 }
 
 /**
- * my_gui: a control held still in a hosted plugin's own window (the engine sends
- * `hostedPluginParamLongPress` and closes that window): MIDI Learn for that control, in
- * the middle of the screen, for this preset's node.
- */
-export function onHostedPluginParamLongPress(payload: unknown): void {
-  const message = payload as { nodeId?: unknown; paramKey?: unknown; paramName?: unknown };
-  if (typeof message.nodeId !== "string" || typeof message.paramKey !== "string" || !/^hp:\d+$/.test(message.paramKey)) {
-    return;
-  }
-  if (!uiState.automation?.registry.length) {
-    showNotification("MIDI Learn unavailable", "the engine has not sent its automation slots yet");
-    return;
-  }
-  const node = findPlayingNode(message.nodeId);
-  const paramName = typeof message.paramName === "string" && message.paramName.trim() ? message.paramName.trim() : message.paramKey;
-  const nodeName = node ? getNodeDisplayName(node) : "Plugin";
-  const label = `${nodeName}: ${paramName}`;
-  closeMenu();
-  openMenu({
-    address: `node.${EffectGuids.kPluginHost}.${message.paramKey}`,
-    label,
-    nodeId: message.nodeId,
-    nodeLabel: label,
-    nodeOnly: true,
-  }, Math.round(window.innerWidth / 2 - 120), Math.round(window.innerHeight / 3));
-}
-
-/**
  * The node with this id in the preset the engine is playing. A composite being edited
  * shows its inner graph instead, and a `node.*` address cannot reach those nodes.
  */
@@ -162,7 +133,7 @@ function openMenu(target: MidiLearnTarget, x: number, y: number): void {
   const slot = findSlotForAddress(slots, target.address);
   const presetId = uiState.activePresetId || null;
   const presetSlot = presetId ? findPresetSlotForAddress(slots, presetId, target.address, target.nodeId) : undefined;
-  const allItems = buildMidiLearnMenuItems({
+  const items = buildMidiLearnMenuItems({
     address: target.address,
     slot,
     presetSlot,
@@ -173,9 +144,6 @@ function openMenu(target: MidiLearnTarget, x: number, y: number): void {
     presetSlotCount: presetId ? countPresetSlots(slots, presetId) : 0,
     maxPresetSlots: getMaxPresetSlots(),
   });
-  const items = target.nodeOnly
-    ? allItems.filter((item) => item.action !== "learn" && item.action !== "learnToggle" && (item.action !== "clear" || presetSlot?.midiMap))
-    : allItems;
 
   const menu = document.createElement("div");
   menu.className = "midi-learn-menu";

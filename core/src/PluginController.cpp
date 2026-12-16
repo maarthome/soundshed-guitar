@@ -903,6 +903,31 @@ void PluginController::OnIdle()
                     mAutomationSlots.SetCustomSlot(slotId, label, address, nodeSelector, *captured, keyMaps);
                 }
 
+                // my_gui: a hosted plugin's own control was learned from its window's menu; say
+                // so over that window, which hides the app's own notification.
+                if (address && address->find(".hp:") != std::string::npos && nodeSelector &&
+                    nodeSelector->rfind("id:", 0) == 0 && !presetId.empty())
+                {
+                    if (auto* processor = mPresetMixer.GetNodeProcessor(presetId, nodeSelector->substr(3)))
+                    {
+                        const auto type = captured->eventType;
+                        std::string what = std::string(type == MidiControlMap::EventType::CC       ? "CC "
+                                                       : type == MidiControlMap::EventType::NoteOn ||
+                                                                 type == MidiControlMap::EventType::NoteOff
+                                                           ? "note "
+                                                           : "program ") +
+                                           std::to_string(captured->controller);
+
+                        if (captured->channel >= 0)
+                        {
+                            what += " ch " + std::to_string(captured->channel + 1);
+                        }
+
+                        processor->SetConfig("hostedParamLearnStatus",
+                                             "Mapped " + what + " to " + (label ? *label : std::string{}));
+                    }
+                }
+
                 captureMsg["type"] = "midiLearnCapture";
                 captureMsg["slotId"] = slotId;
                 captureMsg["eventType"] = static_cast<int>(captured->eventType);
