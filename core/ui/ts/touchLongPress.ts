@@ -13,6 +13,7 @@
  */
 
 import { POINTER_DRAG_THRESHOLD_PX, cancelPointerDrag, swallowNextClick } from "./pointerDrag.js";
+import { logUiDiagnostic } from "./touchTap.js";
 
 /** How long a touch has to stay put to count as a long press (my_gui: 1.5 s). */
 export const LONG_PRESS_MS = 1500;
@@ -66,6 +67,8 @@ function fireLongPress(): void {
   });
   raisedHere.add(menuEvent);
   current.opened = !target.dispatchEvent(menuEvent);
+  const cls = typeof (target as HTMLElement).className === "string" ? (target as HTMLElement).className.split(" ")[0] : "";
+  logUiDiagnostic(`long press: on ${target.tagName.toLowerCase()}${cls ? "." + cls : ""}, menu ${current.opened ? "opened" : "not handled here"}`);
   if (current.opened) {
     // The menu has the gesture now: the item under the finger must not start a drag,
     // nor take the click that lifting it may still produce.
@@ -94,6 +97,9 @@ function onPointerDown(event: PointerEvent): void {
 /** When the last pointerdown came: a mousedown just after it is its twin, already handled. */
 let lastPointerDownAt = 0;
 const MOUSE_PRESS_ID = -1;
+/** A finger held on the Pi's screen still drifts a few pixels, reported as mouse moves; more
+ *  room than a drag's threshold, so a held finger does count as a long press. */
+const MOUSE_LONG_PRESS_TOLERANCE_PX = 16;
 
 /** my_gui: the Pi's WebKitGTK sends a touch as mouse events only, with no pointer events, so a
  *  left-button press held still counts as a long press too. */
@@ -115,7 +121,9 @@ function onMouseDown(event: MouseEvent): void {
 
 function onMouseMove(event: MouseEvent): void {
   if (!press || press.fired || press.pointerId !== MOUSE_PRESS_ID) return;
-  if (Math.hypot(event.clientX - press.startX, event.clientY - press.startY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
+  const moved = Math.hypot(event.clientX - press.startX, event.clientY - press.startY);
+  if (moved > MOUSE_LONG_PRESS_TOLERANCE_PX) {
+    logUiDiagnostic(`long press: given up, moved ${Math.round(moved)}px`);
     clearPress();
   }
 }
