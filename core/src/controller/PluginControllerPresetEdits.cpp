@@ -589,6 +589,13 @@ void PluginController::FoldAutomationNodeChanges()
             if (change.nodeId)
             {
                 const auto& key = change.binding->paramId;
+
+                // my_gui: a hosted plugin's own control ("hp:<index>") lives in the plugin's
+                // state, which the plugin host captures; it is not a node parameter.
+                if (key.rfind("hp:", 0) == 0)
+                {
+                    continue;
+                }
                 forEachGraph([&](SignalGraph& graph, SignalGraph* baselineGraph) {
                     auto* node = graph.FindNode(*change.nodeId);
 

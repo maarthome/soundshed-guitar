@@ -1594,6 +1594,7 @@ To keep WebView, Nano Q, and Rust Rune thin and prevent business-logic drift, sh
 | `resourceGroupDeleted` | Engine → UI | Reports `{ deletedCount, skippedInUseCount, skippedNames[] }`. |
 | `armControlMidiLearn` | UI → Engine | Resolves/creates global or per-preset automation slot, enforces slot limits, and arms MIDI learn. |
 | `midiLearnArmed` | Engine → UI | Confirms `{ slotId, address, scope }` armed for MIDI learn. |
+| `hostedPluginParamLongPress` | Engine → UI | A control held still for 1.5 s in a hosted plugin's own window: `{ presetId, nodeId, paramKey: "hp:<index>", paramName }`. The UI opens MIDI Learn for `node.<pluginHost>.hp:<index>` on that node (per preset only); the engine closes the plugin's window. |
 | `clearControlMidiLearn` | UI → Engine | Clears a control's MIDI mapping and removes empty per-preset slots. |
 | `practiceProjectAction` | UI → Engine | Unified Practice Tool CRUD (`save`, `recall`, `delete`, `addLink`, `removeLink`, `jumpBack`, `resetEq`). |
 | `scaleGuideProgressionAction` | UI → Engine | Saves or deletes custom user progressions under `scaleGuide.progressions`. |

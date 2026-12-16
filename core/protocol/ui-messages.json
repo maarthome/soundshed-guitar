@@ -316,6 +316,7 @@
     "generatedCustomEffectBundleExportSaved",
     "globalChain",
     "hostedPluginResourceLoadCompleted",
+    "hostedPluginParamLongPress",
     "hostedPluginResourceLoadFailed",
     "inputLevelling",
     "inputLevellingSaved",

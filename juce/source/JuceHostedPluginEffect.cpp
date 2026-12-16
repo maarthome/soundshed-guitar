@@ -1057,6 +1057,8 @@ void JuceHostedPluginEffect::Process(float** inputs, float** outputs, int numSam
         return;
     }
 
+    ApplyPendingHostedParams();
+
     // The work buffer must cover every channel of the plugin's bus layout.
     // Hosts (e.g. JUCE's LV2 wrapper) connect any port beyond the buffer's
     // channel count to nullptr, which multi-bus plugins will read/write.
@@ -1095,8 +1097,95 @@ void JuceHostedPluginEffect::FillMidiFromNotes(std::span<const NoteBlock* const>
     }
 }
 
+namespace
+{
+constexpr int kHostedParamLongPressMs = 1500;
+constexpr const char* kHostedParamPrefix = "hp:";
+
+/// The plugin parameter index an "hp:<index>" key names, or -1.
+int HostedParamIndex(const std::string& key)
+{
+    if (key.rfind(kHostedParamPrefix, 0) != 0 || key.size() <= 3 || key.size() > 9)
+    {
+        return -1;
+    }
+
+    int index = 0;
+
+    for (std::size_t i = 3; i < key.size(); ++i)
+    {
+        if (key[i] < '0' || key[i] > '9')
+        {
+            return -1;
+        }
+
+        index = index * 10 + (key[i] - '0');
+    }
+
+    return index;
+}
+} // namespace
+
+void JuceHostedPluginEffect::ApplyPendingHostedParams()
+{
+    // Called from Process with the process lock held and mPlugin loaded.
+    const auto& parameters = mPlugin->getParameters();
+
+    for (auto& pending : mPendingHostedParams)
+    {
+        const int index = pending.index.load(std::memory_order_acquire);
+
+        if (index < 0)
+        {
+            break;
+        }
+
+        if (!pending.dirty.exchange(false, std::memory_order_acq_rel))
+        {
+            continue;
+        }
+
+        if (auto* parameter = juce::isPositiveAndBelow(index, parameters.size()) ? parameters[index] : nullptr)
+        {
+            parameter->setValueNotifyingHost(pending.value.load(std::memory_order_acquire));
+        }
+    }
+}
+
 void JuceHostedPluginEffect::SetParam(const std::string& key, double value)
 {
+    if (const int hostedIndex = HostedParamIndex(key); hostedIndex >= 0)
+    {
+        // Claimed slots are never given back, so a slot holding this index stays its own.
+        for (auto& pending : mPendingHostedParams)
+        {
+            int current = pending.index.load(std::memory_order_acquire);
+
+            if (current < 0)
+            {
+                int expected = -1;
+
+                if (!pending.index.compare_exchange_strong(expected, hostedIndex, std::memory_order_acq_rel))
+                {
+                    current = expected;
+                }
+                else
+                {
+                    current = hostedIndex;
+                }
+            }
+
+            if (current == hostedIndex)
+            {
+                pending.value.store(static_cast<float>(Clamp(value, 0.0, 1.0)), std::memory_order_release);
+                pending.dirty.store(true, std::memory_order_release);
+                return;
+            }
+        }
+
+        return;
+    }
+
     if (key == "mix")
     {
         mMix = Clamp(value, 0.0, 1.0);
@@ -1113,6 +1202,19 @@ void JuceHostedPluginEffect::SetParam(const std::string& key, double value)
 
 double JuceHostedPluginEffect::GetParam(const std::string& key) const
 {
+    if (const int hostedIndex = HostedParamIndex(key); hostedIndex >= 0)
+    {
+        for (const auto& pending : mPendingHostedParams)
+        {
+            if (pending.index.load(std::memory_order_acquire) == hostedIndex)
+            {
+                return pending.value.load(std::memory_order_acquire);
+            }
+        }
+
+        return 0.0;
+    }
+
     if (key == "mix")
     {
         return mMix;
@@ -2670,6 +2772,11 @@ juce::AudioProcessorEditor* JuceHostedPluginEffect::CreateEditorScaledToScreen()
 
 bool JuceHostedPluginEffect::ClosePluginEditor()
 {
+    // my_gui: an editor closed while a control is held (a long press for MIDI Learn) never
+    // ends that gesture; a depth left above zero would block every later state capture.
+    mLongPressWatch->serial.fetch_add(1, std::memory_order_acq_rel);
+    mActiveGestureDepth.store(0, std::memory_order_release);
+
     if (!mEditorWindow)
     {
         if (sActiveHostedPluginEditorOwner == this)
@@ -2725,8 +2832,15 @@ void JuceHostedPluginEffect::SetError(const std::string& message, const std::str
     AppendHostedPluginTrace("SetError code=" + code + ": " + message);
 }
 
-void JuceHostedPluginEffect::parameterValueChanged(int, float)
+void JuceHostedPluginEffect::parameterValueChanged(int parameterIndex, float newValue)
 {
+    // my_gui: a control that moves while held is being turned, not long-pressed.
+    if (auto& watch = *mLongPressWatch; watch.index.load(std::memory_order_acquire) == parameterIndex &&
+                                        std::abs(newValue - watch.startValue.load(std::memory_order_acquire)) > 0.02f)
+    {
+        watch.moved.store(true, std::memory_order_release);
+    }
+
     if (!mPlugin || mAutoCaptureSuppressionDepth.load(std::memory_order_acquire) > 0)
     {
         return;
@@ -2741,13 +2855,16 @@ void JuceHostedPluginEffect::parameterValueChanged(int, float)
     ScheduleThrottledAutoCapture();
 }
 
-void JuceHostedPluginEffect::parameterGestureChanged(int, bool gestureIsStarting)
+void JuceHostedPluginEffect::parameterGestureChanged(int parameterIndex, bool gestureIsStarting)
 {
     if (gestureIsStarting)
     {
         mActiveGestureDepth.fetch_add(1, std::memory_order_acq_rel);
+        WatchHostedParamLongPress(parameterIndex);
         return;
     }
+
+    mLongPressWatch->serial.fetch_add(1, std::memory_order_acq_rel);
 
     // Never let the depth go negative: a plugin that ends a gesture it never began
     // would otherwise suppress every subsequent capture for the life of the instance.
@@ -2764,6 +2881,47 @@ void JuceHostedPluginEffect::parameterGestureChanged(int, bool gestureIsStarting
     }
 
     ScheduleAutoCapture(false);
+}
+
+void JuceHostedPluginEffect::WatchHostedParamLongPress(int parameterIndex)
+{
+    // The plugin's own editor begins a gesture on the message thread when a control is pressed.
+    if (!mPlugin || !juce::MessageManager::existsAndIsCurrentThread())
+    {
+        return;
+    }
+
+    const auto& parameters = mPlugin->getParameters();
+    auto* parameter =
+        juce::isPositiveAndBelow(parameterIndex, parameters.size()) ? parameters[parameterIndex] : nullptr;
+
+    if (parameter == nullptr || !parameter->isAutomatable())
+    {
+        return;
+    }
+
+    auto& watch = *mLongPressWatch;
+    const int serial = watch.serial.fetch_add(1, std::memory_order_acq_rel) + 1;
+    watch.index.store(parameterIndex, std::memory_order_release);
+    watch.startValue.store(parameter->getValue(), std::memory_order_release);
+    watch.moved.store(false, std::memory_order_release);
+
+    const std::string name = parameter->getName(64).toStdString();
+    // The callback is copied, not reached through this: the timer may outlive the effect.
+    juce::Timer::callAfterDelay(
+        kHostedParamLongPressMs, [weak = std::weak_ptr<LongPressWatch>(mLongPressWatch), serial, parameterIndex,
+                                  name, callback = mRuntimeConfigChangedCallback]() {
+            const auto held = weak.lock();
+
+            if (!held || held->serial.load(std::memory_order_acquire) != serial ||
+                held->moved.load(std::memory_order_acquire) || !callback)
+            {
+                return;
+            }
+
+            held->serial.fetch_add(1, std::memory_order_acq_rel);
+            callback("hostedParamLongPress", std::to_string(parameterIndex) + "\n" + name);
+        });
 }
 
 void JuceHostedPluginEffect::audioProcessorParameterChanged(juce::AudioProcessor* processor, int parameterIndex, float)

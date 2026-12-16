@@ -6,6 +6,7 @@
 #include "dsp/EffectProcessor.h"
 #include "dsp/NoteEvents.h"
 
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -170,6 +171,7 @@ class JuceHostedPluginEffect final : public EffectProcessor,
     void SetError(const std::string& message, const std::string& code = "unknown");
     void parameterValueChanged(int parameterIndex, float newValue) override;
     void parameterGestureChanged(int parameterIndex, bool gestureIsStarting) override;
+    void WatchHostedParamLongPress(int parameterIndex);
     void audioProcessorParameterChanged(juce::AudioProcessor* processor, int parameterIndex, float newValue) override;
     void audioProcessorChanged(juce::AudioProcessor* processor,
                                const juce::AudioProcessorListener::ChangeDetails& details) override;
@@ -213,6 +215,28 @@ class JuceHostedPluginEffect final : public EffectProcessor,
     juce::SpinLock mPluginProcessLock;
     std::unique_ptr<juce::AudioPluginInstance> mPlugin;
     std::unique_ptr<juce::DocumentWindow> mEditorWindow;
+
+    // my_gui: MIDI Learn for the hosted plugin's own controls. A control held still for
+    // kHostedParamLongPressMs in the plugin's window (a gesture with no value change) is
+    // reported through the runtime config callback as "hostedParamLongPress"; the engine
+    // drives it through SetParam("hp:<index>", 0..1), applied on the audio thread in Process.
+    struct LongPressWatch
+    {
+        std::atomic<int> serial{0};
+        std::atomic<int> index{-1};
+        std::atomic<float> startValue{0.0f};
+        std::atomic<bool> moved{false};
+    };
+    std::shared_ptr<LongPressWatch> mLongPressWatch = std::make_shared<LongPressWatch>();
+    struct PendingHostedParam
+    {
+        std::atomic<int> index{-1};
+        std::atomic<float> value{0.0f};
+        std::atomic<bool> dirty{false};
+    };
+    static constexpr std::size_t kMaxPendingHostedParams = 32;
+    std::array<PendingHostedParam, kMaxPendingHostedParams> mPendingHostedParams;
+    void ApplyPendingHostedParams();
     juce::PluginDescription mPluginDescription;
 
     std::filesystem::path mPluginPath;

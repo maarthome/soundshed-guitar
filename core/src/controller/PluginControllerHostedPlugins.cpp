@@ -276,6 +276,32 @@ void PluginController::HandleRuntimeNodeConfigChanged(const std::string& presetI
         return;
     }
 
+    // my_gui: a control held still in a hosted plugin's own window asks for MIDI Learn on it.
+    // The UI shows its menu; the plugin's window closes so that menu can be seen.
+    if (key == "hostedParamLongPress")
+    {
+        const auto newline = value.find('\n');
+        const std::string index = value.substr(0, newline);
+        const std::string name = newline == std::string::npos ? std::string{} : value.substr(newline + 1);
+
+        if (index.empty() || index.find_first_not_of("0123456789") != std::string::npos)
+        {
+            return;
+        }
+
+        AppendSessionLog("[Automation] long press on hosted plugin control " + index + " (" + name + ") of node " +
+                         nodeId);
+        SendMessageToUI(nlohmann::json{{"type", "hostedPluginParamLongPress"},
+                                       {"presetId", presetId},
+                                       {"nodeId", nodeId},
+                                       {"paramKey", "hp:" + index},
+                                       {"paramName", name}}
+                            .dump());
+        HandleUpdateSignalPathNodeConfigRequest(
+            nlohmann::json{{"nodeId", nodeId}, {"key", "showPluginEditor"}, {"value", "0"}, {"persist", false}});
+        return;
+    }
+
     // A slot that is not the editing focus has no live Preset object; its working copy is
     // the cached JSON. Dropping these updates (as this used to) meant that in a
     // multi-preset mix every hosted plugin except the focused one silently stopped
