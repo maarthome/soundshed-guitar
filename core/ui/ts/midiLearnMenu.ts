@@ -65,11 +65,14 @@ export function initializeMidiLearnMenu(): void {
   document.addEventListener("contextmenu", handleContextMenu);
   initializeTouchLongPress();
   // Capture phase, so a control that stops the event still closes the menu.
-  document.addEventListener("pointerdown", (event) => {
+  // my_gui: mousedown too, which is all the Pi's web view sends for a touch.
+  const closeOnOutsidePress = (event: Event): void => {
     if (menuElement && !menuElement.contains(event.target as Node | null)) {
       closeMenu();
     }
-  }, true);
+  };
+  document.addEventListener("pointerdown", closeOnOutsidePress, true);
+  document.addEventListener("mousedown", closeOnOutsidePress, true);
   document.addEventListener("keydown", handleKeydown);
   document.addEventListener("scroll", closeMenu, true);
   window.addEventListener("resize", closeMenu);
@@ -147,7 +150,10 @@ function openMenu(target: MidiLearnTarget, x: number, y: number): void {
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", "MIDI Learn");
   menu.innerHTML = `
-    <div class="midi-learn-menu-title">${escapeHtml(slot?.label || presetSlot?.label || target.label)}</div>
+    <div class="midi-learn-menu-header">
+      <div class="midi-learn-menu-title">${escapeHtml(slot?.label || presetSlot?.label || target.label)}</div>
+      <button class="midi-learn-menu-close" type="button" aria-label="Close" title="Close">✕</button>
+    </div>
     ${items.map((item) => `
       <button class="midi-learn-menu-item" type="button" role="menuitem" data-action="${item.action}"${item.disabled ? " disabled" : ""}>
         <span>${escapeHtml(item.label)}</span>
@@ -157,6 +163,10 @@ function openMenu(target: MidiLearnTarget, x: number, y: number): void {
   `;
 
   menu.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest(".midi-learn-menu-close")) {
+      closeMenu();
+      return;
+    }
     const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".midi-learn-menu-item") : null;
     if (!button || button.disabled) {
       return;

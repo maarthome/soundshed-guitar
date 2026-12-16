@@ -481,6 +481,36 @@
   font-size: 12px;
 }
 
+/* my_gui: the title with a ✕ that closes the menu (a touch screen has no Escape). */
+.midi-learn-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.midi-learn-menu-header .midi-learn-menu-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.midi-learn-menu-close {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--modal-text-muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.midi-learn-menu-close:hover,
+.midi-learn-menu-close:active {
+  background: var(--color-accent);
+  color: var(--text-primary);
+}
+
 .midi-learn-menu-title {
   padding: 4px 8px 6px;
   font-size: 11px;

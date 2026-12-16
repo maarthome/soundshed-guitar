@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+* **✕ on the MIDI Learn menu (my_gui)**: the MIDI Learn menu has a ✕ in its title bar, and a tap outside it closes it on the Pi too (it only listened for pointer events, which the Pi's web view does not send, so the menu could not be closed).
 * **MIDI Learn for an effect's on/off from the chain (my_gui)**: a long press (1.5 s) anywhere on an effect's box in the signal chain on the main screen opens its MIDI Learn menu for switching that effect on and off (a footswitch), not only on its small bypass button.
 * **Plugin keyboard opens with a ⌨ button (my_gui)**: tapping in a plugin window no longer opens the plugin keyboard, so playing a synth's on-screen piano fast cannot pop it up. Once a plugin window has been tapped, a ⌨ button appears in the bottom-right corner of the screen: tap the plugin's value field, then ⌨. It disappears with the plugin window.
 * **Chain taps and long press (my_gui)**: a single tap on an effect box in the chain only selects it; a double tap opens its edit screen and, for a hosted plugin, the plugin's own window. Holding a finger still for 1.5 s opens the right-click menu (MIDI Learn on knobs), now also on the Pi, whose web view reports touches as mouse events; a held finger may drift up to 16 px.
