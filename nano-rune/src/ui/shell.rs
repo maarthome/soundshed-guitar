@@ -9,6 +9,7 @@ use rune::{Color, Cursor, Cx, El, HelpLook, ScrollSpec, col, el, row, spacer, te
 use serde_json::json;
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
+    s.live_levels.begin_view();
     let theme = s.theme();
     cx.zoom(s.client.zoom);
     cx.web_focus();
@@ -29,6 +30,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     );
     let wide = s.is_wide();
     let split = s.is_split();
+    let portrait = s.is_portrait_stack();
 
     let stage_content = build_page_content(s, &theme, wide, split);
 
@@ -46,6 +48,24 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             c = c.child(hairline()).child(tools_modals::build_looper_strip(s, &theme));
         }
         c.child(hairline()).child(footer::build_wide_footer(s, &theme))
+    } else if portrait {
+        // Portrait `stack` compact layout (`compactMode.ts`): horizontal nav + top bar + compact-stage-tabs
+        let hairline = || el().w_full().h(1.0).fill(set_alpha(theme.text(), 0.08));
+        let mut c = col()
+            .w_full()
+            .h_full()
+            .child(build_portrait_nav_bar(s, &theme))
+            .child(hairline())
+            .child(control_bar::build_compact_top_bar(s, &theme))
+            .child(hairline());
+        if !split && matches!(s.page, Page::Chain | Page::Effect | Page::Setlist) {
+            c = c.child(build_compact_stage_tabs(s, &theme)).child(hairline());
+        }
+        c = c.child(stage_content);
+        if s.looper_strip_open {
+            c = c.child(hairline()).child(tools_modals::build_looper_strip(s, &theme));
+        }
+        c.child(hairline()).child(footer::build_compact_footer(s, &theme))
     } else {
         let hairline = || el().w_full().h(1.0).fill(set_alpha(theme.text(), 0.08));
         let vline = || el().w(1.0).h_full().fill(set_alpha(theme.text(), 0.08));
@@ -67,6 +87,18 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .child(vline())
             .child(right_col)
     };
+
+    // Keep the frame clear of the iOS status bar, home indicator and rounded corners (zero on the
+    // desktop); the root's background still runs to the screen edges.
+    let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
+    let frame = el()
+        .w_full()
+        .h_full()
+        .pt(safe_top)
+        .pr(safe_right)
+        .pb(safe_bottom)
+        .pl(safe_left)
+        .child(frame);
 
     let mut root = el()
         .key("root")
@@ -148,6 +180,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if s.effect_picker.is_some() {
         root = root.child(chain::build_effect_picker_overlay(s, &theme));
     }
+    if s.backing_player_open {
+        root = root.child(jam::build_youtube_player_overlay(s, &theme));
+    }
     if s.dragging_library.is_some() {
         root = root.child(tones::build_library_drop_strip(s, &theme));
     }
@@ -180,6 +215,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if s.ts_publish_modal_open {
         root = root.child(tones::build_ts_publish_modal_overlay(s, &theme));
+    }
+    if s.ts_pack_modal_open {
+        root = root.child(tones::build_ts_pack_modal_overlay(s, &theme));
+    }
+    if s.ts_profile_modal_open {
+        root = root.child(tones::build_ts_profile_modal_overlay(s, &theme));
     }
     if s.client.ext.community_pack_detail.is_some() {
         root = root.child(tones::build_ts_pack_detail_modal_overlay(s, &theme));
@@ -283,36 +324,52 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         );
     }
 
-    // Toast notification banner (auto-dismisses after 4s, positioned clear of footer & looper strip)
+    // Toast notification banner (centered bottom, wrapped, safe-area aware, matching WebView `notification-area.html`)
     if let Some(msg) = &s.client.toast {
         let bottom_offset = if s.looper_strip_open {
             if s.looper_layers_open { 240.0 } else { 118.0 }
         } else {
             72.0
-        };
+        } + safe_bottom;
+        let max_toast_w = (s.viewport[0] - safe_left - safe_right - 32.0).clamp(220.0, 520.0);
+        let toast_box = row()
+            .key("toast")
+            .role("status")
+            .max_w(max_toast_w)
+            .px(14.0)
+            .py(8.0)
+            .gap(10.0)
+            .center_y()
+            .radius(8.0)
+            .fill(theme.modal_bg_raised())
+            .border(1.0, theme.accent())
+            .shadow(4.0, 14.0, argb(0x66000000))
+            .child(
+                text(msg.as_str())
+                    .font(theme.ui_font(12.0, 500.0))
+                    .color(theme.modal_text())
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                el().size(18.0, 18.0)
+                    .role("button")
+                    .focusable(true)
+                    .label("Dismiss notification")
+                    .center()
+                    .cursor(Cursor::Pointer)
+                    .on_press(|s: &mut AppState| {
+                        s.client.toast = None;
+                        s.client.toast_at = None;
+                    })
+                    .child(icon_el(&s.assets, "ui-close", 12.0, theme.modal_text_muted())),
+            );
         root = root.child(
             row()
-                .key("toast")
-                .absolute(16.0, (s.viewport[1] - bottom_offset).max(48.0))
-                .px(14.0)
-                .py(8.0)
-                .gap(10.0)
-                .center_y()
-                .radius(8.0)
-                .fill(theme.modal_bg_raised())
-                .border(1.0, theme.accent())
-                .shadow(4.0, 14.0, argb(0x66000000))
-                .child(text(msg.as_str()).font(theme.ui_font(12.0, 500.0)).color(theme.modal_text()))
-                .child(
-                    el().size(18.0, 18.0)
-                        .center()
-                        .cursor(Cursor::Pointer)
-                        .on_press(|s: &mut AppState| {
-                            s.client.toast = None;
-                            s.client.toast_at = None;
-                        })
-                        .child(icon_el(&s.assets, "ui-close", 12.0, theme.modal_text_muted())),
-                ),
+                .pin(Some(safe_left), None, Some(safe_right), Some(bottom_offset.max(48.0)))
+                .justify_center()
+                .child(toast_box),
         );
     }
 
@@ -324,7 +381,14 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
     let play_active = matches!(s.page, Page::Chain | Page::Effect | Page::Setlist);
 
     let tab = |label: &'static str, active: bool, target: Page| {
-        let ink = if active { theme.accent() } else { theme.text_secondary() };
+        let ts = &theme.skin.tabs;
+        let ink = if active {
+            if ts.active.colour != 0 { argb(ts.active.colour) } else { theme.accent() }
+        } else if ts.text.colour != 0 {
+            argb(ts.text.colour)
+        } else {
+            theme.text_secondary()
+        };
         let mut item = col()
             .key(format!("tab/{label}"))
             .role("tab")
@@ -343,11 +407,12 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
                     .color(ink),
             );
         if active {
+            let bar_col = if ts.line != 0 { argb(ts.line) } else { theme.accent() };
+            let bar_h = ts.line_width.max(2.0);
             item = item.child(
-                el().absolute(10.0, 34.0)
-                    .w_full()
-                    .h(2.0)
-                    .fill(theme.accent()),
+                el().pin(Some(10.0), None, Some(10.0), Some(0.0))
+                    .h(bar_h)
+                    .fill(bar_col),
             );
         }
         item
@@ -391,7 +456,7 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
         |s| {
             s.close_all_popovers();
             s.command_palette_open = true;
-            s.command_palette_query = rune::TextEdit::new("");
+            s.command_palette_query = crate::text_field::TextEdit::new("");
         },
     )
     .help("Quick Jump (Presets, Effects & Tools)")
@@ -432,7 +497,9 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
         .h(40.0)
         .px(14.0)
         .center_y()
-        .child(
+        .child(if s.client.ext.window_custom_caption {
+            el().w(180.0)
+        } else {
             row()
                 .center_y()
                 .gap(7.0)
@@ -446,8 +513,8 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
                     text("Soundshed Guitar")
                         .font(theme.title_font(12.5))
                         .color(theme.text()),
-                ),
-        )
+                )
+        })
         .child(spacer())
         .child(nav_tabs)
         .child(spacer())
@@ -539,7 +606,12 @@ fn build_compact_rail(s: &AppState, theme: &Theme, split: bool) -> El {
             let open = !s.tuner_modal_open;
             s.close_all_popovers();
             s.tuner_modal_open = open;
-            s.proto.tuner_action(if open { "start" } else { "stop" }, json!({}));
+            if open {
+                s.proto.tuner_action("start", json!({ "referenceFrequency": s.client.ext.tuner.reference_hz }));
+                s.proto.tuner_action("setLiveMode", json!({ "enabled": s.client.ext.tuner.live_mode }));
+            } else {
+                s.proto.tuner_action("stop", json!({}));
+            }
         }));
     if s.client.ext.feature_enabled("looper") && s.client.ext.looper.available {
         bottom_items = bottom_items.child(tool_btn("rail/looper", "ui-loop", s.looper_strip_open, |s| {
@@ -549,6 +621,15 @@ fn build_compact_rail(s: &AppState, theme: &Theme, split: bool) -> El {
                 s.proto.send("getLooperState", json!({}));
             }
         }));
+    }
+    if !s.client.ext.app_info.update_available_version.is_empty() {
+        bottom_items = bottom_items.child(
+            tool_btn("rail/update", "ui-download", s.update_modal_open, |s| {
+                s.close_all_popovers();
+                s.update_modal_open = true;
+            })
+            .help("Update available"),
+        );
     }
     bottom_items = bottom_items.child(tool_btn("rail/settings", "ui-gear", s.page == Page::Settings, |s| {
             s.close_all_popovers();
@@ -563,8 +644,11 @@ fn build_compact_rail(s: &AppState, theme: &Theme, split: bool) -> El {
     let inner = col()
         .w(60.0)
         .h_full()
+        .min_h(0.0)
         .py(8.0)
+        .gap(6.0)
         .items_center()
+        .scroll(ScrollSpec::default())
         .child(top_items)
         .child(spacer())
         .child(bottom_items);
@@ -581,6 +665,104 @@ fn build_compact_rail(s: &AppState, theme: &Theme, split: bool) -> El {
     .h_full()
 }
 
+/// Horizontal navigation bar for portrait `stack` compact layout (`width <= height`).
+fn build_portrait_nav_bar(s: &AppState, theme: &Theme) -> El {
+    let play_active = matches!(s.page, Page::Chain | Page::Effect | Page::Setlist);
+    let nav_btn = |key: &str, icon_name: &str, lbl: &str, active: bool, target: Page| {
+        let ink = if active { theme.accent() } else { theme.text_secondary() };
+        row()
+            .key(key)
+            .role("tab")
+            .focusable(true)
+            .h(30.0)
+            .px(8.0)
+            .gap(4.0)
+            .center_y()
+            .radius(6.0)
+            .fill(if active { theme.accent_tint() } else { Color::TRANSPARENT })
+            .border(1.0, if active { set_alpha(theme.accent(), 0.45) } else { Color::TRANSPARENT })
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut AppState| {
+                s.close_all_popovers();
+                s.page = target;
+            })
+            .child(icon_el(&s.assets, icon_name, 14.0, ink))
+            .child(text(lbl).font(theme.ui_font(10.0, 700.0)).color(ink))
+    };
+    let mut bar = row()
+        .w_full()
+        .h(38.0)
+        .px(8.0)
+        .gap(4.0)
+        .center_y()
+        .child(nav_btn("pnav/play", "ui-chain", "PLAY", play_active, Page::Chain))
+        .child(nav_btn("pnav/tones", "ui-tones", "TONES", s.page == Page::Tones, Page::Tones));
+    if s.client.ext.is_jam_experience_enabled() {
+        bar = bar.child(nav_btn("pnav/jam", "ui-jam", "JAM", s.page == Page::Jam, Page::Jam));
+    }
+    bar = bar.child(spacer());
+    if !s.client.ext.app_info.update_available_version.is_empty() {
+        bar = bar.child(skinned_button("pnav/update", theme, &s.assets, ButtonLook::Active, Some("ui-download"), None, Some(28.0), 28.0, 12.0, false, |s| {
+            s.close_all_popovers();
+            s.update_modal_open = true;
+        }));
+    }
+    bar = bar
+        .child(skinned_button("pnav/tuner", theme, &s.assets, if s.tuner_modal_open { ButtonLook::Active } else { ButtonLook::Tool }, Some("ui-tuner"), None, Some(28.0), 28.0, 13.0, false, |s| {
+            let open = !s.tuner_modal_open;
+            s.close_all_popovers();
+            s.tuner_modal_open = open;
+            if open {
+                s.proto.tuner_action("start", json!({ "referenceFrequency": s.client.ext.tuner.reference_hz }));
+                s.proto.tuner_action("setLiveMode", json!({ "enabled": s.client.ext.tuner.live_mode }));
+            } else {
+                s.proto.tuner_action("stop", json!({}));
+            }
+        }))
+        .child(skinned_button("pnav/settings", theme, &s.assets, if s.page == Page::Settings { ButtonLook::Active } else { ButtonLook::Tool }, Some("ui-gear"), None, Some(28.0), 28.0, 13.0, false, |s| {
+            s.close_all_popovers();
+            if s.page == Page::Settings {
+                s.page = s.page_before_settings;
+            } else {
+                s.page_before_settings = s.page;
+                s.page = Page::Settings;
+            }
+        }));
+    dressed(theme, &s.assets, theme.bar(), &theme.skin.backdrops.header, 0.0, bar)
+        .w_full()
+        .h(38.0)
+}
+
+/// Compact stage switcher (`compact-stage-tabs.html`: Chain / Effect / Setlist) for portrait stack mode.
+fn build_compact_stage_tabs(s: &AppState, theme: &Theme) -> El {
+    let tab = |key: &str, lbl: &str, active: bool, target: Page| {
+        row()
+            .key(key)
+            .role("tab")
+            .focusable(true)
+            .grow(1.0)
+            .min_w(0.0)
+            .h(30.0)
+            .center()
+            .radius(6.0)
+            .fill(if active { theme.accent_tint() } else { Color::TRANSPARENT })
+            .border(1.0, if active { theme.accent() } else { theme.border() })
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut AppState| s.page = target)
+            .child(text(lbl).font(theme.ui_font(10.5, 700.0)).color(if active { theme.accent() } else { theme.text_secondary() }))
+    };
+    row()
+        .w_full()
+        .h(38.0)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .fill(theme.surface())
+        .child(tab("cstage/chain", "Chain", s.page == Page::Chain, Page::Chain))
+        .child(tab("cstage/effect", "Effect", s.page == Page::Effect, Page::Effect))
+        .child(tab("cstage/setlist", "Setlist", s.page == Page::Setlist, Page::Setlist))
+}
+
 fn build_page_content(s: &AppState, theme: &Theme, wide: bool, split: bool) -> El {
     let body = match s.page {
         Page::Chain | Page::Effect => {
@@ -594,6 +776,14 @@ fn build_page_content(s: &AppState, theme: &Theme, wide: bool, split: bool) -> E
         }
         Page::Tones => tones::build_tones_page(s, theme),
         Page::Jam => jam::build_jam_page(s, theme),
+        // The WebView keeps the signal chain above the pads.
+        Page::Setlist if split => col()
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(chain::build_chain_stage(s, theme, false))
+            .child(play_split_handle(theme))
+            .child(col().w_full().grow(1.0).min_h(0.0).child(setlist::build_setlist_page(s, theme))),
         Page::Setlist => setlist::build_setlist_page(s, theme),
         Page::Settings => settings::build_settings_page(s, theme),
     };
@@ -611,11 +801,9 @@ fn build_page_content(s: &AppState, theme: &Theme, wide: bool, split: bool) -> E
     .w_full()
 }
 
-fn build_play_split_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
-    let chain_part = chain::build_chain_stage(s, theme, false);
-
-    // Draggable split handle between signal chain and effect editor (double-click toggles icon tiles)
-    let split_handle = el()
+/// Draggable split handle under the signal chain (double-click toggles icon tiles).
+fn play_split_handle(theme: &Theme) -> El {
+    el()
         .key("play/split-handle")
         .w_full()
         .h(10.0)
@@ -638,7 +826,10 @@ fn build_play_split_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
                         s.chain_area_height = wanted;
                     }
                 }
-                Phase::Up => {}
+                Phase::Up => {
+                    let h = s.chain_area_height.round() as i64;
+                    s.proto.set_app_setting(&mut s.client, "ui.signalPathHeight", json!(h));
+                }
             }
         })
         .child(
@@ -647,7 +838,13 @@ fn build_play_split_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
                 .radius(2.0)
                 .fill(set_alpha(theme.text(), 0.28))
                 .hover_fill(theme.accent()),
-        );
+        )
+}
+
+fn build_play_split_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
+    let chain_part = chain::build_chain_stage(s, theme, false);
+
+    let split_handle = play_split_handle(theme);
 
     let editor_part = effect_panel::build_effect_stage(s, theme, wide);
 
@@ -666,8 +863,9 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
         return el().size(0.0, 0.0);
     };
     let action = cm.action.clone();
-    let card = col()
-        .w(400.0)
+    let ok_look = if cm.danger { ButtonLook::Danger } else { ButtonLook::Primary };
+    let mut card = col()
+        .w(420.0)
         .max_w((s.viewport[0] - 32.0).max(280.0))
         .padding(20.0)
         .gap(14.0)
@@ -676,48 +874,110 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
         .border(1.0, theme.border_medium())
         .shadow(10.0, 32.0, argb(0x88000000))
         .on_press(|_: &mut AppState| {})
-        .child(text(cm.title.as_str()).font(theme.title_font(15.0)).color(theme.modal_text()))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(text(cm.title.as_str()).font(theme.title_font(15.0)).color(theme.modal_text()))
+                .child(spacer())
+                .child(skinned_button(
+                    "confirm/close",
+                    theme,
+                    &s.assets,
+                    ButtonLook::Tool,
+                    Some("ui-close"),
+                    None,
+                    Some(24.0),
+                    24.0,
+                    12.0,
+                    false,
+                    |s| s.confirm_modal = None,
+                )),
+        )
         .child(
             text(cm.message.as_str())
                 .font(theme.ui_font(12.0, 400.0))
                 .color(theme.modal_text_muted())
                 .wrap(),
-        )
-        .child(
-            row()
-                .w_full()
-                .justify_end()
-                .gap(8.0)
-                .child(skinned_button(
-                    "confirm/cancel",
-                    theme,
-                    &s.assets,
-                    ButtonLook::Edged,
-                    None,
-                    Some("Cancel"),
-                    None,
-                    30.0,
-                    12.0,
-                    false,
-                    |s| s.confirm_modal = None,
-                ))
-                .child(skinned_button(
-                    "confirm/ok",
-                    theme,
-                    &s.assets,
-                    ButtonLook::Primary,
-                    None,
-                    Some(cm.confirm_label.as_str()),
-                    None,
-                    30.0,
-                    12.0,
-                    false,
-                    move |s| {
-                        s.confirm_modal = None;
-                        s.execute_confirm_action(action.clone());
-                    },
-                )),
         );
+
+    if let Some((ph, edit)) = &cm.prompt {
+        let act_sub = action.clone();
+        card = card.child(
+            el().w_full()
+                .h(32.0)
+                .px(10.0)
+                .center_y()
+                .radius(6.0)
+                .fill(theme.input())
+                .border(1.0, theme.accent())
+                .child(
+                    rune::text_input(edit, theme.ui_font(12.5, 400.0))
+                        .placeholder(ph.as_str(), theme.modal_text_muted())
+                        .color(theme.modal_text())
+                        .w_full()
+                        .autofocus()
+                        .on_edit(|s: &mut AppState| {
+                            if let Some(m) = &mut s.confirm_modal {
+                                if let Some((_, ed)) = &mut m.prompt {
+                                    return ed;
+                                }
+                            }
+                            &mut s.knob_edit_dummy
+                        })
+                        .on_submit(move |s: &mut AppState, _tx| {
+                            let val = s
+                                .confirm_modal
+                                .as_ref()
+                                .and_then(|m| m.prompt.as_ref())
+                                .map(|(_, ed)| ed.text.trim().to_string())
+                                .unwrap_or_default();
+                            s.confirm_modal = None;
+                            s.execute_confirm_action_with_text(act_sub.clone(), &val);
+                        }),
+                ),
+        );
+    }
+
+    let mut actions = row().w_full().justify_end().gap(8.0);
+    if !cm.alert_only {
+        actions = actions.child(skinned_button(
+            "confirm/cancel",
+            theme,
+            &s.assets,
+            ButtonLook::Edged,
+            None,
+            Some("Cancel"),
+            None,
+            30.0,
+            12.0,
+            false,
+            |s| s.confirm_modal = None,
+        ));
+    }
+    actions = actions.child(skinned_button(
+        "confirm/ok",
+        theme,
+        &s.assets,
+        ok_look,
+        None,
+        Some(cm.confirm_label.as_str()),
+        None,
+        30.0,
+        12.0,
+        false,
+        move |s| {
+            let val = s
+                .confirm_modal
+                .as_ref()
+                .and_then(|m| m.prompt.as_ref())
+                .map(|(_, ed)| ed.text.trim().to_string())
+                .unwrap_or_default();
+            s.confirm_modal = None;
+            s.execute_confirm_action_with_text(action.clone(), &val);
+        },
+    ));
+    card = card.child(actions);
 
     el().key("confirm-modal-backdrop")
         .absolute(0.0, 0.0)
@@ -728,59 +988,31 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
         .child(card)
 }
 
-/// Instant fuzzy-search Quick Command Palette (`Ctrl+K`) across Presets, Effects, Tools, Pages & Themes.
-fn build_command_palette_overlay(s: &AppState, theme: &Theme) -> El {
+struct CommandPaletteEntry {
+    key: String,
+    badge: &'static str,
+    label: String,
+    hint: String,
+    cb: Box<dyn Fn(&mut AppState)>,
+}
+
+fn collect_command_palette_entries(s: &AppState) -> Vec<CommandPaletteEntry> {
     let q = s.command_palette_query.text.trim().to_lowercase();
     let matches_q = |hay: &str| {
         q.is_empty() || q.split_whitespace().all(|tok| hay.to_lowercase().contains(tok))
     };
-
-    let mut list = col().w_full().gap(3.0);
-    let mut count = 0usize;
-
-    let mut add_item = |list: &mut El, key: String, badge: &str, label: String, hint: &str, cb: Box<dyn Fn(&mut AppState)>| {
-        if count >= 24 {
-            return;
+    let mut out: Vec<CommandPaletteEntry> = Vec::new();
+    let mut push = |key: String, badge: &'static str, label: String, hint: String, cb: Box<dyn Fn(&mut AppState)>| {
+        if out.len() < 24 {
+            out.push(CommandPaletteEntry { key, badge, label, hint, cb });
         }
-        count += 1;
-        *list = std::mem::replace(list, el()).child(
-            row()
-                .key(key)
-                .w_full()
-                .h(32.0)
-                .px(10.0)
-                .gap(10.0)
-                .center_y()
-                .radius(6.0)
-                .hover_fill(set_alpha(theme.accent(), 0.16))
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut AppState| {
-                    s.command_palette_open = false;
-                    cb(s);
-                })
-                .child(
-                    el().px(6.0)
-                        .py(2.0)
-                        .radius(4.0)
-                        .fill(set_alpha(theme.accent(), 0.18))
-                        .child(text(badge).font(theme.ui_font(9.5, 700.0)).color(theme.accent())),
-                )
-                .child(
-                    text(label)
-                        .font(theme.ui_font(12.0, 500.0))
-                        .color(theme.modal_text())
-                        .truncate()
-                        .grow(1.0),
-                )
-                .child(text(hint).font(theme.ui_font(10.5, 400.0)).color(theme.modal_text_muted())),
-        );
     };
 
-    // Quick Tools & Navigation
-    let actions: &[(&str, &str, &str, fn(&mut AppState))] = &[
+    let actions: &[(&'static str, &str, &str, fn(&mut AppState))] = &[
         ("TOOL", "Open Chromatic Tuner", "Tuner & Intonation", |s| {
             s.tuner_modal_open = true;
             s.proto.tuner_action("start", json!({ "referenceFrequency": s.client.ext.tuner.reference_hz }));
+            s.proto.tuner_action("setLiveMode", json!({ "enabled": s.client.ext.tuner.live_mode }));
         }),
         ("TOOL", "Open Metronome", "BPM & Beat Grid", |s| s.metronome_modal_open = true),
         ("TOOL", "Toggle Looper Strip", "Multi-layer Looper", |s| {
@@ -803,7 +1035,7 @@ fn build_command_palette_overlay(s: &AppState, theme: &Theme) -> El {
             s.chain_mixer_view = !s.chain_mixer_view;
         }),
         ("PAGE", "Go to Play / Signal Chain", "Main rig", |s| s.page = Page::Chain),
-        ("PAGE", "Go to Tones (Community, Presets, TONE3000, Library)", "Browse", |s| s.page = Page::Tones),
+        ("PAGE", "Go to Tones (Community, Presets, Tone3000, Library)", "Browse", |s| s.page = Page::Tones),
         ("PAGE", "Go to Jam (Scale Guide, Riffs, Practice Tool)", "Practice", |s| s.page = Page::Jam),
         ("PAGE", "Go to Setlist / Performance Pads", "Stage view", |s| s.page = Page::Setlist),
         ("PAGE", "Go to Settings", "Ctrl+,", |s| {
@@ -814,29 +1046,24 @@ fn build_command_palette_overlay(s: &AppState, theme: &Theme) -> El {
     for (i, (badge, lbl, hint, f)) in actions.iter().enumerate() {
         if matches_q(&format!("{badge} {lbl} {hint}")) {
             let fn_ptr = *f;
-            add_item(&mut list, format!("cmd/act/{i}"), badge, (*lbl).to_string(), hint, Box::new(fn_ptr));
+            push(format!("cmd/act/{i}"), badge, (*lbl).to_string(), (*hint).to_string(), Box::new(fn_ptr));
         }
     }
-
-    // Matching Presets
     for p in &s.client.preset_list {
         let hay = format!("preset {} {} {}", p.name, p.category, p.tags.join(" "));
         if matches_q(&hay) {
             let pid = p.id.clone();
-            add_item(
-                &mut list,
+            push(
                 format!("cmd/pre/{}", p.id),
                 "PRESET",
                 p.name.clone(),
-                &p.category,
+                p.category.clone(),
                 Box::new(move |s| {
                     s.request_preset_action(crate::app_state::PendingPresetAction::LoadPreset(pid.clone()));
                 }),
             );
         }
     }
-
-    // Matching Effects to append to chain
     for eff in &s.client.catalog {
         if eff.catalog_hidden || crate::model::is_mixer_type(&eff.effect_type) {
             continue;
@@ -844,12 +1071,11 @@ fn build_command_palette_overlay(s: &AppState, theme: &Theme) -> El {
         let hay = format!("add fx effect {} {}", eff.name, eff.category);
         if matches_q(&hay) {
             let et = eff.effect_type.clone();
-            add_item(
-                &mut list,
+            push(
                 format!("cmd/fx/{}", eff.effect_type),
                 "ADD FX",
                 eff.name.clone(),
-                &eff.category,
+                eff.category.clone(),
                 Box::new(move |s| {
                     s.page = Page::Chain;
                     s.proto.add_node_end(&mut s.client, &et);
@@ -858,21 +1084,76 @@ fn build_command_palette_overlay(s: &AppState, theme: &Theme) -> El {
             );
         }
     }
-
-    // Matching Themes
     for th in THEMES {
         let hay = format!("theme {} {}", th.label, th.id);
         if matches_q(&hay) {
             let tid = th.id;
-            add_item(
-                &mut list,
+            push(
                 format!("cmd/th/{tid}"),
                 "THEME",
                 format!("Switch Theme: {}", th.label),
-                if s.client.theme == tid { "Active" } else { "" },
+                if s.client.theme == tid { "Active".to_string() } else { String::new() },
                 Box::new(move |s| s.proto.set_theme(&mut s.client, tid)),
             );
         }
+    }
+    out
+}
+
+pub fn execute_selected_command_palette_item(s: &mut AppState) {
+    let entries = collect_command_palette_entries(s);
+    if entries.is_empty() {
+        return;
+    }
+    let idx = s.command_palette_selected.min(entries.len() - 1);
+    s.command_palette_open = false;
+    s.command_palette_selected = 0;
+    (entries[idx].cb)(s);
+}
+
+/// Instant fuzzy-search Quick Command Palette (`Ctrl+K`) across Presets, Effects, Tools, Pages & Themes.
+fn build_command_palette_overlay(s: &AppState, theme: &Theme) -> El {
+    let entries = collect_command_palette_entries(s);
+    let count = entries.len();
+    let sel = if count > 0 { s.command_palette_selected.min(count - 1) } else { 0 };
+    let mut list = col().w_full().gap(3.0);
+    for (idx, entry) in entries.into_iter().enumerate() {
+        let is_sel = idx == sel;
+        let cb = entry.cb;
+        list = list.child(
+            row()
+                .key(entry.key)
+                .role("option")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .gap(10.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if is_sel { set_alpha(theme.accent(), 0.22) } else { Color::TRANSPARENT })
+                .hover_fill(set_alpha(theme.accent(), 0.16))
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut AppState| {
+                    s.command_palette_open = false;
+                    s.command_palette_selected = 0;
+                    cb(s);
+                })
+                .child(
+                    el().px(6.0)
+                        .py(2.0)
+                        .radius(4.0)
+                        .fill(set_alpha(theme.accent(), 0.18))
+                        .child(text(entry.badge).font(theme.ui_font(9.5, 700.0)).color(theme.accent())),
+                )
+                .child(
+                    text(entry.label)
+                        .font(theme.ui_font(12.0, 500.0))
+                        .color(theme.modal_text())
+                        .truncate()
+                        .grow(1.0),
+                )
+                .child(text(entry.hint).font(theme.ui_font(10.5, 400.0)).color(theme.modal_text_muted())),
+        );
     }
 
     let card_w = 540.0_f32.min((s.viewport[0] - 32.0).max(320.0));

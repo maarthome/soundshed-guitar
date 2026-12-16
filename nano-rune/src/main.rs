@@ -4,7 +4,13 @@ use soundshed_nano_rune_ui::assets::EMBEDDED_FONTS;
 use soundshed_nano_rune_ui::model::{self, DensityMode};
 use soundshed_nano_rune_ui::{on_key_app as on_key, poll_app as poll, setup_app as setup, ui};
 
+#[cfg(target_os = "ios")]
+#[global_allocator]
+static ALLOC: soundshed_nano_rune_ui::small_alloc::SmallAlloc = soundshed_nano_rune_ui::small_alloc::SmallAlloc;
+
 fn main() {
+    #[cfg(target_os = "ios")]
+    soundshed_nano_rune_ui::small_alloc::SmallAlloc::cache_this_thread();
     rune::run(AppSpec::<AppState> {
         title: "Soundshed Nano (Rune)",
         size: (1280.0, 820.0),
@@ -123,7 +129,7 @@ fn main() {
                 s.tones_tab = 3;
                 let ids: Vec<String> = s.client.resources.values().flatten().take(3).map(|r| format!("lib:{}", r.id)).collect();
                 s.tones_lib_selected.extend(ids);
-                s.tones_lib_bulk_tag = rune::TextEdit::new("live");
+                s.tones_lib_bulk_tag = soundshed_nano_rune_ui::text_field::TextEdit::new("live");
             }),
             ("jam-practice", |s| {
                 s.client.theme = "dark".to_string();
@@ -227,6 +233,232 @@ fn main() {
                 s.client.density = DensityMode::Full;
                 s.page = model::Page::Tones;
                 s.tones_tab = 0;
+            }),
+            ("tones-t3k", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Tones;
+                s.tones_tab = 2;
+                s.tones_t3k_mode = 0;
+            }),
+            ("tones-t3k-search", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Tones;
+                s.tones_tab = 2;
+                s.tones_t3k_mode = 1;
+                s.proto.fetch_tone3000(&mut s.client, "search", "", "downloads-all-time", "all");
+            }),
+            ("tones-t3k-detail", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Tones;
+                s.tones_tab = 2;
+                s.tones_t3k_mode = 0;
+                s.proto.fetch_tone3000_discover(&mut s.client, true);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+                while std::time::Instant::now() < deadline {
+                    s.poll_engine();
+                    if let Some(first) = s.client.ext.t3k_discover_tones.first().cloned() {
+                        let tid = first.id.clone();
+                        s.client.ext.t3k_selected_tone = Some(first.clone());
+                        s.client.ext.t3k_models_loading_for = tid.clone();
+                        s.proto.fetch_tone3000_models(&tid);
+                        s.proto.fetch_tone3000_tone_rows(&mut s.client, &first);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }),
+            ("jam-backing", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Jam;
+                s.jam_section = 0;
+            }),
+            ("jam-backing-player", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Jam;
+                s.jam_section = 0;
+                let api_key = s.client.ext.setting_str("jam.youtubeApiKey", "");
+                if !api_key.trim().is_empty() {
+                    s.proto.fetch_backing_tracks(&mut s.client, "blues rock backing track");
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+                    while std::time::Instant::now() < deadline {
+                        s.poll_engine();
+                        if let Some(first) = s.client.ext.backing_tracks.first().cloned() {
+                            s.client.ext.active_backing_track = Some(first);
+                            s.backing_player_open = true;
+                            s.backing_player_minimized = false;
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                }
+            }),
+            ("jam-riffs-populated", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Jam;
+                s.jam_section = 3;
+                s.client.ext.riffs.riffs = vec![
+                    soundshed_nano_rune_ui::model_ext::RiffItem {
+                        id: "riff-1".into(),
+                        take_id: "take-1".into(),
+                        preferred_take_id: "take-1".into(),
+                        title: "Drop C Verse Chug".into(),
+                        tempo_bpm: 136.0,
+                        time_sig_num: 4,
+                        time_sig_den: 4,
+                        duration_sec: 14.2,
+                        favorite: true,
+                        used: true,
+                        song_title: "Iron Horizon".into(),
+                        preset_id: s.client.preset_list.first().map(|p| p.id.clone()).unwrap_or_default(),
+                        notes: "Palm muted intro transitioning to open octave chorus".into(),
+                        tags: vec!["metal".into(), "drop-c".into(), "rhythm".into()],
+                        takes: vec![
+                            soundshed_nano_rune_ui::model_ext::RiffTake { id: "take-1".into(), tempo_bpm: 136.0, time_sig_num: 4, time_sig_den: 4, duration_sec: 14.2, ..Default::default() },
+                            soundshed_nano_rune_ui::model_ext::RiffTake { id: "take-2".into(), tempo_bpm: 136.0, time_sig_num: 4, time_sig_den: 4, duration_sec: 14.0, ..Default::default() },
+                        ],
+                        ..Default::default()
+                    },
+                    soundshed_nano_rune_ui::model_ext::RiffItem {
+                        id: "riff-2".into(),
+                        take_id: "take-3".into(),
+                        preferred_take_id: "take-3".into(),
+                        title: "Ambient Clean Arpeggio".into(),
+                        tempo_bpm: 92.0,
+                        time_sig_num: 6,
+                        time_sig_den: 8,
+                        duration_sec: 21.5,
+                        favorite: false,
+                        used: false,
+                        preset_id: s.client.preset_list.get(1).map(|p| p.id.clone()).unwrap_or_default(),
+                        tags: vec!["clean".into(), "ambient".into()],
+                        ..Default::default()
+                    },
+                ];
+            }),
+            ("jam-practice-stems", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Jam;
+                s.jam_section = 4;
+                s.jam_practice_tab = 2;
+                let pt = &mut s.client.ext.practice;
+                pt.file_path = "C:\\Tracks\\BluesJamInAm.wav".into();
+                pt.title = "BluesJamInAm.wav".into();
+                pt.duration_sec = 214.0;
+                pt.position_sec = 74.0;
+                pt.looping = true;
+                pt.loop_start_sec = 48.0;
+                pt.loop_end_sec = 102.0;
+                pt.waveform_peaks = (0..180).map(|i| 0.25 + 0.65 * ((i as f32 * 0.21).sin().abs())).collect();
+                pt.stems_status = "ready".into();
+                pt.stems_model_downloaded = true;
+                pt.smart_metro.valid = true;
+                pt.smart_metro.bpm = 116.0;
+                pt.smart_metro.effective_bpm = 116.0;
+                pt.smart_metro.from_drums = true;
+                for (si, st) in pt.stems.iter_mut().enumerate() {
+                    let phase = (si as f32 + 1.0) * 0.37;
+                    st.waveform_peaks = (0..180)
+                        .map(|i| {
+                            let x = i as f32 * 0.14 + phase;
+                            (0.12 + 0.8 * (x.sin() * (x * 0.37).cos()).abs()).clamp(0.05, 1.0)
+                        })
+                        .collect();
+                }
+                if let Some(g) = pt.stems.first_mut() {
+                    g.muted = true;
+                }
+            }),
+            ("noise-gate", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                if let Some(id) = s.client.active_preset.as_ref().and_then(|p| {
+                    p.graph.nodes.iter().find(|n| n.node_type.eq_ignore_ascii_case(soundshed_nano_rune_ui::model_ext::GUID_DYNAMICS_GATE)).map(|n| n.id.clone())
+                }) {
+                    s.selected_node_id = id;
+                }
+            }),
+            ("graphic-eq", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.proto.add_node_end(&mut s.client, model::GUID_GRAPHIC_EQ);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(600);
+                while std::time::Instant::now() < deadline {
+                    s.poll_engine();
+                    if let Some(id) = s.client.active_preset.as_ref().and_then(|p| {
+                        p.graph.nodes.iter().find(|n| n.node_type.eq_ignore_ascii_case(model::GUID_GRAPHIC_EQ)).map(|n| n.id.clone())
+                    }) {
+                        s.selected_node_id = id;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                s.request_response_if_needed();
+            }),
+            ("mixer-node", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.proto.add_node_end(&mut s.client, model::GUID_MIXER);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(600);
+                while std::time::Instant::now() < deadline {
+                    s.poll_engine();
+                    if let Some(id) = s.client.active_preset.as_ref().and_then(|p| {
+                        p.graph.nodes.iter().find(|n| n.node_type.eq_ignore_ascii_case(model::GUID_MIXER)).map(|n| n.id.clone())
+                    }) {
+                        s.selected_node_id = id;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }),
+            ("resource-picker-t3k", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                let nid = s.selected_node_id.clone();
+                s.resource_picker_tab = 2;
+                s.rp_t3k_category = "amp".to_string();
+                s.resource_picker = Some(model::ResourcePickerState {
+                    node_id: nid,
+                    resource_type: "nam".to_string(),
+                    resource_index: 0,
+                    search: String::new(),
+                    category: "all".to_string(),
+                    original_resource_id: String::new(),
+                });
+            }),
+            ("gate-flyout", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.gate_settings_flyout_open = true;
+            }),
+            ("output-status", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.output_status_flyout_open = true;
+            }),
+            ("settings-general", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Settings;
+                s.settings_tab = 0;
+            }),
+            ("settings-ui", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Settings;
+                s.settings_tab = 3;
+            }),
+            ("settings-help", |s| {
+                s.client.theme = "dark".to_string();
+                s.client.density = DensityMode::Full;
+                s.page = model::Page::Settings;
+                s.settings_tab = 5;
             }),
         ],
     });

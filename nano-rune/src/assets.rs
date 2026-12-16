@@ -4,7 +4,7 @@ use crate::theme::argb;
 use rune::{Color, Image, ImageCache, Pixels, Waker};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -45,8 +45,10 @@ pub struct EffectEntry {
 pub struct EffectPresentation {
     pub default_icon: String,
     pub default_node_class: String,
+    pub default_blend_category: String,
     pub category_order: Vec<String>,
     pub node_category_aliases: HashMap<String, String>,
+    pub blend_categories: HashMap<String, String>,
     pub node_classes: HashMap<String, String>,
     pub categories: HashMap<String, CategoryPresentation>,
     pub effects_by_guid: HashMap<String, EffectEntry>,
@@ -57,8 +59,10 @@ impl Default for EffectPresentation {
         Self {
             default_icon: "gear".to_string(),
             default_node_class: "utility".to_string(),
+            default_blend_category: "blend".to_string(),
             category_order: Vec::new(),
             node_category_aliases: HashMap::new(),
+            blend_categories: HashMap::new(),
             node_classes: HashMap::new(),
             categories: HashMap::new(),
             effects_by_guid: HashMap::new(),
@@ -92,6 +96,9 @@ impl EffectPresentation {
         if let Some(s) = val.get("defaultNodeClass").and_then(|v| v.as_str()) {
             p.default_node_class = s.to_string();
         }
+        if let Some(s) = val.get("defaultBlendCategory").and_then(|v| v.as_str()) {
+            p.default_blend_category = s.to_lowercase();
+        }
         if let Some(arr) = val.get("categoryOrder").and_then(|v| v.as_array()) {
             for item in arr {
                 if let Some(s) = item.as_str() {
@@ -103,6 +110,13 @@ impl EffectPresentation {
             for (k, v) in obj {
                 if let Some(s) = v.as_str() {
                     p.node_category_aliases.insert(k.to_lowercase(), s.to_lowercase());
+                }
+            }
+        }
+        if let Some(obj) = val.get("blendCategories").and_then(|v| v.as_object()) {
+            for (k, v) in obj {
+                if let Some(s) = v.as_str() {
+                    p.blend_categories.insert(k.to_lowercase(), s.to_lowercase());
                 }
             }
         }
@@ -161,6 +175,14 @@ impl EffectPresentation {
             .unwrap_or(lower)
     }
 
+    pub fn blend_category(&self, cat: &str) -> String {
+        let lower = cat.trim().to_lowercase();
+        self.blend_categories
+            .get(&lower)
+            .cloned()
+            .unwrap_or_else(|| self.default_blend_category.clone())
+    }
+
     pub fn node_class(&self, category: &str) -> &str {
         let aliased = self.alias_category(category);
         self.node_classes
@@ -216,6 +238,12 @@ pub fn resolve_ui_asset_root() -> PathBuf {
             return p;
         }
     }
+    // An app bundle (nano-rune/ios/build.sh) carries the UI's files in `ui/` beside the executable.
+    if let Some(bundled) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("ui"))) {
+        if bundled.join("data/effect-presentation.json").exists() {
+            return bundled;
+        }
+    }
     let candidates = [
         PathBuf::from("core/ui"),
         PathBuf::from("../core/ui"),
@@ -237,7 +265,10 @@ pub struct Assets {
     cache: ImageCache,
     images: RefCell<HashMap<String, Option<Image>>>,
     icons: RefCell<HashMap<String, Option<Image>>>,
-    shell_svgs: HashMap<&'static str, String>,
+    remote_images: RefCell<HashMap<String, Option<Image>>>,
+    remote_in_flight: RefCell<HashSet<String>>,
+    remote_pending: RefCell<Vec<String>>,
+    remote_max_pt: RefCell<HashMap<String, f32>>,
 }
 
 impl Assets {
@@ -250,7 +281,10 @@ impl Assets {
             cache,
             images: RefCell::new(HashMap::new()),
             icons: RefCell::new(HashMap::new()),
-            shell_svgs: build_shell_svgs(),
+            remote_images: RefCell::new(HashMap::new()),
+            remote_in_flight: RefCell::new(HashSet::new()),
+            remote_pending: RefCell::new(Vec::new()),
+            remote_max_pt: RefCell::new(HashMap::new()),
         }
     }
 
@@ -258,6 +292,9 @@ impl Assets {
         self.cache = ImageCache::new(waker);
         self.images.borrow_mut().clear();
         self.icons.borrow_mut().clear();
+        self.remote_images.borrow_mut().clear();
+        self.remote_in_flight.borrow_mut().clear();
+        self.remote_pending.borrow_mut().clear();
     }
 
     /// Loads a raster image relative to `core/ui/` (e.g. `images/equipment/amp.png` or `images/themes/...`),
@@ -280,7 +317,6 @@ impl Assets {
         let path = self.root.join(rel);
         let loaded = if path.exists() {
             let img = self.cache.file_scaled(&path, size_pt, scale);
-            let _ = img.wait();
             Some(img)
         } else {
             None
@@ -309,7 +345,6 @@ impl Assets {
         let path = Path::new(abs_path);
         let loaded = if path.exists() {
             let img = self.cache.file_scaled(path, max_pt, 1.5);
-            let _ = img.wait();
             Some(img)
         } else {
             None
@@ -317,6 +352,39 @@ impl Assets {
         let px = loaded.as_ref().map(|img| img.pixels().clone());
         map.insert(key, loaded);
         px
+    }
+
+    /// Loads a custom effect-panel background (`ui-backgrounds/<16-hex>.<ext>`) stored in the
+    /// user's profile data directory (`<profile>/data/v1/ui-backgrounds/`), resolving via the host
+    /// bridge first, then `<data_folder>`, then `core/ui/`.
+    pub fn ui_background_image(
+        &self,
+        rel: &str,
+        data_folder: &str,
+        proto: &crate::protocol::ProtocolClient,
+        max_pt: f32,
+    ) -> Option<Pixels> {
+        if rel.is_empty() || !crate::protocol_ext::is_valid_ui_background_url(rel) {
+            return None;
+        }
+        if let Some(abs) = proto.resolve_layout_image(rel) {
+            if let Some(px) = self.image_abs_sized(&abs, max_pt) {
+                return Some(px);
+            }
+        }
+        if !data_folder.is_empty() {
+            let base = Path::new(data_folder);
+            for candidate in [base.join("data").join("v1").join(rel), base.join(rel)] {
+                if candidate.exists() {
+                    if let Some(s) = candidate.to_str() {
+                        if let Some(px) = self.image_abs_sized(s, max_pt) {
+                            return Some(px);
+                        }
+                    }
+                }
+            }
+        }
+        self.image_sized(rel, max_pt, 1.5)
     }
 
     /// Decodes a `data:image/...;base64,...` URI (used by custom layout thumbnails) downscaled to `max_pt`.
@@ -335,7 +403,6 @@ impl Assets {
                 return None;
             }
             let img = self.cache.load_scaled(Arc::<[u8]>::from(bytes), max_pt, 1.5);
-            let _ = img.wait();
             Some(img)
         });
         let px = loaded.as_ref().map(|img| img.pixels().clone());
@@ -343,8 +410,60 @@ impl Assets {
         px
     }
 
-    /// Loads a monochrome SVG icon (either built-in `ui-*` or `core/ui/images/icons/<name>.svg`),
-    /// rasterized in white so `.pixels_tint(color)` tints it cleanly to any theme color.
+    /// Returns cached pixels for a remote HTTP/HTTPS image URL, or queues a one-time async fetch
+    /// via the engine HTTP bridge (drained in `AppState::poll_engine`).
+    pub fn remote_image(&self, url: &str, max_pt: f32) -> Option<Pixels> {
+        let url = url.trim();
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return None;
+        }
+        if let Some(entry) = self.remote_images.borrow().get(url) {
+            return entry.as_ref().map(|img| img.pixels().clone());
+        }
+        let target_pt = max_pt.clamp(128.0, 768.0);
+        {
+            let mut mp = self.remote_max_pt.borrow_mut();
+            let cur = mp.entry(url.to_string()).or_insert(target_pt);
+            if target_pt > *cur {
+                *cur = target_pt;
+            }
+        }
+        let mut inflight = self.remote_in_flight.borrow_mut();
+        if !inflight.contains(url) {
+            inflight.insert(url.to_string());
+            self.remote_pending.borrow_mut().push(url.to_string());
+        }
+        None
+    }
+
+    /// Drains remote image URLs queued during view construction so `AppState` can issue GETs.
+    pub fn drain_pending_remote_urls(&self) -> Vec<String> {
+        let mut q = self.remote_pending.borrow_mut();
+        std::mem::take(&mut *q)
+    }
+
+    /// Decodes and caches bytes returned from a remote image fetch (or caches `None` on failure).
+    pub fn insert_remote_image(&self, url: &str, bytes: Option<Vec<u8>>) {
+        self.remote_in_flight.borrow_mut().remove(url);
+        let max_pt = self
+            .remote_max_pt
+            .borrow()
+            .get(url)
+            .copied()
+            .unwrap_or(384.0)
+            .clamp(128.0, 768.0);
+        let loaded = bytes.and_then(|b| {
+            if b.is_empty() {
+                return None;
+            }
+            let img = self.cache.load_scaled(Arc::<[u8]>::from(b), max_pt, 1.5);
+            Some(img)
+        });
+        self.remote_images.borrow_mut().insert(url.to_string(), loaded);
+    }
+
+    /// Loads a monochrome SVG icon from shared `core/ui/images/icons/ui/<name>.svg` or
+    /// `core/ui/images/icons/<name>.svg`, rasterized in white so `.pixels_tint(color)` tints cleanly.
     pub fn icon(&self, name: &str) -> Option<Pixels> {
         if name.is_empty() {
             return None;
@@ -353,17 +472,14 @@ impl Assets {
         if let Some(entry) = map.get(name) {
             return entry.as_ref().map(|img| img.pixels().clone());
         }
-        let raw_svg = if let Some(s) = self.shell_svgs.get(name) {
-            Some(s.clone())
-        } else {
-            let p = self.root.join("images/icons").join(format!("{name}.svg"));
-            std::fs::read_to_string(&p).ok()
-        };
+        let ui_path = self.root.join("images/icons/ui").join(format!("{name}.svg"));
+        let raw_svg = std::fs::read_to_string(&ui_path)
+            .ok()
+            .or_else(|| std::fs::read_to_string(self.root.join("images/icons").join(format!("{name}.svg"))).ok());
         let size_pt = if name.starts_with("ui-im-") { 36.0 } else { 28.0 };
         let loaded = raw_svg.map(|svg| {
             let white_svg = prepare_tintable_svg(&svg);
             let img = self.cache.svg(Arc::<[u8]>::from(white_svg.into_bytes()), size_pt, 2.0);
-            let _ = img.wait();
             img
         });
         let px = loaded.as_ref().map(|img| img.pixels().clone());
@@ -395,85 +511,6 @@ fn prepare_tintable_svg(svg: &str) -> String {
     s
 }
 
-fn stroke_svg(vb: &str, sw: f32, body: &str) -> String {
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}" fill="none" stroke="currentColor" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"##
-    )
-}
-
-fn build_shell_svgs() -> HashMap<&'static str, String> {
-    let mut m = HashMap::new();
-    m.insert("ui-chain", stroke_svg("0 0 24 24", 1.8, r#"<rect x="2" y="9" width="5" height="6" rx="1.2"/><rect x="9.5" y="7" width="5" height="10" rx="1.2"/><rect x="17" y="9" width="5" height="6" rx="1.2"/><path d="M7 12h2.5M14.5 12H17"/>"#));
-    m.insert("ui-effect", stroke_svg("0 0 24 24", 1.8, r#"<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5 16 9.5"/><path d="M12 3v1.5M4.2 6.2l1.1 1.1M19.8 6.2l-1.1 1.1"/>"#));
-    m.insert("ui-tones", stroke_svg("0 0 24 24", 1.8, r#"<path d="M9 17.5V5.5l11-2v12"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="15.5" r="2.5"/>"#));
-    m.insert("ui-jam", stroke_svg("0 0 24 24", 1.8, r#"<path d="M4 17v-5a8 8 0 0 1 16 0v5"/><rect x="3" y="14" width="4.5" height="6.5" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="1.5"/>"#));
-    m.insert("ui-pads", stroke_svg("0 0 24 24", 1.8, r#"<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>"#));
-    m.insert("ui-gear", stroke_svg("0 0 24 24", 1.6, r#"<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.86l.03.03a2 2 0 0 1-2.83 2.83l-.03-.03A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.53V21a2 2 0 0 1-4 0v-.07a1.7 1.7 0 0 0-1-1.53 1.7 1.7 0 0 0-1.86.34l-.03.03a2 2 0 1 1-2.83-2.83l.03-.03A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.53-1H3a2 2 0 0 1 0-4h.07a1.7 1.7 0 0 0 1.53-1 1.7 1.7 0 0 0-.34-1.86l-.03-.03a2 2 0 1 1 2.83-2.83l.03.03A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3.07V3a2 2 0 0 1 4 0v.07a1.7 1.7 0 0 0 1 1.53 1.7 1.7 0 0 0 1.86-.34l.03-.03a2 2 0 1 1 2.83 2.83l-.03.03A1.7 1.7 0 0 0 19.4 9c0 .46.17.9.46 1.24.3.33.74.53 1.21.56H21a2 2 0 0 1 0 4h-.07a1.7 1.7 0 0 0-1.53 1z"/>"#));
-    m.insert("ui-prev", stroke_svg("0 0 24 24", 2.0, r#"<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>"#));
-    m.insert("ui-next", stroke_svg("0 0 24 24", 2.0, r#"<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>"#));
-    m.insert("ui-new", stroke_svg("0 0 24 24", 2.0, r#"<rect x="3" y="3" width="18" height="18" rx="4"/><line x1="12" y1="7" x2="12" y2="17"/><line x1="7" y1="12" x2="17" y2="12"/>"#));
-    m.insert("ui-edit", stroke_svg("0 0 24 24", 2.0, r#"<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>"#));
-    m.insert("ui-pencil", stroke_svg("0 0 24 24", 2.0, r#"<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>"#));
-    m.insert("ui-save", stroke_svg("0 0 24 24", 2.0, r#"<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>"#));
-    m.insert("ui-save-as", stroke_svg("0 0 24 24", 2.0, r#"<path d="M19 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7"/><line x1="18" y1="2" x2="18" y2="8"/><line x1="15" y1="5" x2="21" y2="5"/>"#));
-    m.insert("ui-random", stroke_svg("0 0 24 24", 2.0, r#"<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>"#));
-    m.insert("ui-share", stroke_svg("0 0 24 24", 2.0, r#"<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.7l6.8-4.4"/><path d="M8.6 13.3l6.8 4.4"/>"#));
-    m.insert("ui-more", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>"#.to_string());
-    m.insert("ui-caret", stroke_svg("0 0 24 24", 2.0, r#"<polyline points="6 9 12 15 18 9"/>"#));
-    m.insert("ui-caret-up", stroke_svg("0 0 24 24", 2.0, r#"<polyline points="6 15 12 9 18 15"/>"#));
-    m.insert("ui-chevron-down", stroke_svg("0 0 16 16", 1.75, r#"<path d="M3.5 5.75 8 10.25l4.5-4.5"/>"#));
-    m.insert("ui-chevron-right", stroke_svg("0 0 24 24", 2.0, r#"<polyline points="9 6 15 12 9 18"/>"#));
-    m.insert("ui-close", stroke_svg("0 0 24 24", 2.0, r#"<path d="M6 6l12 12M18 6L6 18"/>"#));
-    m.insert("ui-plus", stroke_svg("0 0 24 24", 2.2, r#"<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>"#));
-    m.insert("ui-heart", stroke_svg("0 0 24 24", 1.8, r#"<path d="M12 20.5s-7.5-4.7-9.2-9C1.5 8.1 3.7 5 7.2 5c2 0 3.7 1.1 4.8 2.7C13.1 6.1 14.8 5 16.8 5c3.5 0 5.7 3.1 4.4 6.5-1.7 4.3-9.2 9-9.2 9Z"/>"#));
-    m.insert("ui-heart-filled", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 20.5s-7.5-4.7-9.2-9C1.5 8.1 3.7 5 7.2 5c2 0 3.7 1.1 4.8 2.7C13.1 6.1 14.8 5 16.8 5c3.5 0 5.7 3.1 4.4 6.5-1.7 4.3-9.2 9-9.2 9Z"/></svg>"#.to_string());
-    m.insert("ui-undo", stroke_svg("0 0 24 24", 1.8, r#"<path d="M9 7 4 12l5 5"/><path d="M4 12h9a6 6 0 0 1 0 12h-1"/>"#));
-    m.insert("ui-redo", stroke_svg("0 0 24 24", 1.8, r#"<path d="M15 7l5 5-5 5"/><path d="M20 12h-9a6 6 0 0 0 0 12h1"/>"#));
-    m.insert("ui-swap", stroke_svg("0 0 24 24", 1.8, r#"<path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/>"#));
-    m.insert("ui-play", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>"#.to_string());
-    m.insert("ui-stop", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>"#.to_string());
-    m.insert("ui-record", stroke_svg("0 0 24 24", 1.8, r#"<circle cx="12" cy="12" r="7"/>"#));
-    m.insert("ui-loop", stroke_svg("0 0 24 24", 1.8, r#"<path d="M18.5 12a6.5 6.5 0 1 1-2-4.7"/><path d="M17 3.5v4h-4"/>"#));
-    m.insert("ui-tuner", stroke_svg("0 0 24 24", 1.8, r#"<path d="M9 3v7a3 3 0 0 0 6 0V3"/><path d="M12 13v8"/>"#));
-    m.insert("ui-metronome", stroke_svg("0 0 24 24", 1.8, r#"<path d="M9 3.5h6L19 20.5H5L9 3.5Z"/><path d="M10 7.5h4"/><path d="M12 8.5v7"/><path d="M12 10.5l2.75-1.75"/>"#));
-    m.insert("ui-theme", stroke_svg("0 0 24 24", 1.8, r#"<path d="M12 3.5a8.5 8.5 0 0 0 0 17c1.2 0 1.9-.8 1.9-1.8 0-.5-.2-.9-.5-1.3-.3-.3-.5-.7-.5-1.2 0-1 .8-1.7 1.8-1.7h2.1a4.2 4.2 0 0 0 4.2-4.2C21 6.9 17 3.5 12 3.5Z"/><circle cx="7.6" cy="11.2" r="1.1"/><circle cx="10.4" cy="7.4" r="1.1"/><circle cx="15" cy="7.6" r="1.1"/>"#));
-    m.insert("ui-out-speaker", stroke_svg("0 0 24 24", 2.0, r#"<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 9.5c1.6 1 2.5 2.6 2.5 4.5s-.9 3.5-2.5 4.5"/>"#));
-    m.insert("ui-out-muted", stroke_svg("0 0 24 24", 2.0, r#"<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M5 5l14 14" stroke-width="2.2"/><path d="M16.5 9.5c1.6 1 2.5 2.6 2.5 4.5s-.9 3.5-2.5 4.5" opacity="0.25"/>"#));
-    m.insert("ui-eq-bars", stroke_svg("0 0 24 24", 2.0, r#"<path d="M4 21v-7M12 21V3M20 21v-11"/>"#));
-    m.insert("ui-wrap", stroke_svg("0 0 16 16", 1.5, r#"<path d="M2 3.5h12M2 8h9.25a2.25 2.25 0 0 1 0 4.5H7.5M9.25 10.75 7.5 12.5l1.75 1.75M2 12.5h3"/>"#));
-    m.insert("ui-power", stroke_svg("0 0 24 24", 2.2, r#"<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>"#));
-    m.insert("ui-check", stroke_svg("0 0 24 24", 2.4, r#"<polyline points="5 12 10 17 19 7"/>"#));
-    m.insert("ui-search", stroke_svg("0 0 24 24", 2.0, r#"<circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/>"#));
-    m.insert("ui-trash", stroke_svg("0 0 24 24", 2.0, r#"<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>"#));
-    m.insert("ui-gauge", stroke_svg("0 0 24 24", 1.8, r#"<path d="M4.5 16.5a8.5 8.5 0 1 1 15 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.3" fill="currentColor"/>"#));
-    m.insert("ui-input-jack", stroke_svg("0 0 24 24", 1.8, r#"<path d="M14.5 6.5 17.5 9.5"/><path d="m6 18 3-3 8-8a2.1 2.1 0 0 0-3-3l-8 8-3 3"/><path d="M5 19l-1 1"/>"#));
-    m.insert("ui-folder", stroke_svg("0 0 24 24", 1.8, r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>"#));
-    m.insert("ui-star", stroke_svg("0 0 24 24", 1.8, r#"<polygon points="12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4 12 2.5"/>"#));
-    m.insert("ui-star-filled", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4 12 2.5"/></svg>"#.to_string());
-    m.insert("ui-clock", stroke_svg("0 0 24 24", 1.8, r#"<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>"#));
-    m.insert("ui-sliders", stroke_svg("0 0 24 24", 1.8, r#"<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/>"#));
-    // Input mode routing diagrams (30x20 viewBox, identical to core/ui/ts/inputModeIcons.ts)
-    let im_open = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">"##;
-    let in_1 = r##"<circle cx="3" cy="5" r="2.2" fill="currentColor" stroke="none"/>"##;
-    let in_2 = r##"<circle cx="3" cy="15" r="2.2" fill="currentColor" stroke="none"/>"##;
-    let in_1_unused = r##"<circle cx="3" cy="5" r="1.7" stroke-width="1.3" opacity="0.4"/>"##;
-    let in_2_unused = r##"<circle cx="3" cy="15" r="1.7" stroke-width="1.3" opacity="0.4"/>"##;
-    let in_centre = r##"<circle cx="3" cy="10" r="2.2" fill="currentColor" stroke="none"/><path d="M5.2 10h6.3"/>"##;
-    let from_1 = r##"<path d="M5.2 5c3.3 0 3 5 6.3 5"/>"##;
-    let from_2 = r##"<path d="M5.2 15c3.3 0 3-5 6.3-5"/>"##;
-    let mono_chain = r##"<rect x="11.5" y="6.5" width="7" height="7" rx="1.8"/><path d="M18.5 10c2.6 0 2.6-5 5.2-5H27M18.5 10c2.6 0 2.6 5 5.2 5H27"/>"##;
-    let lanes = r##"<path d="M5.2 5h6.3M18.5 5H27M5.2 15h6.3M18.5 15H27"/>"##;
-    let stereo_chain = r##"<rect x="11.5" y="1.5" width="7" height="17" rx="2"/>"##;
-    let dual_chains = r##"<rect x="11.5" y="1.5" width="7" height="7" rx="1.8"/><rect x="11.5" y="11.5" width="7" height="7" rx="1.8"/>"##;
-    m.insert("ui-im-mono1", format!("{im_open}{in_1}{in_2_unused}{from_1}{mono_chain}</svg>"));
-    m.insert("ui-im-mono2", format!("{im_open}{in_1_unused}{in_2}{from_2}{mono_chain}</svg>"));
-    m.insert("ui-im-monoSum", format!("{im_open}{in_1}{in_2}{from_1}{from_2}{mono_chain}</svg>"));
-    m.insert("ui-im-stereo", format!("{im_open}{in_1}{in_2}{lanes}{stereo_chain}</svg>"));
-    m.insert("ui-im-dualMono", format!("{im_open}{in_1}{in_2}{lanes}{dual_chains}</svg>"));
-    m.insert("ui-im-mono", format!("{im_open}{in_centre}{mono_chain}</svg>"));
-    m
-}
-
 fn decode_base64_inline(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity((s.len() * 3) / 4);
     let mut buf: u32 = 0;
@@ -496,4 +533,43 @@ fn decode_base64_inline(s: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_referenced_ui_svgs_exist_in_shared_folder() {
+        let root = resolve_ui_asset_root();
+        let ui_icons_dir = root.join("images/icons/ui");
+        assert!(ui_icons_dir.is_dir(), "expected {:?}", ui_icons_dir);
+        let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&src_dir).expect("read src/ui").flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&p).unwrap_or_default();
+            let mut rest = content.as_str();
+            while let Some(idx) = rest.find("\"ui-") {
+                let after = &rest[idx + 1..];
+                if let Some(end) = after.find('"') {
+                    let name = &after[..end];
+                    if !name.ends_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                        if !ui_icons_dir.join(format!("{name}.svg")).exists() {
+                            missing.push(format!("{} (in {:?})", name, p.file_name().unwrap()));
+                        }
+                    }
+                    rest = &after[end + 1..];
+                } else {
+                    break;
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "Missing shared UI SVGs: {:?}", missing);
+    }
 }

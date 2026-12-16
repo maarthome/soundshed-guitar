@@ -116,39 +116,24 @@ pub fn build_effect_visualisation(
     let cat = s.assets.presentation.alias_category(&info.category);
     let name_lc = info.name.to_lowercase();
 
-    // 1. Parametric EQ (interactive response curve + draggable band handles; exclude Pitch-Tracking EQ)
+    // 1. Parametric EQ (interactive response curve + draggable band handles; exclude Pitch-Tracking EQ and Graphic EQ,
+    //    since Graphic EQ draws its curve unified behind its vertical faders inside custom_effects.rs)
     if !node.node_type.eq_ignore_ascii_case(crate::model_ext::GUID_EQ_PITCH_TRACKING)
+        && !node.node_type.eq_ignore_ascii_case(GUID_GRAPHIC_EQ)
+        && !name_lc.contains("graphic")
         && (node.node_type.eq_ignore_ascii_case(GUID_PARAMETRIC_EQ)
             || name_lc.contains("parametric")
-            || (cat == "eq" && !name_lc.contains("graphic")))
+            || cat == "eq")
     {
         return Some(build_eq_response_card(s, node, info, theme, true));
     }
 
-    // 2. Graphic EQ (response curve + visual band bars)
-    if node.node_type.eq_ignore_ascii_case(GUID_GRAPHIC_EQ) || name_lc.contains("graphic") {
-        return Some(build_eq_response_card(s, node, info, theme, false));
-    }
-
-    // 3. IR Cabinet / Simple Cab / Pickup Match (frequency response from engine)
-    if cat == "cab"
-        || node.node_type.eq_ignore_ascii_case(GUID_IR_CAB)
-        || node.node_type.eq_ignore_ascii_case(GUID_SIMPLE_CAB)
+    // 2. Simple Cab / Pickup Match (frequency response from engine — WebView does not draw this on IR Cab)
+    if node.node_type.eq_ignore_ascii_case(GUID_SIMPLE_CAB)
+        || node.node_type.eq_ignore_ascii_case(crate::model_ext::GUID_PICKUP_MATCH)
         || name_lc.contains("pickup")
-        || s.client
-            .response_curve
-            .as_ref()
-            .is_some_and(|rc| rc.node_id == node.id && !rc.freqs_hz.is_empty())
     {
         return Some(build_frequency_response_card(s, node, info, theme));
-    }
-
-    // 4. Dynamics / Compressor / Limiter / Gate transfer curve (exclude 4-band Multiband Comp & Multiband Gate)
-    if !node.node_type.eq_ignore_ascii_case(crate::model_ext::GUID_MULTIBAND_COMP)
-        && !node.node_type.eq_ignore_ascii_case(crate::model_ext::GUID_MULTIBAND_GATE)
-        && (cat == "dynamics" || name_lc.contains("comp") || name_lc.contains("gate") || name_lc.contains("limiter"))
-    {
-        return Some(build_dynamics_transfer_card(node, info, theme));
     }
 
     None
@@ -344,7 +329,7 @@ fn build_eq_response_card(
         sh = sh.line([x, EQ_PAD], [x, plot_h - EQ_PAD], 1.0, LineCap::Butt, grid_col);
     }
     // dB horizontal grid lines
-    for db in [-18.0, -9.0, 0.0, 9.0, 18.0] {
+    for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
         let y = db_to_y_pad(db, range_db, EQ_PAD, inner_h);
         let col = if db == 0.0 {
             set_alpha(theme.text_muted(), 0.35)
@@ -631,7 +616,7 @@ fn build_eq_response_card(
 
             if let Some(qk) = qk_wheel {
                 handle = handle.on_wheel(move |s: &mut AppState, wheel, _tx| {
-                    let step: f64 = if wheel.dy < 0.0 { 1.12 } else if wheel.dy > 0.0 { 1.0 / 1.12 } else { 1.0 };
+                    let step: f64 = if wheel.dy > 0.0 { 1.12 } else if wheel.dy < 0.0 { 1.0 / 1.12 } else { 1.0 };
                     if (step - 1.0).abs() > 0.001 {
                         let cur = s
                             .client
@@ -689,13 +674,13 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
     let plot_h = 136.0_f32;
     let inner_w = (plot_w - EQ_PAD * 2.0).max(40.0);
     let inner_h = (plot_h - EQ_PAD * 2.0).max(40.0);
-    let range_db = 18.0_f64;
+    let range_db = 12.0_f64;
 
-    let specs: [(&str, &str, &str, &str, f64, f64, f64, BandKind); 4] = [
-        ("L", "eq.lowGain", "eq.lowFreq", "eq.lowQ", 20.0, 500.0, 100.0, shape_to_low_kind(gc.eq_low_shape)),
-        ("LM", "eq.lowMidGain", "eq.lowMidFreq", "eq.lowMidQ", 100.0, 2000.0, 400.0, BandKind::Peak),
-        ("HM", "eq.highMidGain", "eq.highMidFreq", "eq.highMidQ", 500.0, 8000.0, 2000.0, BandKind::Peak),
-        ("H", "eq.highGain", "eq.highFreq", "eq.highQ", 2000.0, 16000.0, 6000.0, shape_to_high_kind(gc.eq_high_shape)),
+    let specs: [(&str, &str, &str, &str, f64, f64, f64, f64, BandKind); 4] = [
+        ("L", "eq.lowGain", "eq.lowFreq", "eq.lowQ", 20.0, 500.0, 100.0, 0.707, shape_to_low_kind(gc.eq_low_shape)),
+        ("LM", "eq.lowMidGain", "eq.lowMidFreq", "eq.lowMidQ", 100.0, 2000.0, 400.0, 1.0, BandKind::Peak),
+        ("HM", "eq.highMidGain", "eq.highMidFreq", "eq.highMidQ", 500.0, 8000.0, 2000.0, 1.0, BandKind::Peak),
+        ("H", "eq.highGain", "eq.highFreq", "eq.highQ", 2000.0, 16000.0, 8000.0, 0.707, shape_to_high_kind(gc.eq_high_shape)),
     ];
 
     let grid_col = theme.plot_grid();
@@ -707,7 +692,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         let x = freq_to_x_pad(f, EQ_PAD, inner_w);
         sh = sh.line([x, EQ_PAD], [x, plot_h - EQ_PAD], 1.0, LineCap::Butt, grid_col);
     }
-    for db in [-18.0, -9.0, 0.0, 9.0, 18.0] {
+    for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
         let y = db_to_y_pad(db, range_db, EQ_PAD, inner_h);
         sh = sh.line(
             [EQ_PAD, y],
@@ -747,7 +732,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         let f = x_to_freq_pad(x, EQ_PAD, inner_w);
         let mut db = 0.0;
         for (idx, b) in gc.eq_bands.iter().enumerate() {
-            db += eval_band_db(f, b.freq_hz, b.gain_db, b.q, specs[idx].7);
+            db += eval_band_db(f, b.freq_hz, b.gain_db, b.q, specs[idx].8);
         }
         pts.push([x, db_to_y_pad(db, range_db, EQ_PAD, inner_h)]);
     }
@@ -786,7 +771,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
     plot_box = apply_control_box(plot_box, &theme.skin.plot, None);
 
     for (idx, b) in gc.eq_bands.iter().enumerate() {
-        let (lbl, gk, fk, qk, fmin, fmax, fdef, _) = specs[idx];
+        let (lbl, gk, fk, qk, fmin, fmax, fdef, qdef, _) = specs[idx];
         let hx = freq_to_x_pad(b.freq_hz, EQ_PAD, inner_w);
         let hy = db_to_y_pad(b.gain_db, range_db, EQ_PAD, inner_h);
         let hcol = argb(EQ_BAND_COLORS[idx % EQ_BAND_COLORS.len()]);
@@ -838,10 +823,10 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
                     if drag.clicks >= 2 {
                         s.client.global_chain.eq_bands[idx].freq_hz = fdef;
                         s.client.global_chain.eq_bands[idx].gain_db = 0.0;
-                        s.client.global_chain.eq_bands[idx].q = 1.0;
+                        s.client.global_chain.eq_bands[idx].q = qdef;
                         s.proto.set_global_chain_param(fk, json!(fdef));
                         s.proto.set_global_chain_param(gk, json!(0.0));
-                        s.proto.set_global_chain_param(qk, json!(1.0));
+                        s.proto.set_global_chain_param(qk, json!(qdef));
                         s.eq_drag_start = None;
                         drag.data = -1.0;
                     } else {
@@ -1012,74 +997,6 @@ fn build_frequency_response_card(
         "FREQUENCY RESPONSE"
     };
     wrap_plot_card(theme, title, range_label, plot_box, axis_row)
-}
-
-fn build_dynamics_transfer_card(node: &GraphNode, info: &EffectTypeInfo, theme: &Theme) -> El {
-    let plot_w = 240.0_f32;
-    let plot_h = 112.0_f32;
-    let is_gate = info.name.to_lowercase().contains("gate");
-    let thresh = node.param("threshold", if is_gate { -55.0 } else { -18.0 });
-    let ratio = node.param("ratio", if is_gate { 8.0 } else { 4.0 }).max(1.0);
-    let makeup = node.param("makeup", node.param("makeupGain", 0.0));
-
-    let grid_col = theme.plot_grid();
-    let curve_col = theme.plot_curve();
-    let mut sh = Shape::new().view_box(plot_w, plot_h);
-
-    // Grid + 1:1 unity diagonal
-    for frac in [0.25, 0.5, 0.75] {
-        sh = sh.line([plot_w * frac, 0.0], [plot_w * frac, plot_h], 1.0, LineCap::Butt, grid_col);
-        sh = sh.line([0.0, plot_h * frac], [plot_w, plot_h * frac], 1.0, LineCap::Butt, grid_col);
-    }
-    sh = sh.line([0.0, plot_h], [plot_w, 0.0], 1.0, LineCap::Butt, set_alpha(theme.text_muted(), 0.3));
-
-    // Compute transfer curve from -80 dB to 0 dB
-    let mut pts = Vec::with_capacity(64);
-    for i in 0..64 {
-        let t = i as f64 / 63.0;
-        let in_db = -80.0 + t * 80.0;
-        let out_db = if is_gate {
-            if in_db < thresh {
-                (thresh - (thresh - in_db) * 2.5).max(-80.0)
-            } else {
-                in_db
-            }
-        } else if in_db > thresh {
-            (thresh + (in_db - thresh) / ratio + makeup).clamp(-80.0, 0.0)
-        } else {
-            (in_db + makeup).clamp(-80.0, 0.0)
-        };
-        let x = (t as f32) * plot_w;
-        let y = ((1.0 - (out_db + 80.0) / 80.0).clamp(0.0, 1.0) as f32) * plot_h;
-        pts.push([x, y]);
-    }
-    sh = sh.stroke(pts, 2.2, curve_col);
-
-    // Threshold marker
-    let tx = (((thresh + 80.0) / 80.0).clamp(0.0, 1.0) as f32) * plot_w;
-    sh = sh.line([tx, 0.0], [tx, plot_h], 1.2, LineCap::Butt, set_alpha(theme.accent(), 0.75));
-
-    let mut plot_box = el()
-        .w(plot_w)
-        .h(plot_h)
-        .clip_rounded(theme.skin.plot.radius)
-        .child(canvas(sh).size(plot_w, plot_h));
-    plot_box = apply_control_box(plot_box, &theme.skin.plot, None);
-
-    let axis = row()
-        .w(plot_w)
-        .justify_between()
-        .child(text("-80 dB").font(theme.ui_font(8.5, 500.0)).color(theme.text_muted()))
-        .child(text(format!("Thresh {:.0} dB", thresh)).font(theme.ui_font(8.5, 600.0)).color(theme.accent()))
-        .child(text("0 dB").font(theme.ui_font(8.5, 500.0)).color(theme.text_muted()));
-
-    wrap_plot_card(
-        theme,
-        if is_gate { "GATE TRANSFER" } else { "COMPRESSION CURVE" },
-        if is_gate { "EXPANDER" } else { "dB IN / OUT" },
-        plot_box,
-        axis,
-    )
 }
 
 fn wrap_plot_card(theme: &Theme, title: &str, range: &str, plot_box: El, footer_row: El) -> El {

@@ -7,6 +7,8 @@ use std::time::Instant;
 pub const GUID_AMP_NAM_BLEND: &str = "8a22c0f8-413b-42c1-b9ba-d543cf011d9e";
 pub const GUID_PICKUP_MATCH: &str = "df1f4ed4-5d84-4a21-9474-ad6ab014fca5";
 pub const GUID_EQ_PITCH_TRACKING: &str = "b8b9922c-72d0-4a5b-a387-4ebd13789e37";
+pub const GUID_TRANSPOSE_STFT: &str = "66b3a43a-72eb-4c7a-9c47-50e9ab24b718";
+pub const GUID_TRANSPOSE_HYBRID: &str = "1e14d6b1-16b3-49fe-9a43-60dbd7f8cc0f";
 pub const GUID_DYNAMICS_GATE: &str = "e8388de1-d262-4123-a123-8dbc56f657bc";
 pub const GUID_MULTIBAND_GATE: &str = "51e2f89c-c174-4c1b-aa40-2e5a08dc745c";
 pub const GUID_MULTIBAND_COMP: &str = "2bdf5236-8d4a-485c-9302-3a0479c3614d";
@@ -135,6 +137,7 @@ pub struct MultiRigMixerState {
     pub slots: HashMap<String, MixerSlotState>,
     pub mix_gain_db: f64,
     pub composite_presets: Vec<(String, String)>, // (id, name)
+    pub active_composite_preset_id: String,
 }
 
 impl Default for MultiRigMixerState {
@@ -144,6 +147,7 @@ impl Default for MultiRigMixerState {
             slots: HashMap::new(),
             mix_gain_db: 0.0,
             composite_presets: Vec::new(),
+            active_composite_preset_id: String::new(),
         }
     }
 }
@@ -578,6 +582,7 @@ pub struct MetronomeState {
     pub time_sig_den: i32,
     pub grouping: String,
     pub subdivision: String,
+    pub subdivisions: Vec<(String, i32)>, // engine-provided (id, ticksPerBeat)
     pub beat_pattern: Vec<String>, // UI tokens "accent"|"medium"|"normal"|"silent" (encoded to "H"/"M"/"L"/"S" string on wire!)
     pub current_beat: i32,
     pub tempo_locked: bool,
@@ -604,6 +609,7 @@ impl Default for MetronomeState {
             time_sig_den: 4,
             grouping: String::new(),
             subdivision: "1/4".to_string(),
+            subdivisions: Vec::new(),
             beat_pattern: vec![
                 "accent".to_string(),
                 "normal".to_string(),
@@ -693,6 +699,7 @@ pub struct LooperState {
     pub recorded_sec: f64,
     pub live_peaks: Vec<f32>,
     pub tempo_locked: bool,
+    pub tempo_bpm: f64,
     pub click: bool,
     pub bars: i32,
     pub bar_index: i32,
@@ -711,6 +718,7 @@ pub struct LooperState {
     pub dirty: bool,
     pub recoverable: bool,
     pub notice: String,
+    pub notice_detail: String,
     pub layers: Vec<LooperLayer>,
     pub projects: Vec<LooperProjectSummary>,
 }
@@ -733,6 +741,7 @@ impl Default for LooperState {
             recorded_sec: 0.0,
             live_peaks: Vec::new(),
             tempo_locked: false,
+            tempo_bpm: 0.0,
             click: false,
             bars: 4,
             bar_index: 0,
@@ -742,7 +751,7 @@ impl Default for LooperState {
             after_record: "play".to_string(),
             count_in_bars: 0,
             click_while_recording: true,
-            arm_threshold_db: -42.0,
+            arm_threshold_db: crate::ui_shared::LOOPER_ARM_THRESHOLD_DEFAULT,
             level: 1.0,
             max_seconds: 120.0,
             align_offset_ms: 0.0,
@@ -751,6 +760,7 @@ impl Default for LooperState {
             dirty: false,
             recoverable: false,
             notice: String::new(),
+            notice_detail: String::new(),
             layers: Vec::new(),
             projects: Vec::new(),
         }
@@ -813,6 +823,7 @@ pub struct PracticeStem {
     pub gain: f64,
     pub muted: bool,
     pub solo: bool,
+    pub waveform_peaks: Vec<f32>,
 }
 
 #[derive(Clone, Debug)]
@@ -825,6 +836,7 @@ pub struct SmartMetronomeState {
     pub time_sig_den: i32,
     pub offset_sec: f64,
     pub confidence: f64,
+    pub from_drums: bool,
 }
 
 impl Default for SmartMetronomeState {
@@ -838,6 +850,7 @@ impl Default for SmartMetronomeState {
             time_sig_den: 4,
             offset_sec: 0.0,
             confidence: 0.0,
+            from_drums: false,
         }
     }
 }
@@ -893,6 +906,7 @@ impl Default for PracticeToolState {
                 gain: 1.0,
                 muted: false,
                 solo: false,
+                waveform_peaks: Vec::new(),
             })
             .collect();
         Self {
@@ -964,6 +978,7 @@ pub struct RiffItem {
     pub used: bool,
     pub song_title: String,
     pub notes: String,
+    pub categories: Vec<String>,
     pub tags: Vec<String>,
     pub tempo_bpm: f64,
     pub time_sig_num: i32,
@@ -1060,6 +1075,7 @@ pub struct ScaleGuideState {
     pub dots_mode: String, // "notes" | "intervals" | "degrees"
     pub left_handed: bool,
     pub listen_enabled: bool,
+    pub listen_all_positions: bool,
     pub play_volume: f64,
     pub arpeggio_style: String, // "sweep" | "two" | "box"
     pub arpeggio_strings: i32,  // 0 = default, or 1..8
@@ -1069,6 +1085,7 @@ pub struct ScaleGuideState {
     pub scales: Vec<(String, String)>,       // (id, name)
     pub chords: Vec<(String, String)>,       // (id, name)
     pub progressions: Vec<(String, String)>, // (id, name)
+    pub user_progressions: Vec<(String, String, Vec<String>)>, // (id, name, chords)
     pub tunings: Vec<(String, String)>,      // (id, name)
     pub string_labels: Vec<String>,
     pub dots: Vec<ScaleGuideDot>,
@@ -1148,6 +1165,7 @@ impl Default for ScaleGuideState {
             dots_mode: "notes".to_string(),
             left_handed: false,
             listen_enabled: false,
+            listen_all_positions: false,
             play_volume: 1.0,
             arpeggio_style: "sweep".to_string(),
             arpeggio_strings: 0,
@@ -1191,6 +1209,7 @@ impl Default for ScaleGuideState {
                 ("12bar-blues".into(), "12-Bar Blues".into()),
                 ("ii-V-I".into(), "ii - V - I".into()),
             ],
+            user_progressions: Vec::new(),
             tunings: vec![
                 ("standard".into(), "E Standard".into()),
                 ("drop_d".into(), "Drop D".into()),
@@ -1342,6 +1361,7 @@ pub struct InputLevellingProfile {
     pub name: String,
     pub description: String,
     pub trim_db: f64,
+    pub peak_dbfs: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -1517,6 +1537,10 @@ pub struct DspPerfState {
     pub node_loudness: LoudnessReading,
     pub clip_counts: HashMap<String, u32>,
     pub input_raw_peak_10s: f64,
+    /// Structured `sldRoster` entries `(scope, preset_id, node_id)` in engine-reported order.
+    pub sld_roster: Vec<(String, String, String)>,
+    /// 10-second rolling peak hold per scoped node key (`owner::node_id`).
+    pub node_peak_10s: HashMap<String, (f64, std::time::Instant)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1618,9 +1642,14 @@ pub struct BlendModelMapping {
 pub struct BlendDefinition {
     pub id: String,
     pub name: String,
+    pub category: String,
     pub mode: String, // "interpolate" | "snap"
     pub axis: String, // "params" | "sweep"
     pub factory: bool,
+    pub parameters: Vec<String>,
+    pub models: Vec<String>,
+    pub tone_group_id: String,
+    pub tone_group_title: String,
     pub model_mappings: Vec<BlendModelMapping>,
 }
 
@@ -1658,6 +1687,7 @@ pub struct CompositeDefinition {
     pub exposed_params: Vec<CompositeExposedParam>,
     pub exposed_resources: Vec<CompositeExposedResource>,
     pub node_count: usize,
+    pub child_composite_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1745,10 +1775,12 @@ pub struct ToneSharingPublishState {
 pub struct CommunityItem {
     pub id: String,
     pub kind: String, // "preset" | "pack"
+    pub item_type: String,
     pub title: String,
     pub description: String,
     pub creator_name: String,
     pub creator_handle: String,
+    pub creator_avatar_url: String,
     pub downloads: i64,
     pub favorites: i64,
     pub rating: f64,
@@ -1757,6 +1789,19 @@ pub struct CommunityItem {
     pub archive_url: String,
     pub installed: bool,
     pub preset_count: usize,
+    pub moderation_status: String,
+    pub featured: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tone3000Creator {
+    pub username: String,
+    pub name: String,
+    pub avatar_url: String,
+    pub bio: String,
+    pub verified: bool,
+    pub tones_count: i64,
+    pub downloads_count: i64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1764,9 +1809,13 @@ pub struct Tone3000Tone {
     pub id: String,
     pub title: String,
     pub creator: String,
+    pub creator_name: String,
+    pub creator_avatar_url: String,
+    pub creator_verified: bool,
     pub gear: String,
     pub category: String,
     pub format: String, // "nam" | "ir"
+    pub platform: String,
     pub downloads: i64,
     pub favorites: i64,
     pub models_count: usize,
@@ -1775,9 +1824,22 @@ pub struct Tone3000Tone {
     pub description: String,
     pub license: String,
     pub architecture: String,
+    pub published_at: String,
+    pub url: String,
     pub tags: Vec<String>,
     pub makes: Vec<String>,
     pub models: Vec<Tone3000Model>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tone3000SimilarModel {
+    pub model_id: String,
+    pub model_name: String,
+    pub download_url: String,
+    pub size_label: String,
+    pub architecture: String,
+    pub tone: Tone3000Tone,
+    pub score: f64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1812,6 +1874,7 @@ pub struct AppInfoState {
     pub version: String,
     pub os: String,
     pub cpu: String,
+    pub data_folder: String,
     pub update_available_version: String,
     pub update_notes: String,
     pub update_url: String,
@@ -1826,6 +1889,7 @@ impl Default for AppInfoState {
             version: "dev".to_string(),
             os: std::env::consts::OS.to_string(),
             cpu: std::env::consts::ARCH.to_string(),
+            data_folder: String::new(),
             update_available_version: String::new(),
             update_notes: String::new(),
             update_url: String::new(),
@@ -1842,6 +1906,51 @@ pub struct Tone3000OAuthState {
     pub username: String,
     pub auth_url: String,
     pub error: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PresetLevelMeasurement {
+    pub request_id: String,
+    pub preset_id: String,
+    pub scene_id: String,
+    pub loading: bool,
+    pub integrated_lufs: Option<f64>,
+    pub peak_dbfs: Option<f64>,
+    pub rms_dbfs: Option<f64>,
+    pub duration_seconds: f64,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PresetArchiveSessionState {
+    pub active: bool,
+    pub archive_name: String,
+    pub archive_key: String,
+    pub preset_count: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PendingBlendImport {
+    pub title: String,
+    pub category: String,
+    pub expected_req_ids: HashSet<String>,
+    pub imported_model_ids: Vec<String>,
+    pub ready: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OutputStatusSmoothed {
+    pub peak_db: f64,
+    pub rms_db: f64,
+    pub dsp_load_percent: f64,
+    pub peak_dsp_load_percent: f64,
+    pub total_processing_us: f64,
+    pub total_latency_samples: i32,
+    pub sample_rate: f64,
+    pub momentary: Option<f64>,
+    pub short_term: Option<f64>,
+    pub integrated: Option<f64>,
+    pub updated_at: Option<Instant>,
 }
 
 #[derive(Clone, Debug)]
@@ -1874,6 +1983,8 @@ pub struct ExtendedState {
     pub community_has_more: bool,
     pub community_tag_filter: String,
     pub community_item_detail: Option<CommunityItem>,
+    pub community_item_detail_preset: Option<serde_json::Value>,
+    pub community_consent_accepted: Option<bool>,
     pub composite_edit: CompositeEditState,
     pub folder_browser_path: String,
     pub folder_browser_dirs: Vec<(String, String)>,
@@ -1886,6 +1997,26 @@ pub struct ExtendedState {
     pub visualizer_bg_fade: f64,
     pub inspected_preset: Option<crate::model::Preset>,
     pub tuner_cent_history: Vec<f64>,
+    pub tuner_freq_history: Vec<f64>,
+    pub tuner_conf_history: Vec<f64>,
+    pub pending_tuner_modal: Option<bool>,
+    pub pending_imported_layout: Option<(String, String, serde_json::Value)>,
+    pub raw_input_peak_hold: Option<(f64, Instant)>,
+    pub preset_validation: Option<(bool, Vec<String>, String)>,
+    pub preset_cleanup_report: Vec<String>,
+    pub preset_cleanup_cleaned: Option<serde_json::Value>,
+    pub pending_open_url: Option<String>,
+    pub window_custom_caption: bool,
+    pub pending_deep_link: Option<String>,
+    pub resource_tag_facets: Vec<(String, i64)>,
+    pub resource_tag_merges: Vec<(String, Vec<(String, i64)>)>,
+    pub collection_usage: HashMap<String, (bool, i64, Vec<String>)>,
+    pub blend_tool_result: Option<serde_json::Value>,
+    pub layout_preference_rules: Vec<serde_json::Value>,
+    pub resolved_layout_pref: Option<(String, String, Vec<String>)>,
+    pub last_tone_sharing_result: Option<serde_json::Value>,
+    pub last_tone3000_result: Option<serde_json::Value>,
+    pub last_jam_backing_result: Option<serde_json::Value>,
     pub mixer: MultiRigMixerState,
     pub tuner: TunerState,
     pub metronome: MetronomeState,
@@ -1927,11 +2058,38 @@ pub struct ExtendedState {
     pub composites: Vec<CompositeDefinition>,
     pub custom_effects: Vec<CustomEffectEntry>,
     pub layout_images: Vec<LayoutImageRef>,
+    /// Result of most recent async layout save (`Ok(layoutId)` / `Err(message)`).
+    pub layout_save_status: Option<Result<String, String>>,
     pub simple_cab_match: Option<SimpleCabMatchResult>,
     pub t3k_tones: Vec<Tone3000Tone>,
     pub t3k_loading: bool,
     pub t3k_error: String,
     pub t3k_selected_tone: Option<Tone3000Tone>,
+    pub t3k_tone_stack: Vec<Tone3000Tone>,
+    pub t3k_discover_tones: Vec<Tone3000Tone>,
+    pub t3k_discover_creators: Vec<Tone3000Creator>,
+    pub t3k_discover_loading: bool,
+    pub t3k_discover_error: String,
+    pub t3k_discover_fetched_at: Option<Instant>,
+    pub t3k_creators_failed: bool,
+    pub t3k_models_loading_for: String,
+    pub t3k_creator_more_tones: Vec<Tone3000Tone>,
+    pub t3k_creator_more_for: String,
+    pub t3k_similar_tones: Vec<Tone3000Tone>,
+    pub t3k_similar_for: String,
+    pub t3k_similar_label: String,
+    pub t3k_similar_query: String,
+    pub t3k_favorites_ids: HashSet<String>,
+    pub t3k_audio_results: Vec<Tone3000SimilarModel>,
+    pub t3k_audio_loading: bool,
+    pub t3k_audio_status: String,
+    pub t3k_audio_error: String,
+    pub t3k_audio_source_label: String,
+    pub t3k_audio_seed_model: Option<(Tone3000Tone, Tone3000Model)>,
+    pub t3k_audio_gear: String,
+    pub t3k_audio_verified_only: bool,
+    /// Decoded remote image responses queued by `protocol_ext::handle_http_response` for `Assets`.
+    pub incoming_remote_images: Vec<(String, Option<Vec<u8>>)>,
     /// Missing models already reported this session, as "type:id", so each is raised once.
     pub missing_reported: HashSet<String>,
     /// Missing TONE3000 models the user chose to download, awaiting their tone's model list.
@@ -1943,15 +2101,27 @@ pub struct ExtendedState {
     /// Ids sent for import; when one lands the preset's slots are reloaded.
     pub missing_importing: HashSet<String>,
     pub missing_reload_pending: bool,
+    /// Resource-picker TONE3000 import: (request_id, node_id, resource_type, resource_index).
+    pub pending_resource_assign: Option<(String, String, String, i32)>,
+    /// Populated once `resourceImported` arrives for `pending_resource_assign`: (node_id, rtype, rid, ridx).
+    pub completed_resource_assign: Option<(String, String, String, i32)>,
     pub backing_tracks: Vec<BackingTrackVideo>,
     pub backing_favorites: Vec<BackingTrackVideo>,
     pub backing_loading: bool,
     pub backing_error: String,
     pub active_backing_track: Option<BackingTrackVideo>,
+    pub backing_search_cache_pending: Option<serde_json::Value>,
     pub signal_test_result: String,
     pub signal_test_passed: bool,
     pub audio_device_available: bool,
     pub audio_device_error: String,
+    pub preset_level: PresetLevelMeasurement,
+    pub preset_archive_session: PresetArchiveSessionState,
+    pub output_status_smoothed: OutputStatusSmoothed,
+    pub pending_blend_import: Option<PendingBlendImport>,
+    pub community_is_admin: bool,
+    pub community_deep_link_filter: String,
+    pub resource_thumbnails: HashMap<String, String>,
 }
 
 impl Default for ExtendedState {
@@ -1985,6 +2155,8 @@ impl Default for ExtendedState {
             community_has_more: false,
             community_tag_filter: String::new(),
             community_item_detail: None,
+            community_item_detail_preset: None,
+            community_consent_accepted: None,
             composite_edit: CompositeEditState::default(),
             folder_browser_path: String::new(),
             folder_browser_dirs: Vec::new(),
@@ -1996,6 +2168,26 @@ impl Default for ExtendedState {
             visualizer_bg_fade: 0.30,
             inspected_preset: None,
             tuner_cent_history: Vec::new(),
+            tuner_freq_history: Vec::new(),
+            tuner_conf_history: Vec::new(),
+            pending_tuner_modal: None,
+            pending_imported_layout: None,
+            raw_input_peak_hold: None,
+            preset_validation: None,
+            preset_cleanup_report: Vec::new(),
+            preset_cleanup_cleaned: None,
+            pending_open_url: None,
+            window_custom_caption: false,
+            pending_deep_link: None,
+            resource_tag_facets: Vec::new(),
+            resource_tag_merges: Vec::new(),
+            collection_usage: HashMap::new(),
+            blend_tool_result: None,
+            layout_preference_rules: Vec::new(),
+            resolved_layout_pref: None,
+            last_tone_sharing_result: None,
+            last_tone3000_result: None,
+            last_jam_backing_result: None,
             mixer: MultiRigMixerState::default(),
             tuner: TunerState::default(),
             metronome: MetronomeState::default(),
@@ -2036,26 +2228,61 @@ impl Default for ExtendedState {
             composites: Vec::new(),
             custom_effects: Vec::new(),
             layout_images: Vec::new(),
+            layout_save_status: None,
             simple_cab_match: None,
             t3k_tones: Vec::new(),
             t3k_loading: false,
             t3k_error: String::new(),
             t3k_selected_tone: None,
+            t3k_tone_stack: Vec::new(),
+            t3k_discover_tones: Vec::new(),
+            t3k_discover_creators: Vec::new(),
+            t3k_discover_loading: false,
+            t3k_discover_error: String::new(),
+            t3k_discover_fetched_at: None,
+            t3k_creators_failed: false,
+            t3k_models_loading_for: String::new(),
+            t3k_creator_more_tones: Vec::new(),
+            t3k_creator_more_for: String::new(),
+            t3k_similar_tones: Vec::new(),
+            t3k_similar_for: String::new(),
+            t3k_similar_label: String::new(),
+            t3k_similar_query: String::new(),
+            t3k_favorites_ids: HashSet::new(),
+            t3k_audio_results: Vec::new(),
+            t3k_audio_loading: false,
+            t3k_audio_status: String::new(),
+            t3k_audio_error: String::new(),
+            t3k_audio_source_label: String::new(),
+            t3k_audio_seed_model: None,
+            t3k_audio_gear: "all".to_string(),
+            t3k_audio_verified_only: false,
+            incoming_remote_images: Vec::new(),
             missing_reported: HashSet::new(),
             missing_downloads: Vec::new(),
             missing_replies: HashMap::new(),
             missing_imports_ready: Vec::new(),
             missing_importing: HashSet::new(),
             missing_reload_pending: false,
+            pending_resource_assign: None,
+            completed_resource_assign: None,
             backing_tracks: Vec::new(),
             backing_favorites: Vec::new(),
             backing_loading: false,
             backing_error: String::new(),
             active_backing_track: None,
+            backing_search_cache_pending: None,
             signal_test_result: String::new(),
             signal_test_passed: false,
             audio_device_available: false,
             audio_device_error: String::new(),
+            preset_level: PresetLevelMeasurement::default(),
+            preset_archive_session: PresetArchiveSessionState::default(),
+            output_status_smoothed: OutputStatusSmoothed::default(),
+            pending_blend_import: None,
+            community_is_admin: false,
+            community_deep_link_filter: String::new(),
+            resource_thumbnails: HashMap::new(),
         }
     }
 }
@@ -2534,14 +2761,14 @@ pub fn in_resource_category(r: &crate::model::LibraryResource, cat: &str) -> boo
 }
 
 /// The resources prev/next step through on a slot: its category's, or every one if that is empty.
-pub fn resource_slot_nav_list(
-    list: &[crate::model::LibraryResource],
+pub fn resource_slot_nav_list<'a>(
+    list: &'a [crate::model::LibraryResource],
     hint: Option<&str>,
     current_id: &str,
-) -> Vec<crate::model::LibraryResource> {
+) -> Vec<&'a crate::model::LibraryResource> {
     let cat = resource_slot_category(list, hint, current_id);
-    let filtered: Vec<_> = list.iter().filter(|r| in_resource_category(r, &cat)).cloned().collect();
-    if filtered.is_empty() { list.to_vec() } else { filtered }
+    let filtered: Vec<_> = list.iter().filter(|r| in_resource_category(r, &cat)).collect();
+    if filtered.is_empty() { list.iter().collect() } else { filtered }
 }
 
 #[cfg(test)]
@@ -2602,7 +2829,7 @@ mod resource_category_tests {
     #[test]
     fn prev_next_steps_through_the_slots_category() {
         let list = vec![res("a", "amp"), res("p", "pedal"), res("f", "full-rig"), res("b", "Amp")];
-        let ids = |v: Vec<LibraryResource>| v.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        let ids = |v: Vec<&LibraryResource>| v.into_iter().map(|r| r.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(resource_slot_nav_list(&list, Some("amp"), "a")), ["a", "b"]);
         // A loaded resource from another category keeps its own category in view.
         assert_eq!(ids(resource_slot_nav_list(&list, Some("amp"), "p")), ["p"]);

@@ -177,6 +177,7 @@ pub struct EffectTypeInfo {
     pub presets: Vec<EffectPresetInfo>,
     pub exposed_resources: Vec<ExposedResourceInfo>,
     pub catalog_hidden: bool,
+    pub description: String,
 }
 
 impl EffectTypeInfo {
@@ -197,6 +198,7 @@ pub struct LibraryResource {
     pub gear: String,
     pub tone_type: String,
     pub file_path: String,
+    pub image_url: String,
     pub tags: Vec<String>,
     pub favorite: bool,
     pub input_level_dbu: Option<f64>,
@@ -213,6 +215,11 @@ pub struct LibraryResource {
     /// True when the app keeps its own copy of the file (imported or downloaded), as the
     /// engine's `inAppData` says. Only these are candidates for "Remove unused".
     pub in_app_data: Option<bool>,
+    /// The pack it came with (`resourceBrowser/libraryPacks.ts` `libraryPackOf`): its TONE3000
+    /// tone (`tone:<id>`) or its factory archive (`archive:<key>`); empty for the user's own files.
+    pub pack_key: String,
+    /// The pack's title; empty when the pack carries none (named from its models when grouped).
+    pub pack_title: String,
 }
 
 #[derive(Clone, Debug)]
@@ -234,6 +241,8 @@ pub struct GlobalChainConfig {
     pub gate_hysteresis_db: f64,
     pub gate_range_db: f64,
     pub gate_stereo_link: bool,
+    pub gate_mode: i32,      // 0 = Gate, 1 = Swell
+    pub gate_swell_ms: f64,  // 50..3000 ms
     pub pickup_enabled: bool,
     pub pickup_params: BTreeMap<String, f64>,
     pub transpose_semitones: f64,
@@ -262,6 +271,8 @@ impl Default for GlobalChainConfig {
             gate_hysteresis_db: 6.0,
             gate_range_db: -80.0,
             gate_stereo_link: true,
+            gate_mode: 0,
+            gate_swell_ms: 800.0,
             pickup_enabled: false,
             pickup_params: BTreeMap::new(),
             transpose_semitones: 0.0,
@@ -275,7 +286,7 @@ impl Default for GlobalChainConfig {
             eq_low_shape: 0,
             eq_high_shape: 0,
             doubler_enabled: false,
-            doubler_delay_ms: 15.0,
+            doubler_delay_ms: 6.0,
             doubler_mix: 0.5,
             doubler_detune: 0.0,
             output_gain_db: 0.0,
@@ -291,6 +302,14 @@ pub struct LevelReading {
     pub clip_count: i32,
     pub clipped: bool,
     pub channel_count: i32,
+    /// 2-second peak hold in dBFS (WebView `vuMeter.ts` `VU_PEAK_HOLD_MS = 2000`).
+    pub peak_hold_db: f64,
+    pub peak_hold_at: Option<std::time::Instant>,
+    /// Ballistic VU needle position `0..=1` driven by RMS (`0 VU = -18 dBFS`, `+3 VU` stop).
+    pub vu_rms_norm: f32,
+    /// PPM red peak dot position `0..=1` with `20 dB / 1.7 s` decay.
+    pub vu_peak_db: f64,
+    pub vu_updated_at: Option<std::time::Instant>,
 }
 
 impl Default for LevelReading {
@@ -301,12 +320,64 @@ impl Default for LevelReading {
             clip_count: 0,
             clipped: false,
             channel_count: 0,
+            peak_hold_db: -120.0,
+            peak_hold_at: None,
+            vu_rms_norm: 0.0,
+            vu_peak_db: -120.0,
+            vu_updated_at: None,
         }
+    }
+}
+
+impl LevelReading {
+    /// Updates ballistic VU needle (`0.54` RMS smoothing, `0 VU = -18 dBFS`), PPM peak dot
+    /// (`20 dB / 1.7 s` fall), and 2-second peak hold from a freshly parsed reading.
+    pub fn update_from(&mut self, fresh: LevelReading, now: std::time::Instant) {
+        let dt = self
+            .vu_updated_at
+            .map(|prev| now.duration_since(prev).as_secs_f64().clamp(0.0, 0.25))
+            .unwrap_or(0.033);
+        self.peak_db = fresh.peak_db;
+        self.rms_db = fresh.rms_db;
+        self.clip_count = fresh.clip_count;
+        self.clipped = fresh.clipped;
+        self.channel_count = fresh.channel_count;
+
+        // 2-second peak hold
+        let hold_expired = self
+            .peak_hold_at
+            .is_none_or(|t| now.duration_since(t).as_secs_f64() >= 2.0);
+        if hold_expired || fresh.peak_db >= self.peak_hold_db {
+            self.peak_hold_db = fresh.peak_db;
+            self.peak_hold_at = Some(now);
+        }
+
+        // Studio 1973 VU RMS needle: 0 VU = -18 dBFS, +3 VU = -15 dBFS -> linear amp ratio / sqrt(2)
+        let target_rms_norm = if fresh.rms_db.is_finite() && fresh.rms_db > -60.0 {
+            let vu_linear = 10.0_f64.powf((fresh.rms_db + 18.0) / 20.0) / std::f64::consts::SQRT_2;
+            vu_linear.clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let alpha = (1.0 - (1.0 - 0.54_f64).powf((dt / 0.033).max(0.1))) as f32;
+        self.vu_rms_norm += (target_rms_norm - self.vu_rms_norm) * alpha.clamp(0.05, 1.0);
+
+        // PPM red peak dot: instant attack, 20 dB / 1.7 s fall
+        let decay_db = (20.0 / 1.7) * dt;
+        let decayed = (self.vu_peak_db - decay_db).max(-120.0);
+        self.vu_peak_db = if fresh.peak_db.is_finite() {
+            fresh.peak_db.max(decayed)
+        } else {
+            decayed
+        };
+        self.vu_updated_at = Some(now);
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct TelemetryState {
+    pub raw_input: LevelReading,
+    pub has_raw_input: bool,
     pub input: LevelReading,
     pub output: LevelReading,
     pub nodes: HashMap<String, LevelReading>,

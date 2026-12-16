@@ -174,6 +174,24 @@ impl EngineTransport {
             Self::Embedded(h) => h.open_url(url),
         }
     }
+
+    pub fn set_youtube_player(&self, url: &str, x: f32, y: f32, w: f32, h: f32, visible: bool) {
+        match self {
+            Self::Standalone(b) => b.set_youtube_player(url, x, y, w, h, visible),
+            Self::Embedded(host) => {
+                let payload = serde_json::json!({
+                    "type": "runeYouTubePlayer",
+                    "url": url,
+                    "x": x,
+                    "y": y,
+                    "w": w,
+                    "h": h,
+                    "visible": visible,
+                });
+                host.send(&payload.to_string());
+            }
+        }
+    }
 }
 
 type SsgWakeCallback = extern "C" fn(*mut c_void);
@@ -195,6 +213,7 @@ type HttpReqFn = unsafe extern "C" fn(
     i32,
 );
 type OpenUrlFn = unsafe extern "C" fn(*const c_char);
+type YouTubePlayerFn = unsafe extern "C" fn(*mut c_void, *const c_char, f32, f32, f32, f32, i32);
 
 extern "C" fn wake_trampoline(user_data: *mut c_void) {
     if !user_data.is_null() {
@@ -214,13 +233,14 @@ pub struct EngineBridge {
     resolve_img_fn: ResolveImgFn,
     http_req_fn: Option<HttpReqFn>,
     open_url_fn: Option<OpenUrlFn>,
+    youtube_player_fn: Option<YouTubePlayerFn>,
     wake_box: Option<Box<Waker>>,
 }
 
 impl EngineBridge {
     pub fn load(profile_dir: Option<&str>, asset_root: &Path) -> Result<Self, String> {
         let dll_path = find_bridge_dll()
-            .ok_or_else(|| "soundshed_rune_bridge.dll not found".to_string())?;
+            .ok_or_else(|| "soundshed_rune_bridge library not found".to_string())?;
         unsafe {
             let lib = Library::new(&dll_path)
                 .map_err(|e| format!("failed to load {}: {e}", dll_path.display()))?;
@@ -247,6 +267,7 @@ impl EngineBridge {
                 .map_err(|e| e.to_string())?;
             let http_req_fn = lib.get::<HttpReqFn>(b"ssg_bridge_http_request\0").ok().map(|f| *f);
             let open_url_fn = lib.get::<OpenUrlFn>(b"ssg_bridge_open_url\0").ok().map(|f| *f);
+            let youtube_player_fn = lib.get::<YouTubePlayerFn>(b"ssg_bridge_youtube_player\0").ok().map(|f| *f);
 
             let c_profile = profile_dir.and_then(|s| CString::new(s).ok());
             let c_assets = CString::new(asset_root.to_string_lossy().as_ref())
@@ -271,6 +292,7 @@ impl EngineBridge {
                 resolve_img_fn,
                 http_req_fn,
                 open_url_fn,
+                youtube_player_fn,
                 wake_box: None,
             })
         }
@@ -363,6 +385,14 @@ impl EngineBridge {
             }
         }
     }
+
+    pub fn set_youtube_player(&self, url: &str, x: f32, y: f32, w: f32, h: f32, visible: bool) {
+        if let (Some(f), Ok(c)) = (self.youtube_player_fn, CString::new(url)) {
+            unsafe {
+                f(self.handle, c.as_ptr(), x, y, w, h, if visible { 1 } else { 0 });
+            }
+        }
+    }
 }
 
 impl Drop for EngineBridge {
@@ -383,7 +413,8 @@ fn find_bridge_dll() -> Option<PathBuf> {
     }
     let dll_name = if cfg!(target_os = "windows") {
         "soundshed_rune_bridge.dll"
-    } else if cfg!(target_os = "macos") {
+    } else if cfg!(target_vendor = "apple") {
+        // macOS and iOS alike (on iOS, target_os is "ios", not "macos").
         "libsoundshed_rune_bridge.dylib"
     } else {
         "libsoundshed_rune_bridge.so"
@@ -393,6 +424,8 @@ fn find_bridge_dll() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join(dll_name));
+            // An iOS app bundle (nano-rune/ios/build.sh) keeps the bridge in Frameworks/.
+            candidates.push(dir.join("Frameworks").join(dll_name));
         }
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

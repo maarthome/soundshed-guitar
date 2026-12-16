@@ -4,6 +4,7 @@
 
 #include "LooperControllerSession.h"
 #include "dsp/effects/BuiltinEffects.h"
+#include "uiclient/UiShared.generated.h"
 
 #include <filesystem>
 
@@ -25,6 +26,48 @@ void TestEnableAllocatesAndReports(Session& s)
     // A 30 s capture (two DI channels and the wet pair) and a spare the same size.
     Check(state.value("memoryMb", 0.0) > 40.0, "the capture buffer and a spare are held: " + state.dump());
     Check(state["settings"].value("maxSeconds", 0) == 30, "the state carries the settings");
+}
+
+// The engine takes every value the UIs offer, and nothing outside them (UiShared.generated.h).
+void TestSettingsTakeTheSharedLimits(Session& s)
+{
+    namespace shared = guitarfx::uiclient::shared;
+    const auto settle = [&s](const char* key, double value) {
+        s.Send({{"type", "setLooper"}, {key, value}});
+        s.Run(0.05);
+        return s.State()["settings"].value(key, -1000.0);
+    };
+    const auto range = [&settle](const char* key, double min, double max) {
+        Check(settle(key, min) == min && settle(key, max) == max, std::string(key) + ": both ends are kept");
+        Check(settle(key, min - 5.0) == min && settle(key, max + 5.0) == max, std::string(key) + ": clamped outside");
+    };
+    Check(s.State()["settings"].value("armThresholdDb", 0.0) == shared::kLooperArmThresholdDefault,
+          "the arm threshold's default");
+    range("armThresholdDb", shared::kLooperArmThresholdMin, shared::kLooperArmThresholdMax);
+    range("alignOffsetMs", shared::kLooperAlignOffsetMin, shared::kLooperAlignOffsetMax);
+    settle("armThresholdDb", shared::kLooperArmThresholdDefault);
+    settle("alignOffsetMs", 0.0);
+
+    const int bars = s.State()["settings"].value("bars", 0);
+    Check(settle("bars", shared::kLooperMaxBars) == shared::kLooperMaxBars &&
+              settle("bars", shared::kLooperMaxBars + 1) == shared::kLooperMaxBars,
+          "the longest loop in bars");
+    settle("bars", bars);
+
+    for (const int mb : shared::kLooperMemoryBudgetOptions)
+    {
+        Check(settle("memoryBudgetMb", mb) == mb, "a memory limit of " + std::to_string(mb) + " MB is kept");
+    }
+
+    settle("memoryBudgetMb", 512);
+
+    // The longest loops last: each change allocates a buffer that long.
+    for (const int seconds : shared::kLooperMaxSecondsOptions)
+    {
+        Check(settle("maxSeconds", seconds) == seconds, "a longest loop of " + std::to_string(seconds) + " s is kept");
+    }
+
+    settle("maxSeconds", 30);
 }
 
 void TestRecordAndStackLayers(Session& s)
@@ -133,6 +176,7 @@ bool Run(const fs::path& sandbox)
     Session session{host, controller};
 
     TestEnableAllocatesAndReports(session);
+    TestSettingsTakeTheSharedLimits(session);
     TestRecordAndStackLayers(session);
     TestLayerEditsAndUndo(session);
     TestClearAndSwitchOff(session);

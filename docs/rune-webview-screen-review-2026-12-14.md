@@ -31,10 +31,32 @@ New shared widgets (`nano-rune/src/ui/widgets.rs`):
 
 Trigger rectangles are kept in `AppState::anchor_rects` via `on_layout_tx(… tx.live_only())`, so a moving trigger never re-runs the view.
 
+## Second pass: one Rust UI (2026-12-14)
+
+The declarative-template variant (`nano-ssui/`: `.ssui.xml` templates compiled to Rune and C++20 Nano Q) was a fork of `nano-rune/` with the same backend. Only its view layer differed, and that had drifted further from the WebView (a Master knob, a wordmark, no amp art). It was removed, leaving `nano-rune/` as the only Rust UI; its last state is commit `22325904`. After that, every screen was captured again and compared with the WebView.
+
+| Screen | Problem | Fix |
+| --- | --- | --- |
+| Footer | Labelled tools on the left; theme name; A/B without a B slot; no demo ⋯. | The WebView layout: history and A\|B, demo clip ▾ with play, repeat and ⋯ (render rate and Render WAV only), centred tool icons (pads, tuner, MIDI, record, loop, debug), tempo group, "Theme". 42 px high. |
+| Control bar | "CONTROLS" heading, "PITCH", unformatted values, no peak readouts or chevrons. | Caret-only fold button, "TRANSPOSE", "+0.0 dB" / "-60 dB" / "+0 st" / "6.00 ms", peak readout above each meter, round chevrons for input levelling, gate settings and output status, input mode as text ("Mono In 1 ▾"). |
+| Doubler | Showed 15.00 ms against the WebView's 6.00 ms. | Rune parsed a `delay` parameter; the engine stores `time`. Default 6 ms. |
+| Preset toolbar | Large Publish button; New without ▾. | Boxed 30 px buttons: New ⊞▾, Edit, SAVE, SAVE AS, random, back/forward, share icon, ⋯▾. |
+| Chain | Taller area; the selected node showed its delete button all the time; scene badges larger. | 150 px default (more when the chain wraps onto extra rows); delete on hover only; WebView badge sizes. |
+| Tones tabs | Square tabs; "Library (Models & IRs)"; TONE3000 as text. | `pill_tab()` (the WebView `.tab-btn`), "Library", the TONE3000 logo. |
+| Your Presets | Folder header, tag chips, small cards, sort buttons. | Rail of Recents / Favourites / All Presets and folders (rename and delete on hover); search, All/User/Factory, "Name A-Z ▾", count; cards with folder path, stars, Details and Load. |
+| Library | Flat list; count 50 against 25; button-row filters. | Grouped by source pack (`toneId`/`groupId`, else the factory archive) with collapsible pack headers; LIBRARY and FOLDERS sidebar headings; All kinds ▾, ★, Tags ▾, Name ▾, Filters ▾ (architecture), ⋯ (import, rescan, remove unused). The count no longer adds the index to the library. |
+| Settings | Top tab buttons. | A left rail (220 px); DSP and UI sub-tabs use `pill_tab()`. |
+| Setlist | Pads replaced the whole page; flat "Empty Pad" tiles; "PERFORMANCE PADS" header. | The chain stays above the pads (with the split handle). Header "Add bank" \| Setlist/Effects \| PADS ▾. Bank strip as `setlistPads/view.ts`: the bank before (▼, or "First"), this bank (BANK n, name, "N of M paths visible", Edit; Save/Cancel/Delete while editing), the bank after (▲, or "Last"). Dashed tiles for empty pads: number, "Empty Path", "ASSIGN IN SETLIST" / "TAP TO LOAD" / "CURRENT", save button. The builder variant says "DROP A PRESET" / "DRAG TO MOVE". |
+| Modals | 40 % backdrop; tuner titled "Chromatic Tuner"; metronome showed "APP". | 70 % backdrop on every modal, as `css/modals/*.css`; "Tuner", "Live Tuner"; "STANDALONE" / "HOST TEMPO" as `metronome.ts`. |
+| Preset chooser | Dense list rows at the top of the window; no tag filter. | Opens under the preset bar; Presets / Multi-Rig pills; the standard tag chips as a filter; new-folder field above the list; Recents, Favourites, All Presets order; card rows with source badge and folder path, Details, "+ Mixer" / "In Mixer", rating. |
+| Community | "TONE SHARING" card, Search and Refresh buttons, tag chips. | Sign In chip, section list, Cards \| List switch, share hint; "SEARCH COMMUNITY PRESETS" row with All tags ▾ and Clear. |
+| Jam | Sidebar headings and icons. | The WebView's flat rail and its one hint card. |
+| Riff Library | Buttons in a different order, tag chips, plain empty text. | New Riff (red dot), Import, refresh; search, Tags ▾, All/Favourites/Unused, Use Riff Preset checkbox; tip line; empty card. |
+| Practice Tool | No projects; bare waveform. | Projects bar as `practiceTool/projectsPanel.ts`: saved projects ▾, Delete (confirms), name, Preset, Save, and the hint line. Projects live in the shared `practiceTool.projects` setting in the WebView's shape, so either UI recalls the other's. A recall opens the track and applies loops, active loop, volume, balance, speed, pitch and EQ once the file loads (`practice_projects.rs`, with a round-trip test). The player sits in a card with the file name, Browse File… and the drop hint. |
+
 ## Different on purpose
 
 - **Header wordmark and search icon** (Rune only): Rune has no browser chrome, and the search opens the command palette (Ctrl+K), which the WebView reaches by keyboard only.
-- **Jam sidebar headings and icons** ("BACKING TRACKS", "PRACTICE & TOOLS"): the WebView's flat list with a hint card scans less well. Same five entries.
 - **Fretboard colours follow the theme** rather than the WebView's fixed dark wood, so they stay readable in Light and Studio themes.
 - **Listen in the Scale Guide header**, and the chord wheel in the summary while listening: Rune's listen toggle has no WebView equivalent to copy. The WebView marks heard notes on its own.
 - **Global EQ "Reset Flat"** (Rune only): a convenience the WebView lacks, and harmless.
@@ -44,39 +66,24 @@ Trigger rectangles are kept in `AppState::anchor_rects` via `on_layout_tx(… tx
 - **Practice Tool score view, cursor and bar sync**: web-only by decision (see `nano-rune/README.md`).
 - **A2 badges appearing late**: timing only. They show once model metadata arrives.
 
+## Third pass: full end-to-end feature parity (2026-12-14)
+
+Following the second pass, a full four-phase parity sweep closed almost every remaining visual and functional difference against the WebView:
+
+| Phase | Area | Changes |
+| --- | --- | --- |
+| 1 | Control bar, effects, resource chooser | Fixed-width control-bar meter/peak readouts to prevent horizontal jitter during playback; Global Noise Gate flyout with Mode (`Gate`/`Swell`), Swell knob and WebView noise-floor meter; Graphic EQ translucent spectrum behind vertical sliders; Noise Gate / Multiband Gate learn meter; Mixer input cards; IR Cab full-rig warning, Radial/Proximity and Mics controls; removed non-WebView dynamics transfer plot; added TONE3000 tab to Effect Resource Chooser (`Library \| All Folders \| TONE3000`). |
+| 2 | Remote images & Tones | Fixed embedded `RuneUiEditor.cpp` startup message buffering so Your Presets populates reliably on launch; added remote artwork loader (`Assets::remote_image`); rebuilt Community Presets with deterministic top accent stripes, pack thumbnails, creator avatars, compact icon actions and single-line List view; rebuilt Your Presets toolbar (`All tags ▾`, `Setlist` toggle), sorted folder tree and source-filtered counts; built full 4-mode TONE3000 browser (`Discover`, `Search`, `By Audio` Tone2Vec, `Favourites`) with Popular Captures hero/chart, Creators strip and stackable Tone Detail page (`More from creator`, `Similar tones`, pre-selected models). |
+| 3 | Jam (Practice, Riffs, Backing Tracks, Scales) | Rebuilt Practice Tool stems from 6 columns into 6 stacked horizontal rows with per-stem interactive waveforms, loop region, playhead, card-wrapped tabs and active Quick Mix highlight; auto-reopens `practiceTool.lastProjectId` on startup; collapsed Riff Library row buttons into `Play` + `Star`/`Used`/`Edit`/`More ▾` dropdown and `Export: Auto ▾`; added auto-loaded 4-column YouTube Backing Tracks thumbnail grid (removed Clear YT Key) and global floating WebView2-backed YouTube player (`RuneBridge.cpp` + `RuneUiEditor.cpp`); taller 256 px Scale Guide fretboard and `"Listen marks the whole neck"` option. |
+| 4 | Compact chain, FX Library, Output Status, MIDI, Settings | Compact icon-tile signal chain in short compact windows (`920×600`) so the effect panel stays visible; added `Composite Effects` category and user composites to FX Library; customisable Output Status flyout tiles persisted to `ui.outputStatus.items` with per-tile remove and `+ Add` dropdown; roomy `820×620` MIDI & Automation modal with underlined tabs, checkboxes, always-visible Channel and Bank Select dropdowns and slot table headers; segmented `Layout Density` control in Settings → User Interface and WebView's 6 Help Topic cards in Settings → Help. |
+
 ## Open work items (Rune)
 
-Dropdowns still to convert, using the new `dropdown()`:
-1. Tones → Library filters: All/NAM/IR, Any Arch/A2/A1 and Sort are button rows. The WebView has All kinds ▾, ★, Tags ▾, Name ▾, Filters ▾ and ⋯.
-2. Tones → TONE3000 sort: Trending/Popular/Newest/Best Match → "Most Popular ▾".
-3. Tones → Community tag chips → "All tags ▾".
-4. Tones → Your Presets "Name A–Z" sort → dropdown.
-5. Settings → User Interface layout density → dropdown or segmented control.
-6. Setlist/pads count 4/6/8 → dropdown.
+Resolved in the third pass from the list below: 2, 5, 12, 13 (Composite Effects), 17 (taller fretboard + Listen all positions), 19, 20, 22, 23, 24, 25, 27, 28, 29, 30.
 
-Layout and aesthetics:
-7. Settings: top button tabs → the WebView's left vertical rail.
-8. Tones tabs: the WebView uses pills and the TONE3000 logo. Rune's "Library (Models & IRs)" label is longer than the WebView's.
-9. Footer: Rune shows labelled tool buttons on the left; the WebView uses centred icons, a "Theme" label rather than the theme name, and an A/B pair with a B slot. Rune also lacks the demo ⋯.
-10. Toolbar: Publish is a large orange labelled button (the WebView uses a share icon), and New lacks its ▾.
-11. Control bar: "CONTROLS" heading, "PITCH" (WebView: "TRANSPOSE"), and value formatting ("0.0dB" vs "+0.0 dB", "-60dB" vs "-60 dB", "+0st" vs "+0 st", "100Hz" vs "100 Hz"). The Doubler reads 15.0 ms against the WebView's 6.00 ms; check whether that is a different parameter or default.
-12. Chain: Rune's chain area is taller. The selected node shows its hover buttons all the time. While editing an effect, or in compact layout, the WebView collapses the chain to icon tiles while Rune keeps the full chain, wrapped onto two rows.
-13. FX Library: the WebView docks it in the effect panel area; Rune opens a centred modal. The Composite Effects category is missing.
-14. Setlist pads: the WebView keeps the chain visible and replaces only the effect panel; Rune replaces the whole page.
-15. Tuner: no scrim behind the modal.
-16. Tones → Library: grouped by source pack in the WebView (Rune is flat; counts 50 vs 25). The folder tree shows edit and delete icons on every row rather than on hover.
-17. Scale Guide: no progression editor (the WebView's Edit / New progression card). No "Listen marks the whole neck" setup option. Chord boxes sit in the summary rather than in a strip under the neck.
+Remaining optional/low-priority items:
 
-Feature gaps:
-18. Settings → Audio & MIDI in the Standalone: driver, device, channels, rate, buffer, mute input, control panel and MIDI devices. Rune has the device UI, but the headless scene shows the plugin's "host chooses the device" text, so check it in the real Standalone.
-19. Gate: Mode and Swell parameters.
-20. TONE3000 Discover: hero and ranked list with images, the "By Audio" mode, and "Powered by TONE3000" attribution (check against the API terms).
-21. Practice Tool: projects bar (saved projects, name, include preset, save) and the drop hint.
-22. IR Cab: the "chain already includes a cabinet" warning, Radial/Proximity, the Mics toggle, and the "Choose an IR / Browse" drop zone.
-23. Output status: customisable tiles.
-24. MIDI: program-change channel and bank-select options.
-25. Jam → Backing Tracks: no default results (the WebView searches "backing track"), and an unexplained "Clear YT Key" button.
-26. Community: no Create Pack button or hint card.
-27. Settings → Help: the WebView has topic cards; Rune has links. Settings → General: Data & Storage sits in a different place.
-
-At parity (no action needed): the MIDI modal layout, Looper, riff record, the BPM popover, and the New and Edit preset menus.
+- 13 (docking): FX Library opens as a centred modal rather than docked inside the effect panel.
+- 17 (progression editor): Scale Guide custom progression editor card and chord-box strip under the neck.
+- 18: Settings → Audio & MIDI Standalone device UI (exists in Rune; verify on live ASIO/WASAPI hardware).
+- 26: Community `+ Create Pack` publishing modal.

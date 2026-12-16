@@ -2,27 +2,54 @@ pub mod app_state;
 pub mod assets;
 pub mod bridge;
 pub mod chain_layout;
+// The JUCE-embedding C ABI (a desktop editor inside the plugin window). Not on Apple: iOS runs the
+// UI as its own app, and Rune embeds in a Metal layer there, not in the window handle this uses.
+#[cfg(not(target_vendor = "apple"))]
 pub mod embed_ffi;
 pub mod layouts;
+pub mod live_levels;
 pub mod model;
 pub mod model_ext;
+pub mod practice_projects;
 pub mod protocol;
 pub mod protocol_ext;
+pub mod rehearsal;
+pub mod small_alloc;
+pub mod text_field;
 pub mod theme;
 pub mod ui;
+pub mod ui_shared;
 
 use app_state::AppState;
-use rune::{Key, KeyEvent, Tx, Waker};
+use rune::{Key, KeyEvent, Tx, WakeKey, Waker};
+
+/// The wake `poll_app` re-arms every time it runs.
+const POLL_WAKE: WakeKey = WakeKey::new(1);
 
 pub fn setup_app(s: &mut AppState, waker: Waker) {
     s.assets.set_waker(waker.clone());
     if let Some(b) = &mut s.proto.bridge {
         b.set_waker(waker);
     }
+    s.proto.send("uiVisibility", serde_json::json!({ "visible": true }));
 }
 
-pub fn poll_app(s: &mut AppState, _now: f64, _tx: &mut Tx) -> bool {
-    s.poll_engine()
+/// Runs when the engine sends something, on input, and at the latest `poll_interval` after the
+/// last time: frames are drawn on demand, so nothing else would run the app's own timers (toasts,
+/// lease renewals, delayed saves) while the engine is quiet.
+pub fn poll_app(s: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
+    // A page being rehearsed isn't open: polling would load its feeds and save it as the last one.
+    if s.rehearsal.running() {
+        tx.wake_after_key(POLL_WAKE, s.poll_interval());
+        return false;
+    }
+    let repaint = s.poll_engine();
+    #[cfg(target_os = "ios")]
+    if s.rehearsal_due(repaint) {
+        tx.rehearse::<AppState>(|s| s.page = s.rehearsal.enter(s.page), |s| s.page = s.rehearsal.leave(s.page));
+    }
+    tx.wake_after_key(POLL_WAKE, s.poll_interval());
+    repaint
 }
 
 /// The key a Ctrl/Cmd chord was typed with, lowercased. The standalone window sends chords as
@@ -99,6 +126,93 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 
     let in_text = s.has_active_text_input();
 
+    // Keyboard navigation when a shared dropdown menu is open.
+    if s.dropdown.is_some() {
+        match &ev.key {
+            Key::Escape => {
+                s.dropdown = None;
+                return true;
+            }
+            Key::Down => {
+                if let Some(dd) = &mut s.dropdown {
+                    dd.move_highlight(1);
+                }
+                return true;
+            }
+            Key::Up => {
+                if let Some(dd) = &mut s.dropdown {
+                    dd.move_highlight(-1);
+                }
+                return true;
+            }
+            Key::Home => {
+                if let Some(dd) = &mut s.dropdown {
+                    dd.jump_first();
+                }
+                return true;
+            }
+            Key::End => {
+                if let Some(dd) = &mut s.dropdown {
+                    dd.jump_last();
+                }
+                return true;
+            }
+            Key::Enter => {
+                if let Some(dd) = s.dropdown.take() {
+                    if let Some(idx) = dd.highlighted {
+                        (dd.on_pick)(s, idx);
+                    }
+                }
+                return true;
+            }
+            Key::Text(t) if !ev.mods.ctrl && !ev.mods.alt && !ev.mods.cmd && t.chars().count() == 1 => {
+                if let Some(ch) = t.chars().next() {
+                    if ch == ' ' {
+                        if let Some(dd) = s.dropdown.take() {
+                            if let Some(idx) = dd.highlighted {
+                                (dd.on_pick)(s, idx);
+                            }
+                        }
+                        return true;
+                    }
+                    if ch.is_alphanumeric() {
+                        if let Some(dd) = &mut s.dropdown {
+                            dd.jump_typeahead(ch);
+                        }
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Command Palette Up/Down/Enter keyboard navigation
+    if s.command_palette_open {
+        match &ev.key {
+            Key::Down => {
+                s.command_palette_selected = s.command_palette_selected.saturating_add(1);
+                return true;
+            }
+            Key::Up => {
+                s.command_palette_selected = s.command_palette_selected.saturating_sub(1);
+                return true;
+            }
+            Key::Enter => {
+                ui::shell::execute_selected_command_palette_item(s);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    // FX Library Enter picks first matching effect
+    if s.effect_picker.is_some() && ev.key == Key::Enter {
+        if ui::chain::pick_first_effect_picker_item(s) {
+            return true;
+        }
+    }
+
     match &ev.key {
         Key::Escape => {
             // An open dropdown list or the Scale Guide setup closes first, leaving the modal under it.
@@ -138,6 +252,27 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 s.confirm_modal = None;
                 return true;
             }
+            if s.midi_add_target_open {
+                s.midi_add_target_open = false;
+                return true;
+            }
+            if s.save_preset_folder_open {
+                s.save_preset_folder_open = false;
+                return true;
+            }
+            if s.input_levelling_modal_open {
+                s.input_levelling_modal_open = false;
+                s.proto.send("stopInputLevellingTraining", serde_json::json!({}));
+                return true;
+            }
+            if s.looper_projects_open {
+                s.looper_projects_open = false;
+                return true;
+            }
+            if s.looper_options_open {
+                s.looper_options_open = false;
+                return true;
+            }
             if s.command_palette_open {
                 s.command_palette_open = false;
                 return true;
@@ -152,6 +287,10 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
             let any_open = s.is_heavy_modal_open()
                 || s.theme_flyout_open
+                || s.new_preset_menu_open
+                || s.preset_extra_menu_open
+                || s.effect_presets_menu_open
+                || s.jam_riff_capture_open
                 || s.input_mode_flyout_open
                 || s.input_levelling_flyout_open
                 || s.gate_settings_flyout_open
@@ -172,6 +311,10 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 s.close_all_popovers();
                 return true;
             }
+            if s.page == model::Page::Tones && s.tones_tab == 2 && s.client.ext.t3k_selected_tone.is_some() {
+                s.client.ext.t3k_selected_tone = None;
+                return true;
+            }
             if s.page == model::Page::Settings {
                 s.page = s.page_before_settings;
                 return true;
@@ -183,7 +326,7 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             s.close_all_popovers();
             s.command_palette_open = opening;
             if opening {
-                s.command_palette_query = rune::TextEdit::new("");
+                s.command_palette_query = crate::text_field::TextEdit::new("");
             }
             true
         }
@@ -316,11 +459,58 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
             false
         }
+        // Alt+Left / Alt+Right reorders the active scene left/right (matching WebView scene strip)
+        Key::Left | Key::Right
+            if !in_text
+                && ev.mods.alt
+                && !ev.mods.ctrl
+                && !ev.mods.cmd
+                && matches!(s.page, model::Page::Chain | model::Page::Effect)
+                && !s.is_heavy_modal_open() =>
+        {
+            let target = s.client.active_preset.as_ref().and_then(|p| {
+                if p.scenes.len() < 2 {
+                    return None;
+                }
+                let cur_idx = p
+                    .scenes
+                    .iter()
+                    .position(|sc| sc.id == s.client.active_scene_id)
+                    .unwrap_or(0);
+                let next_idx = if ev.key == Key::Left {
+                    cur_idx.checked_sub(1)?
+                } else {
+                    let n = cur_idx + 1;
+                    if n < p.scenes.len() { n } else { return None; }
+                };
+                Some((p.scenes[cur_idx].id.clone(), next_idx))
+            });
+            if let Some((sid, next_idx)) = target {
+                s.proto.move_scene(&sid, next_idx);
+                s.client.active_preset_dirty = true;
+                return true;
+            }
+            false
+        }
+        // Shift+F2 renames the active scene; F2 renames the selected effect node
         _ if !in_text
                 && is_function_key(ev, 2)
                 && matches!(s.page, model::Page::Chain | model::Page::Effect)
                 && !s.is_heavy_modal_open() =>
         {
+            if ev.mods.shift {
+                if let Some((sid, title)) = s.client.active_preset.as_ref().and_then(|p| {
+                    p.scenes
+                        .iter()
+                        .find(|sc| sc.id == s.client.active_scene_id)
+                        .or_else(|| p.scenes.first())
+                        .map(|sc| (sc.id.clone(), sc.title.clone()))
+                }) {
+                    s.scene_rename_id = Some(sid);
+                    s.scene_rename_edit = crate::text_field::TextEdit::new(&title);
+                    return true;
+                }
+            }
             let nid = s.selected_node_id.clone();
             if !nid.is_empty() && nid != model::INPUT_NODE_ID && nid != model::OUTPUT_NODE_ID {
                 let cur = s
@@ -331,7 +521,7 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                     .map(|n| s.client.node_display_name(n))
                     .unwrap_or_default();
                 s.effect_rename_node_id = Some(nid);
-                s.effect_rename_edit = rune::TextEdit::new(&cur);
+                s.effect_rename_edit = crate::text_field::TextEdit::new(&cur);
                 return true;
             }
             false
@@ -367,6 +557,23 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             s.proto.send_automation_key(&key_name, repeat, false, false, false);
             true
         }
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn polls_more_often_while_the_scale_guide_lights_notes() {
+        let mut s = AppState::for_tests();
+        s.poll_engine();
+        assert_eq!(s.poll_interval(), Duration::from_millis(250));
+
+        s.client.ext.scale_guide.playing = true;
+        s.client.ext.scale_guide.play_notes = vec![(0, 3, 0.0, 200.0)];
+        assert_eq!(s.poll_interval(), Duration::from_millis(33));
     }
 }
 

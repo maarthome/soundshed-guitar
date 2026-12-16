@@ -376,6 +376,7 @@ keeps the existing Library/Folder behavior.
 | `remoteAccess` | `{action, enabled?, password?}` | Standalone on Linux: Settings > Remote Access, the app's screen over VNC for a device whose own screen is a small touch panel. Handled by the JUCE adapter, never the engine (`juce/source/StandaloneRemoteAccess`, which runs `wayvnc` as a child process, so the app has to be in a wlroots Wayland session such as the one `run_pi_kiosk.sh` starts). `action` is `getState`, `setEnabled` (`{enabled}`: starts or stops the server; turning it on needs a password, makes a TLS certificate and an RSA key the first time, and leaves it off if the server does not start) `setPassword` (`{password}`: 6 to 64 printable ASCII characters with no space and no `#`; a running server is restarted with it) or `setWebEnabled` (`{enabled}`: browser access, which serves noVNC through `websockify` over HTTPS on port 6080, with the device's own certificate, and relays it to a second `wayvnc` that listens on the device only and takes the sign-in a browser can do; it runs only while remote access is on, and the server viewers use is left as it was). The switches and the password are kept in `settings/remote-access/settings.json` in the profile, readable by the user only, and a server left on starts with the app. Answered with `remoteAccessState`. The UI asks once, and only in the standalone app The browser page is `soundshed.html` (`juce/source/RemoteAccessViewerPage.h`, my_gui): noVNC's RFB client with the user name and password both, since noVNC's own `vnc.html` takes only a password from the address and so always stopped at its login dialog. `?password=...` (and `&username=...`, default `soundshed`) logs in at once; otherwise it asks, and can remember the password in the browser. The front page forwards there with the address's parameters |
 | `systemPower` | `{action}` | my_gui, standalone on Linux: the EXIT button's window. `action` is `getState`, `exit` (quit as closing the window does, saving its state) or `powerOff` (save the window and plugin state, then `systemctl poweroff`). Answered with `systemPowerState`, except `exit`, and a power-off that succeeds. Handled by the JUCE adapter, never the engine (`juce/source/StandaloneSystemPower`) |
 | `audioTuning` | `{action, priority?, periods?}` | Standalone on Linux: `action` is `getState`, `setRealtimePriority` (`priority` 0-95, 0 is off) or `setPeriods` (`periods` 2-4; reopens the audio device). Answered with `audioTuningState`. Both are saved in `<profile>/data/v1/settings/audio-tuning.json`. Handled by the JUCE adapter, never the engine (`juce/source/StandaloneAudioTuning`) |
+| `uiDiagnostic` | `{message}` | my_gui: one line for the session log (`logs/session-log.txt`, prefixed `[UI]`), to trace touch handling and the on-screen keyboard on a device (`ts/touchTap.ts` `logUiDiagnostic`). The engine only writes it down |
 | `watchSystemStats` | `{enabled}` | Standalone on Linux: starts (or with `enabled: false` stops) the `systemStats` feed. Sent once when the UI starts. Handled by the JUCE adapter, never the engine (`juce/source/StandaloneSystemStats`) |
 | `browsePracticeToolFile` | `{}` | Practice Tool: open native file browser for a backing track |
 | `loadPracticeToolFile` | `{path}` | Practice Tool: load a backing track by native path |
@@ -1572,6 +1573,43 @@ eq → bridge → state would otherwise close a cycle.
 - Gated behind `Features.PracticeTool` (`features.practiceTool.enabled`,
   default on), included in `JAM_PANEL_FEATURE_IDS` so the Jam panel experience as a
   whole still shows if only this section is enabled.
+
+## Shared Thin-UI Backend Services (`UiBackendService` & `UiBackendBlendLayoutService`)
+
+To keep WebView, Nano Q, and Rust Rune thin and prevent business-logic drift, shared non-visual workflows run in `core/src/controller/UiBackendService.cpp` and `core/src/controller/UiBackendBlendLayout.cpp`:
+
+| Message | Direction | Purpose |
+|---------|-----------|---------|
+| `validatePreset` | UI → Engine | Validates a preset JSON object (or active preset) via `PresetInspect`. |
+| `presetValidationResult` | Engine → UI | Returns `{ valid, errors[], json }`. |
+| `cleanupPreset` | UI → Engine | Strips unknown/blank fields and normalizes legacy resource refs via `PresetInspect`. |
+| `presetCleanupResult` | Engine → UI | Returns `{ cleaned, removedKeys[], normalizedAliases, removedGlobalEq, report[] }`. |
+| `duplicatePreset` | UI → Engine | Duplicates any stored preset by ID onto disk with a new UUID and optional folder. |
+| `presetDuplicated` | Engine → UI | Confirms `{ sourcePresetId, presetId, name, folderId }`. |
+| `getResourceTagFacets` | UI → Engine | Computes tag counts across `ResourceLibrary` + `LocalResourceIndex` and near-duplicate merge suggestions. |
+| `resourceTagFacets` | Engine → UI | Returns `{ resourceType, tags[], mergeSuggestions[] }`. |
+| `saveResourceFilter` | UI → Engine | Validates and persists a named filter under `resources.savedFilters`. |
+| `deleteResourceFilter` | UI → Engine | Removes a saved filter by ID from `resources.savedFilters`. |
+| `deleteResourceGroup` | UI → Engine | Deletes unused resources in a group/pack while keeping in-use entries. |
+| `resourceGroupDeleted` | Engine → UI | Reports `{ deletedCount, skippedInUseCount, skippedNames[] }`. |
+| `armControlMidiLearn` | UI → Engine | Resolves/creates global or per-preset automation slot, enforces slot limits, and arms MIDI learn. |
+| `midiLearnArmed` | Engine → UI | Confirms `{ slotId, address, scope }` armed for MIDI learn. |
+| `clearControlMidiLearn` | UI → Engine | Clears a control's MIDI mapping and removes empty per-preset slots. |
+| `practiceProjectAction` | UI → Engine | Unified Practice Tool CRUD (`save`, `recall`, `delete`, `addLink`, `removeLink`, `jumpBack`, `resetEq`). |
+| `scaleGuideProgressionAction` | UI → Engine | Saves or deletes custom user progressions under `scaleGuide.progressions`. |
+| `getCollectionUsage` | UI → Engine | Computes usage counts across stored presets, scenes, active preset, and layout rules. |
+| `collectionUsage` | Engine → UI | Returns `{ blends, composites, layouts }` usage maps (`inUse`, `count`, `usedBy[]`). |
+| `blendToolAction` | UI → Engine | Runs backend blend tools (`matchLevels`, `validate`, `inferParams`). |
+| `blendToolResult` | Engine → UI | Returns the result payload for the requested blend tool action. |
+| `layoutPreferenceAction` | UI → Engine | Lists, sets, deletes, or resolves `ui.layoutPreferences` rules with keyword suggestions. |
+| `layoutPreferenceResult` | Engine → UI | Returns `{ action, rules[], resolvedLayoutId?, activeRule?, sourceNote?, suggestedKeywords? }`. |
+| `patchEffectLayout` | UI → Engine | Merge-safe layout save preserving unedited fields (`overlays`, `textLabels`, `shadows`, etc.). |
+| `toneSharingAction` | UI → Engine | Dispatches backend Tone Sharing API requests (`fetchFeed`, `auth*`, `getProfile`/`updateProfile`, `getConsent`/`acceptConsent`, `fetchItemDetail`, `fetchPackDetail`, `savePack`/`deletePack`/`publishPack`, `toggleFavorite`, `rateItem`, `adminModerate`). |
+| `toneSharingResult` | Engine → UI | Returns `{ action, ok, status, data?, error? }` for `toneSharingAction`. |
+| `tone3000Action` | UI → Engine | Dispatches backend TONE3000 proxy/OAuth API requests (`discover`, `search`, `favorites`, `getToneModels`, `creatorTones`, `similarTones`, `toggleFavorite`). |
+| `tone3000Result` | Engine → UI | Returns `{ action, ok, status, data?, error? }` for `tone3000Action`. |
+| `jamBackingAction` | UI → Engine | Dispatches backend YouTube backing track search (`search`) and canonical `jam.favorites` mutations (`toggleFavorite`, `removeFavorite`). |
+| `jamBackingResult` | Engine → UI | Returns `{ action, ok, items?, favorites?, nextPageToken?, error? }` for `jamBackingAction`. |
 
 ## Performance Targets
 

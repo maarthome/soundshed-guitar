@@ -9,12 +9,19 @@ pub struct ProtocolClient {
     pub bridge: Option<EngineTransport>,
     pub roster_seq: i64,
     pub roster_keys: Vec<(String, String)>, // (owner::nodeId, nodeId)
+    /// The Scale Guide view last asked for.
+    pub(crate) scale_guide_asked: std::cell::RefCell<Value>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DrainResult {
     pub state_changed: bool,
     pub telemetry_changed: bool,
+    /// Input, output and node levels, loudness or DSP load: shown by `AppState::live_levels`.
+    pub levels_changed: bool,
+    /// A message came that was neither levels nor another high-frequency tick, whether or not it
+    /// changed anything visible.
+    pub other_messages: bool,
 }
 
 impl ProtocolClient {
@@ -23,6 +30,7 @@ impl ProtocolClient {
             bridge,
             roster_seq: -1,
             roster_keys: Vec::new(),
+            scale_guide_asked: Default::default(),
         }
     }
 
@@ -57,11 +65,12 @@ impl ProtocolClient {
     /// Returns `true` if any visible state changed.
     pub fn drain(&mut self, state: &mut ClientState) -> bool {
         let r = self.drain_with_kind(state);
-        r.state_changed || r.telemetry_changed
+        r.state_changed || r.telemetry_changed || r.levels_changed
     }
 
-    /// Like `drain`, but separates real UI state mutations from high-frequency metering ticks
-    /// (`sld`, `spectrum`, `nodeSpectrum`, `dspPerformance`) so complex modals can throttle telemetry repaints.
+    /// Like `drain`, but separates real UI state mutations from levels (`sld`, `sldL`,
+    /// `dspPerformance`), most of which need no view build, and from other high-frequency ticks,
+    /// whose repaints are throttled.
     pub fn drain_with_kind(&mut self, state: &mut ClientState) -> DrainResult {
         let Some(b) = &self.bridge else {
             return DrainResult::default();
@@ -74,13 +83,12 @@ impl ProtocolClient {
         for raw in msgs {
             if let Ok(val) = serde_json::from_str::<Value>(&raw) {
                 let mt = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                // Shown through `AppState::live_levels`, or read through `levels` / `dsp_perf`.
+                let is_levels = matches!(mt, "sld" | "sldL" | "dspPerformance");
                 let is_telem = matches!(
                     mt,
-                    "sld"
-                        | "sldS"
-                        | "sldL"
+                    "sldS"
                         | "sldA"
-                        | "dspPerformance"
                         | "tunerUpdate"
                         | "spatialPosition"
                         | "audioDeviceLevels"
@@ -88,8 +96,11 @@ impl ProtocolClient {
                         | "inputLevellingTraining"
                         | "riffCaptureProgress"
                 );
+                res.other_messages |= !is_levels && !is_telem;
                 if self.apply_message(&val, state) {
-                    if is_telem {
+                    if is_levels {
+                        res.levels_changed = true;
+                    } else if is_telem {
                         res.telemetry_changed = true;
                     } else {
                         res.state_changed = true;
@@ -253,6 +264,7 @@ impl ProtocolClient {
             }
             "sldRoster" => {
                 self.roster_keys.clear();
+                state.ext.dsp_perf.sld_roster.clear();
                 self.roster_seq = m.get("seq").and_then(|v| v.as_i64()).unwrap_or(-1);
                 if let Some(arr) = m.get("nodes").and_then(|v| v.as_array()) {
                     for entry in arr {
@@ -266,6 +278,11 @@ impl ProtocolClient {
                                 } else {
                                     preset_id
                                 };
+                                state.ext.dsp_perf.sld_roster.push((
+                                    scope.to_string(),
+                                    preset_id.to_string(),
+                                    node_id.to_string(),
+                                ));
                                 self.roster_keys
                                     .push((format!("{owner}::{node_id}"), node_id.to_string()));
                             }
@@ -276,9 +293,28 @@ impl ProtocolClient {
                 protocol_ext::apply_extended_message(msg_type, m, state)
             }
             "sld" => {
+                let now = std::time::Instant::now();
+                if let Some(arr) = m.get("r").and_then(|v| v.as_array()) {
+                    let raw_in = parse_level_tuple(arr, 0, false);
+                    state.telemetry.raw_input.update_from(raw_in, now);
+                    state.telemetry.has_raw_input = true;
+                    let next = match state.ext.raw_input_peak_hold {
+                        Some((prev, started)) if now.duration_since(started).as_secs_f64() < 10.0 => {
+                            if raw_in.peak_db > prev {
+                                (raw_in.peak_db, now)
+                            } else {
+                                (prev, started)
+                            }
+                        }
+                        _ => (raw_in.peak_db, now),
+                    };
+                    state.ext.raw_input_peak_hold = Some(next);
+                    state.ext.dsp_perf.input_raw_peak_10s = next.0;
+                }
                 if let Some(arr) = m.get("i").and_then(|v| v.as_array()) {
-                    state.telemetry.input = parse_level_tuple(arr, 0, false);
-                    if state.telemetry.input.peak_db > state.ext.dsp_perf.input_raw_peak_10s {
+                    let fresh = parse_level_tuple(arr, 0, false);
+                    state.telemetry.input.update_from(fresh, now);
+                    if state.ext.raw_input_peak_hold.is_none() && state.telemetry.input.peak_db > state.ext.dsp_perf.input_raw_peak_10s {
                         state.ext.dsp_perf.input_raw_peak_10s = state.telemetry.input.peak_db;
                     }
                     if state.telemetry.input.clipped {
@@ -286,7 +322,8 @@ impl ProtocolClient {
                     }
                 }
                 if let Some(arr) = m.get("o").and_then(|v| v.as_array()) {
-                    state.telemetry.output = parse_level_tuple(arr, 0, false);
+                    let fresh = parse_level_tuple(arr, 0, false);
+                    state.telemetry.output.update_from(fresh, now);
                     if state.telemetry.output.clipped {
                         *state.ext.dsp_perf.clip_counts.entry("__output__".to_string()).or_insert(0) += 1;
                     }
@@ -301,6 +338,13 @@ impl ProtocolClient {
                                 if r.clipped {
                                     *state.ext.dsp_perf.clip_counts.entry(key.clone()).or_insert(0) += 1;
                                 }
+                                let next_pk = match state.ext.dsp_perf.node_peak_10s.get(key).copied() {
+                                    Some((prev, started)) if now.duration_since(started).as_secs_f64() < 10.0 => {
+                                        if r.peak_db > prev { (r.peak_db, now) } else { (prev, started) }
+                                    }
+                                    _ => (r.peak_db, now),
+                                };
+                                state.ext.dsp_perf.node_peak_10s.insert(key.clone(), next_pk);
                                 state.telemetry.nodes.insert(key.clone(), r);
                                 state.telemetry.nodes.insert(node_id.clone(), r);
                             }
@@ -371,20 +415,6 @@ impl ProtocolClient {
                     return true;
                 }
                 false
-            }
-            "demoPlaybackState" | "demoState" => {
-                if let Some(playing) = m.get("playing").and_then(|v| v.as_bool()) {
-                    state.demo_playing = playing;
-                }
-                if let Some(repeat) = m.get("loop").or_else(|| m.get("repeat")).and_then(|v| v.as_bool()) {
-                    state.demo_repeat = repeat;
-                }
-                if let Some(id) = m.get("clipId").and_then(|v| v.as_str()) {
-                    if !id.is_empty() {
-                        state.active_demo_clip_id = id.to_string();
-                    }
-                }
-                true
             }
             "notification" => {
                 if let Some(msg) = m.get("message").and_then(|v| v.as_str()) {
@@ -955,11 +985,12 @@ impl ProtocolClient {
             .map(|n| n.node_type.clone())
             .unwrap_or_default();
         if node_type.starts_with("composite:") {
-            let slot_index = resource_index.max(0);
-            if let Some(er) = state
-                .find_effect_type(&node_type)
-                .and_then(|info| info.exposed_resources.iter().find(|er| er.resource_index == slot_index))
-            {
+            let slot_index = resource_index.max(0) as usize;
+            if let Some(er) = state.find_effect_type(&node_type).and_then(|info| {
+                info.exposed_resources
+                    .get(slot_index)
+                    .or_else(|| info.exposed_resources.iter().find(|er| er.resource_index == slot_index as i32))
+            }) {
                 if !er.resource_id.is_empty() {
                     payload["exposedResourceId"] = json!(er.resource_id);
                 }
@@ -971,6 +1002,21 @@ impl ProtocolClient {
     pub fn set_theme(&self, state: &mut ClientState, theme_id: &str) {
         state.theme = normalize_theme(theme_id);
         self.send("setTheme", json!({ "theme": state.theme }));
+        self.send_window_chrome_for_theme(&state.theme);
+    }
+
+    /// Sends native Win11 DWM caption/text/border tint matching WebView `windowChrome.ts`.
+    pub fn send_window_chrome_for_theme(&self, theme_id: &str) {
+        let th = crate::theme::Theme::by_name(theme_id);
+        let to_hex = |argb: u32| format!("#{:06x}", argb & 0x00FF_FFFF);
+        self.send(
+            "setWindowChrome",
+            json!({
+                "caption": to_hex(th.info.tokens.bg_primary),
+                "text": to_hex(th.info.tokens.text_primary),
+                "border": to_hex(th.info.tokens.border_light),
+            }),
+        );
     }
 
     pub fn set_output_muted(&self, state: &mut ClientState, muted: bool) {
@@ -1284,28 +1330,32 @@ impl ProtocolClient {
             .as_ref()
             .map(|p| p.name.as_str())
             .unwrap_or("Preset");
-        let sel = &state.active_demo_clip_id;
-        if let Some(take_id) = sel.strip_prefix("riff:") {
-            self.send(
-                "renderDemoAudio",
-                json!({
-                    "takeId": take_id,
-                    "title": preset_name,
-                    "suggestedName": format!("{preset_name}-demo.wav"),
-                    "renderSampleRate": state.demo_render_sample_rate,
-                }),
-            );
+        let sel = if state.active_demo_clip_id.is_empty() {
+            state
+                .demo_clips
+                .first()
+                .map(|c| c.id.clone())
+                .unwrap_or_else(|| "di-riff-01".to_string())
         } else {
-            self.send(
-                "renderDemoAudio",
-                json!({
-                    "clipId": sel,
-                    "title": preset_name,
-                    "suggestedName": format!("{preset_name}-demo.wav"),
-                    "renderSampleRate": state.demo_render_sample_rate,
-                }),
-            );
+            state.active_demo_clip_id.clone()
+        };
+        let mut payload = if let Some(take_id) = sel.strip_prefix("riff:") {
+            json!({
+                "takeId": take_id,
+                "title": preset_name,
+                "suggestedName": format!("{preset_name}-demo.wav"),
+            })
+        } else {
+            json!({
+                "clipId": sel,
+                "title": preset_name,
+                "suggestedName": format!("{preset_name}-demo.wav"),
+            })
+        };
+        if state.demo_render_sample_rate > 0 {
+            payload["renderSampleRate"] = json!(state.demo_render_sample_rate);
         }
+        self.send("renderDemoAudio", payload);
     }
 
     pub fn toggle_metronome(&self, state: &mut ClientState) {
@@ -1341,16 +1391,60 @@ impl ProtocolClient {
         self.send("newPreset", json!({}));
     }
 
-    pub fn load_random_preset(&self, state: &ClientState) {
-        if state.preset_list.is_empty() {
+    pub fn load_random_preset(&self, state: &ClientState, folder_filter: &str) {
+        fn find_folder<'a>(
+            folders: &'a [crate::model_ext::PresetFolder],
+            id: &str,
+        ) -> Option<&'a crate::model_ext::PresetFolder> {
+            for f in folders {
+                if f.id == id {
+                    return Some(f);
+                }
+                if let Some(c) = find_folder(&f.children, id) {
+                    return Some(c);
+                }
+            }
+            None
+        }
+        let folder_ids: Option<std::collections::HashSet<String>> = if folder_filter == "__recents__" {
+            Some(state.ext.preset_recents.iter().cloned().collect())
+        } else if folder_filter == "__favorites__" {
+            Some(state.favorite_preset_ids.iter().cloned().collect())
+        } else if !folder_filter.is_empty() {
+            find_folder(&state.ext.preset_folders, folder_filter).map(|f| {
+                let mut set = std::collections::HashSet::new();
+                f.collect_all_preset_ids(&mut set);
+                set
+            })
+        } else {
+            None
+        };
+        let mut pool: Vec<&PresetSummary> = state
+            .preset_list
+            .iter()
+            .filter(|p| state.preset_passes_source(p))
+            .filter(|p| folder_ids.as_ref().is_none_or(|s| s.contains(&p.id)))
+            .filter(|p| p.id != state.active_preset_id)
+            .collect();
+        if pool.is_empty() {
+            pool = state
+                .preset_list
+                .iter()
+                .filter(|p| state.preset_passes_source(p) && p.id != state.active_preset_id)
+                .collect();
+        }
+        if pool.is_empty() {
+            pool = state.preset_list.iter().collect();
+        }
+        if pool.is_empty() {
             return;
         }
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos() as usize)
             .unwrap_or(7);
-        let idx = seed % state.preset_list.len();
-        self.load_preset(&state.preset_list[idx].id);
+        let idx = seed % pool.len();
+        self.load_preset(&pool[idx].id);
     }
 }
 
@@ -1375,6 +1469,7 @@ fn parse_level_tuple(arr: &[Value], offset: usize, with_channels: bool) -> Level
         } else {
             2
         },
+        ..LevelReading::default()
     }
 }
 
@@ -1672,6 +1767,7 @@ fn parse_effect_type(v: &Value) -> Option<EffectTypeInfo> {
         .unwrap_or_default();
 
     let catalog_hidden = obj.get("catalogHidden").and_then(|x| x.as_bool()).unwrap_or(false);
+    let description = obj.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string();
 
     Some(EffectTypeInfo {
         effect_type,
@@ -1683,6 +1779,7 @@ fn parse_effect_type(v: &Value) -> Option<EffectTypeInfo> {
         presets,
         exposed_resources,
         catalog_hidden,
+        description,
     })
 }
 
@@ -1697,7 +1794,26 @@ fn parse_library_resource(rtype: &str, v: &Value) -> Option<LibraryResource> {
             .unwrap_or("")
             .to_string()
     };
+    let meta_str = |k: &str| meta.and_then(|m| m.get(k)).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let tone_id = {
+        let t = meta_str("toneId");
+        if t.is_empty() { meta_str("groupId") } else { t }
+    };
+    let (pack_key, pack_title) = if !tone_id.is_empty() {
+        let t = meta_str("toneTitle");
+        (format!("tone:{tone_id}"), if t.is_empty() { meta_str("groupName") } else { t })
+    } else {
+        let archive = meta_str("factoryArchiveKey");
+        if archive.is_empty() {
+            (String::new(), String::new())
+        } else {
+            let title = archive.replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+            (format!("archive:{archive}"), title)
+        }
+    };
     Some(LibraryResource {
+        pack_key,
+        pack_title,
         name: obj.get("name").and_then(|x| x.as_str()).unwrap_or(&id).to_string(),
         id,
         resource_type: obj
@@ -1712,6 +1828,7 @@ fn parse_library_resource(rtype: &str, v: &Value) -> Option<LibraryResource> {
         gear: str_field("gear"),
         tone_type: str_field("toneType"),
         file_path: str_field("filePath"),
+        image_url: str_field("imageUrl"),
         tags: obj
             .get("tags")
             .and_then(|x| x.as_array())
@@ -1799,6 +1916,8 @@ fn parse_global_chain(v: &Value, gc: &mut GlobalChainConfig) {
                         if let Some(hy) = pnum("hysteresis") { gc.gate_hysteresis_db = hy; }
                         if let Some(rg) = pnum("range") { gc.gate_range_db = rg; }
                         if let Some(sl) = pnum("stereoLink") { gc.gate_stereo_link = sl >= 0.5; }
+                        if let Some(md) = pnum("mode") { gc.gate_mode = md.round() as i32; }
+                        if let Some(sw) = pnum("swell") { gc.gate_swell_ms = sw; }
                     }
                     "global_pickup" | "global-pickup" | "pickup" => {
                         gc.pickup_enabled = en;
@@ -1834,7 +1953,7 @@ fn parse_global_chain(v: &Value, gc: &mut GlobalChainConfig) {
                     }
                     "global_doubler" | "global-doubler" | "doubler" => {
                         gc.doubler_enabled = en;
-                        if let Some(d) = pnum("delay") { gc.doubler_delay_ms = d; }
+                        if let Some(d) = pnum("time").or_else(|| pnum("delay")) { gc.doubler_delay_ms = d; }
                         if let Some(mx) = pnum("mix") { gc.doubler_mix = mx; }
                         if let Some(dt) = pnum("detune") { gc.doubler_detune = dt; }
                     }

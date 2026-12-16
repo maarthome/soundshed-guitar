@@ -3,6 +3,7 @@
 #include "PluginProcessorAdapter.h"
 #include "net/Http.h"
 #include "util/Base64.h"
+#include "util/FileSystem.h"
 #include "util/PathEncoding.h"
 
 #include <nlohmann/json.hpp>
@@ -17,6 +18,9 @@
     #include <windows.h>
     #include <windowsx.h>
     #include <shellapi.h>
+    #if defined(JUCE_USE_WIN_WEBVIEW2) && JUCE_USE_WIN_WEBVIEW2
+        #include "../../nano-rune/bridge/Win32YouTubeWebView.h"
+    #endif
 #endif
 
 namespace
@@ -42,6 +46,7 @@ extern "C"
     using FnResize = void (*)(void* inst, float w, float h, float scale);
     using FnSetOrigin = void (*)(void* inst, int32_t x, int32_t y);
     using FnFrame = uint32_t (*)(void* inst);
+    using FnWakeAfter = double (*)(const void* inst);
     using FnPointerMove = void (*)(void* inst, float x, float y);
     using FnPointerButton = void (*)(void* inst, float x, float y, uint8_t button, uint8_t down);
     using FnPointerLeave = void (*)(void* inst);
@@ -63,6 +68,7 @@ struct RuneApi
     FnResize resize = nullptr;
     FnSetOrigin setOrigin = nullptr;
     FnFrame frame = nullptr;
+    FnWakeAfter wakeAfter = nullptr;
     FnPointerMove pointerMove = nullptr;
     FnPointerButton pointerButton = nullptr;
     FnPointerLeave pointerLeave = nullptr;
@@ -87,6 +93,7 @@ struct RuneApi
         resize = reinterpret_cast<FnResize>(lib.getFunction("rune_ui_resize"));
         setOrigin = reinterpret_cast<FnSetOrigin>(lib.getFunction("rune_ui_set_window_origin"));
         frame = reinterpret_cast<FnFrame>(lib.getFunction("rune_ui_frame"));
+        wakeAfter = reinterpret_cast<FnWakeAfter>(lib.getFunction("rune_ui_wake_after"));
         pointerMove = reinterpret_cast<FnPointerMove>(lib.getFunction("rune_ui_pointer_move"));
         pointerButton = reinterpret_cast<FnPointerButton>(lib.getFunction("rune_ui_pointer_button"));
         pointerLeave = reinterpret_cast<FnPointerLeave>(lib.getFunction("rune_ui_pointer_leave"));
@@ -97,7 +104,7 @@ struct RuneApi
         focus = reinterpret_cast<FnFocus>(lib.getFunction("rune_ui_focus"));
         getCursor = reinterpret_cast<FnGetCursor>(lib.getFunction("rune_ui_get_cursor"));
         return abiVersion != nullptr && abiVersion() == 1 && create != nullptr && destroy != nullptr &&
-               pushMessage != nullptr && resize != nullptr && frame != nullptr;
+               pushMessage != nullptr && resize != nullptr && frame != nullptr && wakeAfter != nullptr;
     }
 };
 
@@ -206,13 +213,58 @@ struct RuneUiEditor::Impl
     RuneApi api;
     std::unique_ptr<guitarfx::net::HttpWorkers> httpWorkers;
     void* runeInst = nullptr;
+    std::mutex pendingMsgMutex;
+    std::vector<std::string> pendingMessages;
 #if JUCE_WINDOWS
     HWND childHwnd = nullptr;
     bool trackingMouse = false;
     bool releasingCapture = false;
+    #if defined(JUCE_USE_WIN_WEBVIEW2) && JUCE_USE_WIN_WEBVIEW2
+    std::unique_ptr<soundshed::Win32YouTubeWebView> ytPlayer;
+
+    void updateYouTubePlayer(const std::string& url, float x, float y, float w, float h, bool visible)
+    {
+        if (!ytPlayer)
+        {
+            if (url.empty() || childHwnd == nullptr)
+            {
+                return;
+            }
+
+            const auto dataDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                                     .getChildFile("Soundshed Guitar")
+                                     .getChildFile("RuneWebView2");
+            ytPlayer = std::make_unique<soundshed::Win32YouTubeWebView>(
+                childHwnd, guitarfx::util::PathFromUtf8(dataDir.getFullPathName().toStdString()),
+                [](const std::string& u) {
+                    if (u.rfind("https://", 0) == 0 || u.rfind("http://", 0) == 0)
+                    {
+                        juce::URL(juce::String::fromUTF8(u.c_str())).launchInDefaultBrowser();
+                    }
+                },
+                false);
+        }
+
+        ytPlayer->Update(url, x, y, w, h, visible);
+    }
+    #endif
 #endif
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
     std::atomic<bool> wakePending{false};
+    /// Something changed since the last frame. Set from any thread; pumpFrame() clears it.
+    std::atomic<bool> frameDue{true};
+    /// The last frame left something moving, so the next tick draws again.
+    bool animating = false;
+    /// When Rune's next timer is due (Time::getMillisecondCounterHiRes()), or negative for none.
+    double wakeAtMs = -1.0;
+
+    /// Whether the idle tick has a frame to draw. A frame always waits for the display, so drawing
+    /// on every tick holds the message thread the whole time.
+    [[nodiscard]] bool needsFrame() const
+    {
+        return animating || frameDue.load(std::memory_order_acquire) ||
+               (wakeAtMs >= 0.0 && juce::Time::getMillisecondCounterHiRes() >= wakeAtMs);
+    }
 
     static void cbSendToEngine(void* ud, const char* jsonUtf8)
     {
@@ -220,6 +272,33 @@ struct RuneUiEditor::Impl
 
         if (self == nullptr || jsonUtf8 == nullptr || self->processor == nullptr)
         {
+            return;
+        }
+
+        // Intercept host-only Rune YouTube WebView overlay sync messages before forwarding to the engine.
+        if (std::strstr(jsonUtf8, "\"runeYouTubePlayer\"") != nullptr)
+        {
+#if JUCE_WINDOWS && defined(JUCE_USE_WIN_WEBVIEW2) && JUCE_USE_WIN_WEBVIEW2
+
+            if (auto parsed = nlohmann::json::parse(jsonUtf8, nullptr, false);
+                parsed.is_object() && parsed.value("type", "") == "runeYouTubePlayer")
+            {
+                const std::string url = parsed.value("url", "");
+                const float x = parsed.value("x", 0.0f);
+                const float y = parsed.value("y", 0.0f);
+                const float w = parsed.value("w", 360.0f);
+                const float h = parsed.value("h", 202.0f);
+                const bool visible = parsed.value("visible", false);
+                auto aliveFlag = self->alive;
+                juce::MessageManager::callAsync([self, aliveFlag, url, x, y, w, h, visible] {
+                    if (aliveFlag->load(std::memory_order_acquire))
+                    {
+                        self->updateYouTubePlayer(url, x, y, w, h, visible);
+                    }
+                });
+            }
+
+#endif
             return;
         }
 
@@ -344,7 +423,29 @@ struct RuneUiEditor::Impl
             return 0;
         }
 
-        const auto resolved = self->processor->getController().ResolveLayoutImageFile(imageId);
+        std::optional<std::filesystem::path> resolved;
+        const std::string idStr(imageId);
+
+        if (idStr.rfind("ui-backgrounds/", 0) == 0)
+        {
+            const std::string fileName = idStr.substr(std::strlen("ui-backgrounds/"));
+
+            if (!fileName.empty() && fileName.find('/') == std::string::npos &&
+                fileName.find('\\') == std::string::npos && fileName.find("..") == std::string::npos)
+            {
+                const auto p = guitarfx::FileSystem{}.ResolveDataV1Directory() / "ui-backgrounds" / fileName;
+                std::error_code ec;
+
+                if (std::filesystem::is_regular_file(p, ec))
+                {
+                    resolved = p;
+                }
+            }
+        }
+        else
+        {
+            resolved = self->processor->getController().ResolveLayoutImageFile(imageId);
+        }
 
         if (!resolved)
         {
@@ -367,13 +468,15 @@ struct RuneUiEditor::Impl
             return;
         }
 
+        self->frameDue.store(true, std::memory_order_release);
+
         if (self->wakePending.exchange(true, std::memory_order_acq_rel))
         {
             return;
         }
 
         auto alive = self->alive;
-        juce::MessageManager::callAsync([self, alive] {
+        const bool posted = juce::MessageManager::callAsync([self, alive] {
             if (!alive->load(std::memory_order_acquire))
             {
                 return;
@@ -381,11 +484,18 @@ struct RuneUiEditor::Impl
 
             self->wakePending.store(false, std::memory_order_release);
 
-            if (self->owner != nullptr)
+            // A click, key or tick may have drawn it since.
+            if (self->owner != nullptr && self->frameDue.load(std::memory_order_acquire))
             {
                 self->owner->pumpFrame();
             }
         });
+
+        if (!posted)
+        {
+            // The idle tick draws it instead.
+            self->wakePending.store(false, std::memory_order_release);
+        }
     }
 
 #if JUCE_WINDOWS
@@ -406,6 +516,10 @@ struct RuneUiEditor::Impl
 
         case WM_ERASEBKGND:
             return 1;
+
+        case WM_PAINT:
+            cbWakeHost(self);
+            break;
 
         case WM_MOUSEMOVE: {
             if (!self->trackingMouse)
@@ -506,6 +620,7 @@ struct RuneUiEditor::Impl
                 if (self->api.pointerCancel)
                 {
                     self->api.pointerCancel(self->runeInst);
+                    cbWakeHost(self);
                 }
             }
 
@@ -638,6 +753,7 @@ struct RuneUiEditor::Impl
             if (self->api.key)
             {
                 self->api.key(self->runeInst, static_cast<uint32_t>(wParam), currentWin32Mods(), 0, 0);
+                cbWakeHost(self);
             }
 
             return msg == WM_SYSKEYUP ? DefWindowProcW(hwnd, msg, wParam, lParam) : 0;
@@ -662,6 +778,7 @@ struct RuneUiEditor::Impl
             if (self->api.focus)
             {
                 self->api.focus(self->runeInst, 1);
+                cbWakeHost(self);
             }
 
             return 0;
@@ -671,6 +788,7 @@ struct RuneUiEditor::Impl
             if (self->api.focus)
             {
                 self->api.focus(self->runeInst, 0);
+                cbWakeHost(self);
             }
 
             return 0;
@@ -837,11 +955,24 @@ void RuneUiEditor::idleTick()
 {
     reportUiVisible(isShowing());
 
-    if (isShowing())
+    if (isShowing() && mImpl->needsFrame())
     {
         pumpFrame();
     }
 }
+
+#if JUCE_WINDOWS
+
+/// Physical pixels per Rune logical pixel. The display's scale is in the peer for the standalone and
+/// VST3, and in the editor's own transform where the host supplies it and the peer is pinned to 1.0
+/// (SoundshedEditorBase::applyHostScaleWorkaround), so it is always the product of the two.
+static float renderScale(const juce::Component& editor, const juce::ComponentPeer& peer)
+{
+    return std::max(1.0f, juce::Component::getApproximateScaleFactorForComponent(&editor) *
+                              static_cast<float>(peer.getPlatformScaleFactor()));
+}
+
+#endif
 
 void RuneUiEditor::attachToPeer()
 {
@@ -857,8 +988,9 @@ void RuneUiEditor::attachToPeer()
         if (mPeer != nullptr)
         {
             Impl::ensureWindowClass();
-            const float scale = static_cast<float>(std::max(1.0, mPeer->getPlatformScaleFactor()));
-            const auto area = (mPeer->getAreaCoveredBy(*this).toFloat() * scale).getSmallestIntegerContainer();
+            const float peerScale = static_cast<float>(mPeer->getPlatformScaleFactor());
+            const float scale = renderScale(*this, *mPeer);
+            const auto area = (mPeer->getAreaCoveredBy(*this).toFloat() * peerScale).getSmallestIntegerContainer();
             const int w = std::max(1, area.getWidth());
             const int h = std::max(1, area.getHeight());
 
@@ -880,12 +1012,19 @@ void RuneUiEditor::attachToPeer()
                 cbs.resolve_layout_image = &Impl::cbResolveLayoutImage;
                 cbs.wake_host = &Impl::cbWakeHost;
 
-                // Wire engine -> Rune messages BEFORE rune_ui_create so uiReady responses arrive!
+                // Wire engine -> Rune messages BEFORE rune_ui_create, buffering any that arrive
+                // synchronously before runeInst is assigned so startup responses (presetList,
+                // presetFolders, state) are never dropped.
                 processorRef.setWebMessageCallback([impl = mImpl.get()](const juce::String& message) {
                     if (impl->runeInst != nullptr)
                     {
                         impl->api.pushMessage(impl->runeInst, message.toRawUTF8());
                         Impl::cbWakeHost(impl);
+                    }
+                    else
+                    {
+                        std::lock_guard<std::mutex> lock(impl->pendingMsgMutex);
+                        impl->pendingMessages.emplace_back(message.toRawUTF8());
                     }
                 });
 
@@ -896,6 +1035,17 @@ void RuneUiEditor::attachToPeer()
 
                 if (mImpl->runeInst != nullptr)
                 {
+                    std::vector<std::string> buffered;
+                    {
+                        std::lock_guard<std::mutex> lock(mImpl->pendingMsgMutex);
+                        buffered.swap(mImpl->pendingMessages);
+                    }
+
+                    for (const auto& msg : buffered)
+                    {
+                        mImpl->api.pushMessage(mImpl->runeInst, msg.c_str());
+                    }
+
                     pumpFrame();
                     notifyReadyToShow();
                 }
@@ -919,6 +1069,9 @@ void RuneUiEditor::detachFromPeer()
     }
 
 #if JUCE_WINDOWS
+    #if defined(JUCE_USE_WIN_WEBVIEW2) && JUCE_USE_WIN_WEBVIEW2
+    mImpl->ytPlayer.reset();
+    #endif
 
     if (mImpl->childHwnd != nullptr)
     {
@@ -940,8 +1093,9 @@ void RuneUiEditor::placeChildWindow()
         return;
     }
 
-    const float scale = static_cast<float>(std::max(1.0, mPeer->getPlatformScaleFactor()));
-    const auto area = (mPeer->getAreaCoveredBy(*this).toFloat() * scale).getSmallestIntegerContainer();
+    const float peerScale = static_cast<float>(mPeer->getPlatformScaleFactor());
+    const float scale = renderScale(*this, *mPeer);
+    const auto area = (mPeer->getAreaCoveredBy(*this).toFloat() * peerScale).getSmallestIntegerContainer();
     const int w = std::max(1, area.getWidth());
     const int h = std::max(1, area.getHeight());
     SetWindowPos(mImpl->childHwnd, nullptr, area.getX(), area.getY(), w, h,
@@ -960,6 +1114,8 @@ void RuneUiEditor::placeChildWindow()
 
         mImpl->api.resize(mImpl->runeInst, static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
         pumpFrame();
+        // That frame covered the whole window, so it needs no WM_PAINT for the resize as well.
+        ValidateRect(mImpl->childHwnd, nullptr);
     }
 
 #endif
@@ -969,6 +1125,36 @@ void RuneUiEditor::pumpFrame()
 {
     if (mImpl->runeInst != nullptr && mImpl->api.frame != nullptr)
     {
-        mImpl->api.frame(mImpl->runeInst);
+        // Cleared first, so a wake that arrives during the frame asks for another.
+        mImpl->frameDue.store(false, std::memory_order_release);
+        constexpr uint32_t animatingFlag = 2;
+        mImpl->animating = (mImpl->api.frame(mImpl->runeInst) & animatingFlag) != 0;
+        const double wakeAfter = mImpl->api.wakeAfter(mImpl->runeInst);
+        mImpl->wakeAtMs = wakeAfter >= 0.0 ? juce::Time::getMillisecondCounterHiRes() + wakeAfter * 1000.0 : -1.0;
+    }
+}
+
+void RuneUiEditor::openSettings()
+{
+    if (mImpl && mImpl->runeInst != nullptr && mImpl->api.pushMessage != nullptr)
+    {
+        mImpl->api.pushMessage(mImpl->runeInst, R"({"type":"openSettings"})");
+        pumpFrame();
+    }
+}
+
+void RuneUiEditor::handleDeepLinkFromAnotherInstance(const juce::String& url)
+{
+    SoundshedEditorBase::handleDeepLinkFromAnotherInstance(url);
+
+    if (mImpl && mImpl->runeInst != nullptr && mImpl->api.pushMessage != nullptr)
+    {
+        const nlohmann::json msg = {
+            {"type", "navigateToToneSharingDeepLink"},
+            {"deepLink", url.toStdString()},
+        };
+        const auto dumped = msg.dump();
+        mImpl->api.pushMessage(mImpl->runeInst, dumped.c_str());
+        pumpFrame();
     }
 }

@@ -25,6 +25,7 @@ pub struct RuneUiInstance {
     host: LayerHost<AppState>,
     inbox: Arc<Mutex<VecDeque<String>>>,
     high_surrogate: Option<u16>,
+    wake_after_secs: Option<f64>,
 }
 
 #[unsafe(no_mangle)]
@@ -120,6 +121,7 @@ pub unsafe extern "C" fn rune_ui_create(
             host,
             inbox,
             high_surrogate: None,
+            wake_after_secs: None,
         }))
     }));
 
@@ -187,6 +189,10 @@ pub unsafe extern "C" fn rune_ui_set_window_origin(inst: *mut RuneUiInstance, px
 }
 
 /// Steps one frame and returns bitflags: bit 0 = drew, bit 1 = animating.
+///
+/// Every call presents, and so can wait for the display's refresh, even with nothing new to
+/// show. Call it after input, a resize, a pushed message or `wake_host`, again on the next tick
+/// while bit 1 is set, and when `rune_ui_wake_after` says.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rune_ui_frame(inst: *mut RuneUiInstance) -> u32 {
     if inst.is_null() {
@@ -195,9 +201,19 @@ pub unsafe extern "C" fn rune_ui_frame(inst: *mut RuneUiInstance) -> u32 {
     catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let f = inst.host.frame();
+        inst.wake_after_secs = f.wake_after_secs;
         (if f.drew { 1 } else { 0 }) | (if f.animating { 2 } else { 0 })
     }))
     .unwrap_or(0)
+}
+
+/// Seconds from the last `rune_ui_frame` until a timer needs another one, or negative for none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rune_ui_wake_after(inst: *const RuneUiInstance) -> f64 {
+    if inst.is_null() {
+        return -1.0;
+    }
+    unsafe { &*inst }.wake_after_secs.unwrap_or(-1.0)
 }
 
 #[inline]
@@ -321,7 +337,8 @@ pub unsafe extern "C" fn rune_ui_wheel(
     }));
 }
 
-fn map_vk_to_key(vk: u32, mods: Mods) -> Option<Key> {
+fn map_vk_to_key(vk: u32, mods: Mods, is_key_up: bool) -> Option<Key> {
+    let allow_printable = is_key_up || mods.ctrl || mods.alt;
     match vk {
         0x08 => Some(Key::Backspace),
         0x09 => Some(Key::Tab),
@@ -341,24 +358,24 @@ fn map_vk_to_key(vk: u32, mods: Mods) -> Option<Key> {
         // Numpad +/- for zoom shortcuts when Ctrl is held
         0x6B if mods.ctrl => Some(Key::Text("+".to_string())),
         0x6D if mods.ctrl => Some(Key::Text("-".to_string())),
-        // Ctrl/Alt shortcut keys (letters/digits/punctuation) when WM_CHAR won't emit printable text
-        0x20 if mods.ctrl || mods.alt => Some(Key::Text(" ".to_string())),
-        0x30..=0x39 if mods.ctrl || mods.alt => Some(Key::Text(((vk as u8) as char).to_string())),
-        0x41..=0x5A if mods.ctrl || mods.alt => {
+        // Printable keys on Ctrl/Alt chords (WM_KEYDOWN) AND on WM_KEYUP (so WM_CHAR presses release cleanly)
+        0x20 if allow_printable => Some(Key::Text(" ".to_string())),
+        0x30..=0x39 if allow_printable => Some(Key::Text(((vk as u8) as char).to_string())),
+        0x41..=0x5A if allow_printable => {
             let ch = ((vk as u8) as char).to_ascii_lowercase();
             Some(Key::Text(ch.to_string()))
         }
-        0xBA if mods.ctrl || mods.alt => Some(Key::Text(";".to_string())),
-        0xBB if mods.ctrl || mods.alt => Some(Key::Text("=".to_string())),
-        0xBC if mods.ctrl || mods.alt => Some(Key::Text(",".to_string())),
-        0xBD if mods.ctrl || mods.alt => Some(Key::Text("-".to_string())),
-        0xBE if mods.ctrl || mods.alt => Some(Key::Text(".".to_string())),
-        0xBF if mods.ctrl || mods.alt => Some(Key::Text("/".to_string())),
-        0xC0 if mods.ctrl || mods.alt => Some(Key::Text("`".to_string())),
-        0xDB if mods.ctrl || mods.alt => Some(Key::Text("[".to_string())),
-        0xDC if mods.ctrl || mods.alt => Some(Key::Text("\\".to_string())),
-        0xDD if mods.ctrl || mods.alt => Some(Key::Text("]".to_string())),
-        0xDE if mods.ctrl || mods.alt => Some(Key::Text("'".to_string())),
+        0xBA if allow_printable => Some(Key::Text(";".to_string())),
+        0xBB if allow_printable => Some(Key::Text("=".to_string())),
+        0xBC if allow_printable => Some(Key::Text(",".to_string())),
+        0xBD if allow_printable => Some(Key::Text("-".to_string())),
+        0xBE if allow_printable => Some(Key::Text(".".to_string())),
+        0xBF if allow_printable => Some(Key::Text("/".to_string())),
+        0xC0 if allow_printable => Some(Key::Text("`".to_string())),
+        0xDB if allow_printable => Some(Key::Text("[".to_string())),
+        0xDC if allow_printable => Some(Key::Text("\\".to_string())),
+        0xDD if allow_printable => Some(Key::Text("]".to_string())),
+        0xDE if allow_printable => Some(Key::Text("'".to_string())),
         _ => None,
     }
 }
@@ -377,7 +394,7 @@ pub unsafe extern "C" fn rune_ui_key(
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let mods = decode_mods(mods_bits);
-        let Some(key) = map_vk_to_key(vk, mods) else {
+        let Some(key) = map_vk_to_key(vk, mods, down == 0) else {
             return;
         };
         let ev = KeyEvent { key, mods };

@@ -30,6 +30,12 @@
 #include <mmsystem.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#ifdef SOUNDSHED_RUNE_WEBVIEW2
+#include "Win32YouTubeWebView.h"
+#endif
+#else
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace
@@ -224,7 +230,131 @@ void OpenExternalUrl(const std::string& url)
     ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 #else
-void OpenExternalUrl(const std::string&) {}
+std::string EscapeAppleScript(const std::string& raw)
+{
+    std::string out;
+    out.reserve(raw.size() + 8);
+    for (char c : raw)
+    {
+        if (c == '"' || c == '\\')
+        {
+            out.push_back('\\');
+        }
+        if (c != '\n' && c != '\r')
+        {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+#if defined(__APPLE__)
+std::string RunPosixCapture(const std::vector<std::string>& args)
+{
+    if (args.empty())
+    {
+        return {};
+    }
+    int fds[2]{-1, -1};
+    if (pipe(fds) != 0)
+    {
+        return {};
+    }
+    const pid_t pid = fork();
+    if (pid == 0)
+    {
+        close(fds[0]);
+        dup2(fds[1], STDOUT_FILENO);
+        close(fds[1]);
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const auto& a : args)
+        {
+            argv.push_back(const_cast<char*>(a.c_str()));
+        }
+        argv.push_back(nullptr);
+        execv(argv[0], argv.data());
+        _exit(127);
+    }
+    close(fds[1]);
+    std::string out;
+    if (pid > 0)
+    {
+        char buf[512];
+        ssize_t n = 0;
+        while ((n = read(fds[0], buf, sizeof(buf))) > 0)
+        {
+            out.append(buf, static_cast<size_t>(n));
+        }
+        int status = 0;
+        waitpid(pid, &status, 0);
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        {
+            out.clear();
+        }
+    }
+    close(fds[0]);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
+    {
+        out.pop_back();
+    }
+    return out;
+}
+
+guitarfx::BrowseFileResult RunMacOpenDialog(guitarfx::BrowseFileType type, const std::string& title)
+{
+    guitarfx::BrowseFileResult result;
+    const std::string prompt = EscapeAppleScript(title.empty() ? "Select File" : title);
+    std::string script = (type == guitarfx::BrowseFileType::Folder)
+                             ? ("POSIX path of (choose folder with prompt \"" + prompt + "\")")
+                             : ("POSIX path of (choose file with prompt \"" + prompt + "\")");
+    const std::string chosen = RunPosixCapture({"/usr/bin/osascript", "-e", script});
+    if (!chosen.empty())
+    {
+        result.success = true;
+        result.path = guitarfx::util::PathFromUtf8(chosen);
+    }
+    return result;
+}
+
+guitarfx::BrowseFileResult RunMacSaveDialog(guitarfx::BrowseFileType /*type*/, const std::string& title,
+                                            const std::string& defaultName)
+{
+    guitarfx::BrowseFileResult result;
+    const std::string prompt = EscapeAppleScript(title.empty() ? "Save File" : title);
+    std::string script = "POSIX path of (choose file name with prompt \"" + prompt + "\"";
+    if (!defaultName.empty())
+    {
+        script += " default name \"" + EscapeAppleScript(defaultName) + "\"";
+    }
+    script += ")";
+    const std::string chosen = RunPosixCapture({"/usr/bin/osascript", "-e", script});
+    if (!chosen.empty())
+    {
+        result.success = true;
+        result.path = guitarfx::util::PathFromUtf8(chosen);
+    }
+    return result;
+}
+#endif
+
+void OpenExternalUrl(const std::string& url)
+{
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)
+    {
+        return;
+    }
+    const pid_t pid = fork();
+    if (pid == 0)
+    {
+#if defined(__APPLE__)
+        execl("/usr/bin/open", "open", url.c_str(), static_cast<char*>(nullptr));
+#else
+        execlp("xdg-open", "xdg-open", url.c_str(), static_cast<char*>(nullptr));
+#endif
+        _exit(127);
+    }
+}
 #endif
 } // namespace
 
@@ -406,6 +536,21 @@ struct SsgRuneBridge final : public guitarfx::IPluginHost
 
     std::string ResolveLayoutImage(const std::string& imageId)
     {
+        if (imageId.rfind("ui-backgrounds/", 0) == 0)
+        {
+            const std::string fileName = imageId.substr(std::strlen("ui-backgrounds/"));
+            if (!fileName.empty() && fileName.find('/') == std::string::npos && fileName.find('\\') == std::string::npos
+                && fileName.find("..") == std::string::npos)
+            {
+                const auto p = guitarfx::FileSystem{}.ResolveDataV1Directory() / "ui-backgrounds" / fileName;
+                std::error_code ec;
+                if (std::filesystem::is_regular_file(p, ec))
+                {
+                    return guitarfx::util::PathToUtf8(p);
+                }
+            }
+            return {};
+        }
         if (!mController)
         {
             return {};
@@ -455,6 +600,15 @@ struct SsgRuneBridge final : public guitarfx::IPluginHost
                 Post([cb = std::move(cb), res]() { cb(res); });
             }
         }).detach();
+#elif defined(__APPLE__)
+        auto alive = mAlive;
+        std::thread([this, alive, type, title, cb = std::move(callback)]() mutable {
+            const auto res = RunMacOpenDialog(type, title);
+            if (alive->load(std::memory_order_acquire) && !mStopping.load(std::memory_order_acquire))
+            {
+                Post([cb = std::move(cb), res]() { cb(res); });
+            }
+        }).detach();
 #else
         Post([cb = std::move(callback)] { cb({}); });
 #endif
@@ -471,6 +625,15 @@ struct SsgRuneBridge final : public guitarfx::IPluginHost
         auto alive = mAlive;
         std::thread([this, alive, type, title, defaultName, cb = std::move(callback)]() mutable {
             const auto res = RunWin32SaveDialog(type, title, defaultName);
+            if (alive->load(std::memory_order_acquire) && !mStopping.load(std::memory_order_acquire))
+            {
+                Post([cb = std::move(cb), res]() { cb(res); });
+            }
+        }).detach();
+#elif defined(__APPLE__)
+        auto alive = mAlive;
+        std::thread([this, alive, type, title, defaultName, cb = std::move(callback)]() mutable {
+            const auto res = RunMacSaveDialog(type, title, defaultName);
             if (alive->load(std::memory_order_acquire) && !mStopping.load(std::memory_order_acquire))
             {
                 Post([cb = std::move(cb), res]() { cb(res); });
@@ -717,6 +880,75 @@ struct SsgRuneBridge final : public guitarfx::IPluginHost
     std::condition_variable mWake;
     std::deque<std::function<void()>> mTasks;
 
+public:
+    void OpenUrl(const char* url)
+    {
+        if (url != nullptr)
+        {
+            OpenExternalUrl(url);
+        }
+    }
+
+    void UpdateYouTubePlayer(const std::string& url, float x, float y, float w, float h, bool visible)
+    {
+#if defined(_WIN32) && defined(SOUNDSHED_RUNE_WEBVIEW2)
+        if (!mYouTubePlayer)
+        {
+            if (url.empty())
+            {
+                return;
+            }
+            HWND host = FindMainVisibleWindow();
+            if (host == nullptr)
+            {
+                return;
+            }
+            mYouTubePlayer = std::make_unique<soundshed::Win32YouTubeWebView>(
+                host, GetUserDataPath() / "RuneWebView2", [](const std::string& u) { OpenExternalUrl(u); }, true);
+        }
+        mYouTubePlayer->Update(url, x, y, w, h, visible);
+#else
+        (void)url;
+        (void)x;
+        (void)y;
+        (void)w;
+        (void)h;
+        (void)visible;
+#endif
+    }
+
+private:
+#if defined(_WIN32) && defined(SOUNDSHED_RUNE_WEBVIEW2)
+    static HWND FindMainVisibleWindow()
+    {
+        struct Search
+        {
+            DWORD pid;
+            HWND found = nullptr;
+        } s{GetCurrentProcessId(), nullptr};
+        EnumWindows(
+            [](HWND hwnd, LPARAM lp) -> BOOL {
+                auto* st = reinterpret_cast<Search*>(lp);
+                DWORD pid = 0;
+                GetWindowThreadProcessId(hwnd, &pid);
+                if (pid != st->pid || !IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr)
+                {
+                    return TRUE;
+                }
+                RECT r{};
+                if (GetClientRect(hwnd, &r) && (r.right - r.left) >= 320 && (r.bottom - r.top) >= 200)
+                {
+                    st->found = hwnd;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&s));
+        return s.found;
+    }
+
+    std::unique_ptr<soundshed::Win32YouTubeWebView> mYouTubePlayer;
+#endif
     std::mutex mOutboxMutex;
     std::deque<std::string> mOutbox;
 
@@ -808,5 +1040,15 @@ extern "C"
         {
             OpenExternalUrl(url_utf8);
         }
+    }
+
+    void ssg_bridge_youtube_player(SsgRuneBridge* bridge, const char* url_utf8, float x, float y, float w, float h,
+                                   int32_t visible)
+    {
+        if (bridge == nullptr)
+        {
+            return;
+        }
+        bridge->UpdateYouTubePlayer(url_utf8 ? std::string(url_utf8) : std::string(), x, y, w, h, visible != 0);
     }
 }

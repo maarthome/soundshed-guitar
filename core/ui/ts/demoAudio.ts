@@ -8,6 +8,7 @@ import type { DemoClip } from "./types.js";
 import { Features, isFeatureEnabled } from "./featureFlags.js";
 import { getPlaySvg, getStopSvg } from "./iconAssets.js";
 import { escapeHtml } from "./utils.js";
+import { SHARED_RENDER_SAMPLE_RATES } from "./generated/uiShared.js";
 
 // Track whether demo audio is currently playing
 let demoAudioPlaying = false;
@@ -18,15 +19,6 @@ let openDemoActionsMenu: HTMLElement | null = null;
 
 const DEMO_AUDIO_SELECTED_ID_SETTING = "demoAudio.selectedId";
 const DEMO_AUDIO_RENDER_SAMPLE_RATE_SETTING = "demoAudio.renderSampleRate";
-const DEMO_RENDER_SAMPLE_RATE_OPTIONS = [
-  { value: 0, label: "Device rate" },
-  { value: 44100, label: "44.1 kHz" },
-  { value: 48000, label: "48 kHz" },
-  { value: 88200, label: "88.2 kHz" },
-  { value: 96000, label: "96 kHz" },
-  { value: 176400, label: "176.4 kHz" },
-  { value: 192000, label: "192 kHz" },
-] as const;
 
 type DemoAudioSource =
   | { id: string; title: string; kind: "builtin" }
@@ -109,7 +101,7 @@ function normalizeDemoRenderSampleRate(value: unknown): number {
   }
 
   const rounded = Math.round(numericValue);
-  return DEMO_RENDER_SAMPLE_RATE_OPTIONS.some((option) => option.value === rounded) ? rounded : 0;
+  return SHARED_RENDER_SAMPLE_RATES.some((option) => option.value === rounded) ? rounded : 0;
 }
 
 function getDemoRenderSampleRate(): number {
@@ -118,12 +110,12 @@ function getDemoRenderSampleRate(): number {
 
 function formatDemoRenderSampleRate(sampleRate: number): string {
   const normalized = normalizeDemoRenderSampleRate(sampleRate);
-  return DEMO_RENDER_SAMPLE_RATE_OPTIONS.find((option) => option.value === normalized)?.label ?? "Device rate";
+  return SHARED_RENDER_SAMPLE_RATES.find((option) => option.value === normalized)?.label ?? SHARED_RENDER_SAMPLE_RATES[0].label;
 }
 
 function renderDemoRenderSampleRateOptions(): string {
   const selectedRate = getDemoRenderSampleRate();
-  return DEMO_RENDER_SAMPLE_RATE_OPTIONS
+  return SHARED_RENDER_SAMPLE_RATES
     .map((option) => `<option value="${option.value}"${option.value === selectedRate ? " selected" : ""}>${option.label}</option>`)
     .join("");
 }

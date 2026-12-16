@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, DropdownItem};
 use crate::layouts::{
     LayoutPreferenceRule, STANDARD_LAYOUT_ID, available_layouts_for_node, lookup_keys_for_node,
     parse_preference_rules, resolve_layout_for_node,
@@ -13,9 +13,11 @@ use crate::ui::custom_effects;
 use crate::ui::layout_view;
 use crate::ui::plots;
 use crate::ui::widgets::{
-    ButtonLook, dressed, icon_el, param_knob, skinned_button, toggle_switch, with_midi_learn,
+    ButtonLook, dressed, dropdown, icon_el, param_knob, segmented, skinned_button, toggle_switch,
+    with_midi_learn,
 };
-use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, Tx, col, el, row, spacer, text, text_input};
+use rune::{Color, Cursor, Drag, El, LineCap, Phase, ScrollSpec, SurfaceFit, Tx, canvas_live, col, el, row, spacer, text, text_input};
+use serde_json::json;
 use std::collections::BTreeMap;
 
 /// Full Effect Editor stage (`.default-effect-shell` + optional Studio 1973 walnut cheeks + equipment artwork + resource slots + Main/Advanced tabs + plots + grouped skinned controls).
@@ -32,7 +34,43 @@ pub fn build_effect_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
         .py(8.0)
         .child(stage_inner);
 
-    let mut stage = dressed(
+    // Custom Effect Panel Background image + theme-aware veil (`ui.visualizerBackground.image` & `.fade`)
+    if !s.client.ext.visualizer_bg_image.is_empty() {
+        let img_path = &s.client.ext.visualizer_bg_image;
+        if let Some(px) = s.assets.ui_background_image(
+            img_path,
+            &s.client.ext.app_info.data_folder,
+            &s.proto,
+            1200.0,
+        ) {
+            let fade = s.client.ext.visualizer_bg_fade.clamp(0.0, 0.90) as f32;
+            let veil = if theme.id() == "light" {
+                set_alpha(Color::WHITE, fade)
+            } else {
+                set_alpha(Color::BLACK, fade)
+            };
+            let bg_layer = el()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .pixels_fit(&px, SurfaceFit::Fill);
+            let veil_layer = el()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .fill(veil);
+            return el()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .fill(theme.bg())
+                .child(bg_layer)
+                .child(veil_layer)
+                .child(scroll);
+        }
+    }
+
+    dressed(
         theme,
         &s.assets,
         theme.bg(),
@@ -42,38 +80,7 @@ pub fn build_effect_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
     )
     .w_full()
     .grow(1.0)
-    .min_h(0.0);
-
-    // Custom Effect Panel Background image + fade (`ui.visualizerBackground.image` & `.fade`)
-    if !s.client.ext.visualizer_bg_image.is_empty() {
-        let img_path = s.client.ext.visualizer_bg_image.clone();
-        if let Some(px) = s.assets.image(&img_path) {
-            let opacity = (1.0 - s.client.ext.visualizer_bg_fade).clamp(0.1, 1.0) as f32;
-            let bg_layer = el()
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .pixels_fit(&px, SurfaceFit::Fill)
-                .opacity(opacity * 0.45);
-            let inner = col()
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .items_center()
-                .px(12.0)
-                .py(8.0)
-                .child(build_effect_shell(s, theme, wide));
-            stage = el()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .fill(theme.bg())
-                .child(bg_layer)
-                .child(inner);
-        }
-    }
-    stage
+    .min_h(0.0)
 }
 
 fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
@@ -132,13 +139,19 @@ fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
         &s.client.active_preset_id,
     );
 
-    // Equipment artwork on left when stage is wide enough (like the amp head+cab in nq-ref-dark.png!)
+    // Equipment artwork on left when stage is wide enough (prefer loaded capture imageUrl like WebView visualization.ts)
     let stage_w = if wide { s.viewport[0] - 28.0 } else { s.viewport[0] - 84.0 };
-    let equip_px = s
-        .assets
-        .presentation
-        .equipment_image(&node.node_type, &info.category)
-        .and_then(|rel| s.assets.image_sized(&rel, 280.0, 1.5));
+    let capture_px = node
+        .resource_at(0)
+        .and_then(|r| s.client.find_library_resource(&r.resource_type, &r.resource_id))
+        .filter(|lib| !lib.image_url.is_empty())
+        .and_then(|lib| s.assets.remote_image(&lib.image_url, 320.0));
+    let equip_px = capture_px.or_else(|| {
+        s.assets
+            .presentation
+            .equipment_image(&node.node_type, &info.category)
+            .and_then(|rel| s.assets.image_sized(&rel, 280.0, 1.5))
+    });
     let is_ir_cab = node.node_type.eq_ignore_ascii_case(GUID_IR_CAB);
     let show_art = active_layout.is_none() && !is_ir_cab && equip_px.is_some() && stage_w >= 760.0;
 
@@ -156,21 +169,22 @@ fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
         }
     }
 
-    // 2. Main / Advanced underline tabs (if effect has BOTH main and advanced parameters)
+    // 2. WebView specialized custom effect panel (IR A/B + Alignment, Graphic EQ vertical rack,
+    //    Gate Noise Floor Learn, Multiband crossover plot, Signal Analyzer, 3D Spatializer, Mixer inputs)
+    let (custom_panel, replace_params) = custom_effects::build_custom_effect_section(s, node, info, theme);
+
+    // 3. Main / Advanced underline tabs (if effect has BOTH main and advanced parameters and doesn't replace params)
     let has_main = info.parameters.iter().any(|p| !p.advanced);
     let has_advanced = info.parameters.iter().any(|p| p.advanced);
-    if has_main && has_advanced {
+    if !replace_params && has_main && has_advanced {
         controls_col = controls_col.child(build_main_advanced_tabs(s, theme));
     }
 
-    // 3. Dedicated DSP visualisation plot (EQ curve, Cab response, Compressor transfer)
+    // 4. Dedicated DSP visualisation plot (EQ curve, Cab response, Pickup Match)
     if let Some(viz) = plots::build_effect_visualisation(s, node, info, theme) {
         controls_col = controls_col.child(viz);
     }
 
-    // 4. WebView specialized custom effect panel (IR A/B + Alignment, Graphic EQ vertical rack,
-    //    Gate Noise Floor Learn, Multiband crossover plot, Signal Analyzer, 3D Spatializer, Mixer inputs)
-    let (custom_panel, replace_params) = custom_effects::build_custom_effect_section(s, node, info, theme);
     if let Some(cp) = custom_panel {
         controls_col = controls_col.child(cp);
     }
@@ -181,7 +195,7 @@ fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
     }
 
     // 6. Parameter groups (LEVEL, TONE, etc. inside inset ControlBox group cards!)
-    if !replace_params || s.effect_tab_advanced {
+    if !replace_params {
         controls_col = controls_col.child(build_parameter_groups(s, node, info, show_art, theme));
     }
 
@@ -331,24 +345,46 @@ fn build_effect_header(
 ) -> El {
     let disp_name = s.client.node_display_name(node);
     let arch_badge = s.client.node_arch_badge(node);
-    let is_calibrated = node
-        .resource_at(0)
-        .and_then(|r| s.client.find_library_resource(&r.resource_type, &r.resource_id))
-        .map(|lr| lr.input_level_dbu.is_some() && lr.output_level_dbu.is_some())
-        .unwrap_or(false);
+    let nam_slots: Vec<_> = node
+        .resources
+        .iter()
+        .filter(|r| r.resource_type.eq_ignore_ascii_case("nam") && !r.resource_id.is_empty())
+        .collect();
+    let is_calibrated = !nam_slots.is_empty()
+        && nam_slots.iter().all(|r| {
+            s.client
+                .find_library_resource(&r.resource_type, &r.resource_id)
+                .is_some_and(|lr| lr.input_level_dbu.is_some() && lr.output_level_dbu.is_some())
+        });
     let subtitle = format!("{} · {}", cat_alias.to_uppercase(), info.name.to_uppercase());
 
     // Live signal LED (bright red/orange when active like nq-ref-dark.png, or green when audio flowing)
-    let reading = s.client.telemetry.nodes.get(&node.id).copied().unwrap_or_default();
-    let led_col = if !node.enabled {
-        set_alpha(theme.text_muted(), 0.3)
-    } else if reading.clipped {
-        theme.error()
-    } else if reading.peak_db > -60.0 {
-        theme.success()
-    } else {
-        theme.error() // classic glowing amp pilot LED when powered on
+    let led_col = {
+        let (off, clip, on, idle) = (
+            set_alpha(theme.text_muted(), 0.3),
+            theme.error(),
+            theme.success(),
+            set_alpha(theme.accent(), 0.7),
+        );
+        let (node_id, enabled) = (node.id.clone(), node.enabled);
+        move |t: &TelemetryState| {
+            let reading = t.nodes.get(&node_id).copied().unwrap_or_default();
+            if !enabled {
+                off
+            } else if reading.clipped {
+                clip
+            } else if reading.peak_db > -60.0 {
+                on
+            } else {
+                idle
+            }
+        }
     };
+    let led_glow = {
+        let led_col = led_col.clone();
+        s.live_levels.color("eff/led-glow", &s.client.telemetry, move |t| set_alpha(led_col(t), 0.7))
+    };
+    let led_fill = s.live_levels.color("eff/led", &s.client.telemetry, led_col);
 
     let nid_toggle = node.id.clone();
     let nid_replace = node.id.clone();
@@ -415,7 +451,7 @@ fn build_effect_header(
                     .cursor(Cursor::Pointer)
                     .on_press(move |s: &mut AppState| {
                         s.effect_rename_node_id = Some(nid_ren_open.clone());
-                        s.effect_rename_edit = rune::TextEdit::new(&disp_for_edit);
+                        s.effect_rename_edit = crate::text_field::TextEdit::new(&disp_for_edit);
                     })
                     .child(icon_el(&s.assets, "ui-pencil", 12.0, theme.text_muted())),
             )
@@ -429,8 +465,10 @@ fn build_effect_header(
         .child(
             el().size(9.0, 9.0)
                 .radius(4.5)
-                .fill(led_col)
-                .shadow(0.0, 7.0, set_alpha(led_col, 0.7)),
+                .fill(led_fill.get())
+                .live_fill(&led_fill)
+                .shadow(0.0, 7.0, led_glow.get())
+                .live_shadow(&led_glow),
         )
         .child(
             col()
@@ -472,13 +510,26 @@ fn build_effect_header(
         );
 
     // Center live peak meter rail (WebView `.default-effect-shell-rail`)
-    let peak_norm = ((reading.peak_db + 48.0) / 48.0).clamp(0.0, 1.0) as f32;
-    let rail_col = if reading.clipped {
-        theme.error()
-    } else if reading.peak_db > -6.0 {
-        theme.warning()
-    } else {
-        theme.success()
+    let rail = {
+        let (clip, hot, ok) = (theme.error(), theme.warning(), theme.success());
+        let id = node.id.clone();
+        s.live_levels.shape("eff/peak-rail", &s.client.telemetry, move |t, sh| {
+            let reading = t.nodes.get(&id).copied().unwrap_or_default();
+            let w = 88.0 * ((reading.peak_db + 48.0) / 48.0).clamp(0.0, 1.0) as f32;
+            let sh = sh.view_box(88.0, 7.0);
+            if w <= 0.0 {
+                return sh;
+            }
+            let col = if reading.clipped {
+                clip
+            } else if reading.peak_db > -6.0 {
+                hot
+            } else {
+                ok
+            };
+            let x1 = (w - 3.5).max(3.5);
+            sh.line([3.5, 3.5], [x1, 3.5], 7.0, LineCap::Round, col)
+        })
     };
     let nid_watch = node.id.clone();
     let peak_rail = el()
@@ -493,12 +544,13 @@ fn build_effect_header(
             s.effect_dsp_drawer_open = !s.effect_dsp_drawer_open;
             if s.effect_dsp_drawer_open {
                 s.proto.watch_loudness("preset", &nid_watch);
+            } else {
+                s.proto.stop_loudness_watch(0);
             }
         })
-        .child(el().w(88.0 * peak_norm).h(7.0).radius(3.5).fill(rail_col));
+        .child(canvas_live(&rail).size(88.0, 7.0));
 
-    let show_channels = s.client.ext.setting_bool("audio.signalPath.channelModeControl", false)
-        || s.client.ext.setting_bool("ui.showEffectChannelsChoice", false);
+    let show_channels = s.client.ext.setting_bool("audio.signalPath.channelModeControl", false);
     let nid_ch = node.id.clone();
     let cur_ch = node.channel_mode.clone();
 
@@ -612,30 +664,34 @@ fn build_effect_header(
                 },
             ));
     }
-    right = right
-        .child(skinned_button(
-            "eff/presets",
-            theme,
-            &s.assets,
-            if s.effect_presets_menu_open { ButtonLook::Active } else { ButtonLook::Edged },
-            None,
-            Some("Presets ▾"),
-            None,
-            26.0,
-            11.5,
-            false,
-            |s| {
-                let open = !s.effect_presets_menu_open;
-                s.close_all_popovers();
-                s.effect_presets_menu_open = open;
-            },
-        )
-        // The popover opens under this button, as the WebView's.
-        .on_layout_tx(|s: &mut AppState, r, tx: &mut Tx| {
-            s.anchor_rects.insert("eff/presets".to_string(), r);
-            tx.live_only();
-        }))
-        .child(toggle_switch(
+    if !info.parameters.is_empty() {
+        right = right.child(
+            skinned_button(
+                "eff/presets",
+                theme,
+                &s.assets,
+                if s.effect_presets_menu_open { ButtonLook::Active } else { ButtonLook::Edged },
+                None,
+                Some("Presets ▾"),
+                None,
+                26.0,
+                11.5,
+                false,
+                |s| {
+                    let open = !s.effect_presets_menu_open;
+                    s.close_all_popovers();
+                    s.effect_presets_menu_open = open;
+                },
+            )
+            // The popover opens under this button, as the WebView's.
+            .on_layout_tx(|s: &mut AppState, r, tx: &mut Tx| {
+                s.anchor_rects.insert("eff/presets".to_string(), r);
+                tx.live_only();
+            }),
+        );
+    }
+    right = right.child(with_midi_learn(
+        toggle_switch(
             &format!("eff/on/{}", node.id),
             theme,
             cur_enabled,
@@ -643,7 +699,10 @@ fn build_effect_header(
             move |s| {
                 s.proto.set_node_bypassed(&mut s.client, &nid_toggle, cur_enabled);
             },
-        ));
+        ),
+        format!("node.{}.bypassed|id:{}", node.node_type, node.id),
+        format!("{} · Bypass", disp_name),
+    ));
 
     row().w_full().center_y().gap(10.0).child(left).child(right)
 }
@@ -654,17 +713,18 @@ fn build_resource_slots(
     info: &EffectTypeInfo,
     theme: &Theme,
 ) -> Option<El> {
-    // Collect slots to render (IR Cabinet shows IR A & IR B; NAM Amp/Pedal shows MODEL; etc.)
-    let mut slots: Vec<(String, String, i32)> = Vec::new();
+    // Collect slots to render: (label, resource_type, slot_index, optional exposedResourceId).
+    let mut slots: Vec<(String, String, i32, Option<String>)> = Vec::new();
     if node.node_type.eq_ignore_ascii_case(GUID_IR_CAB) {
-        slots.push(("IR A".to_string(), "ir".to_string(), 0));
-        slots.push(("IR B".to_string(), "ir".to_string(), 1));
+        slots.push(("IR A".to_string(), "ir".to_string(), 0, None));
+        slots.push(("IR B".to_string(), "ir".to_string(), 1, None));
     } else if !info.exposed_resources.is_empty() {
-        for er in &info.exposed_resources {
+        for (decl_idx, er) in info.exposed_resources.iter().enumerate() {
             slots.push((
                 er.display_name.to_uppercase(),
                 er.resource_type.clone(),
-                er.resource_index,
+                decl_idx as i32,
+                (!er.resource_id.is_empty()).then(|| er.resource_id.clone()),
             ));
         }
     } else if info.requires_resource || !info.resource_type.is_empty() {
@@ -678,7 +738,7 @@ fn build_resource_slots(
             "ir" => "IMPULSE RESPONSE",
             _ => "RESOURCE",
         };
-        slots.push((label.to_string(), rtype, 0));
+        slots.push((label.to_string(), rtype, 0, None));
     }
 
     if slots.is_empty() {
@@ -686,7 +746,7 @@ fn build_resource_slots(
     }
 
     let mut container = col().w_full().gap(8.0);
-    for (label, rtype, idx) in slots {
+    for (label, rtype, idx, exposed_res_id) in slots {
         let cur_ref = node.resource_at(idx.max(0) as usize);
         let cur_id = cur_ref.map(|r| r.resource_id.clone()).unwrap_or_default();
         let display_name = cur_ref
@@ -710,23 +770,23 @@ fn build_resource_slots(
             .unwrap_or_else(|| format!("Select {}...", label.to_lowercase()));
 
         // Prev/next step through the slot's category (pedal, amp, full rig, cab, reverb), as the WebView does.
-        let all_list = s.client.resources.get(&rtype).cloned().unwrap_or_default();
+        let all_list = s.client.resources.get(&rtype).map(Vec::as_slice).unwrap_or_default();
         let hint = s.client.active_preset.as_ref().and_then(|p| {
             crate::model_ext::resource_slot_category_hint(&p.graph, node, &info.category, &rtype)
         });
-        let slot_category = crate::model_ext::resource_slot_category(&all_list, hint, &cur_id);
-        let list = crate::model_ext::resource_slot_nav_list(&all_list, hint, &cur_id);
+        let slot_category = crate::model_ext::resource_slot_category(all_list, hint, &cur_id);
+        let list = crate::model_ext::resource_slot_nav_list(all_list, hint, &cur_id);
         let has_list = !list.is_empty();
+        let pos = list.iter().position(|r| r.id == cur_id).unwrap_or(0);
+        let step = |by: usize| list.get((pos + by) % list.len().max(1)).map(|r| r.id.clone());
+        let prev_id = step(list.len().saturating_sub(1));
+        let next_id = step(1);
 
         let nid_prev = node.id.clone();
         let rt_prev = rtype.clone();
-        let cid_prev = cur_id.clone();
-        let list_prev = list.clone();
 
         let nid_next = node.id.clone();
         let rt_next = rtype.clone();
-        let cid_next = cur_id.clone();
-        let list_next = list;
 
         let nid_open = node.id.clone();
         let rt_open = rtype.clone();
@@ -763,11 +823,8 @@ fn build_resource_slots(
                         14.0,
                         !has_list,
                         move |s| {
-                            if !list_prev.is_empty() {
-                                let pos = list_prev.iter().position(|r| r.id == cid_prev).unwrap_or(0);
-                                let prev_i = (pos + list_prev.len() - 1) % list_prev.len();
-                                let new_id = list_prev[prev_i].id.clone();
-                                s.proto.set_node_resource(&mut s.client, &nid_prev, &rt_prev, &new_id, idx);
+                            if let Some(new_id) = &prev_id {
+                                s.proto.set_node_resource(&mut s.client, &nid_prev, &rt_prev, new_id, idx);
                                 s.request_response_if_needed();
                             }
                         },
@@ -788,7 +845,7 @@ fn build_resource_slots(
                             .cursor(Cursor::Pointer)
                             .on_press(move |s: &mut AppState| {
                                 s.close_all_popovers();
-                                s.resource_search = rune::TextEdit::new("");
+                                s.resource_search = crate::text_field::TextEdit::new("");
                                 s.resource_picker = Some(ResourcePickerState {
                                     node_id: nid_open.clone(),
                                     resource_type: rt_open.clone(),
@@ -820,11 +877,8 @@ fn build_resource_slots(
                         14.0,
                         !has_list,
                         move |s| {
-                            if !list_next.is_empty() {
-                                let pos = list_next.iter().position(|r| r.id == cid_next).unwrap_or(0);
-                                let next_i = (pos + 1) % list_next.len();
-                                let new_id = list_next[next_i].id.clone();
-                                s.proto.set_node_resource(&mut s.client, &nid_next, &rt_next, &new_id, idx);
+                            if let Some(new_id) = &next_id {
+                                s.proto.set_node_resource(&mut s.client, &nid_next, &rt_next, new_id, idx);
                                 s.request_response_if_needed();
                             }
                         },
@@ -841,7 +895,12 @@ fn build_resource_slots(
                         13.0,
                         false,
                         move |s| {
-                            s.proto.browse_node_resource(&nid_browse, &rt_browse, idx);
+                            s.proto.browse_node_resource_with_exposed(
+                                &nid_browse,
+                                &rt_browse,
+                                idx,
+                                exposed_res_id.as_deref(),
+                            );
                         },
                     ))
                     .child(skinned_button(
@@ -910,14 +969,14 @@ fn build_splitter_controls(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
         .map(|p| {
             let out_edges: Vec<&GraphEdge> = p.graph.edges.iter().filter(|e| e.from == node.id).collect();
             let cnt = out_edges.len().max(2) as i32;
-            let mut max_occ = 2i32;
+            let mut occ_count = 0i32;
             for e in &out_edges {
                 let is_empty_direct = p.graph.find_node(&e.to).is_some_and(|n| is_mixer_type(&n.node_type));
                 if !is_empty_direct {
-                    max_occ = max_occ.max(e.from_port + 1);
+                    occ_count += 1;
                 }
             }
-            (cnt, max_occ)
+            (cnt, occ_count.max(2))
         })
         .unwrap_or((2, 2));
 
@@ -1048,17 +1107,12 @@ fn build_parameter_groups(
         );
     }
 
-    // Preserve group order
+    // Preserve group order (matching WebView panel.ts: ungrouped params stay untitled, never made-up "Other")
     let mut group_order: Vec<String> = Vec::new();
     let mut groups: BTreeMap<String, Vec<&EffectParamInfo>> = BTreeMap::new();
-    let has_named_group = visible_params.iter().any(|p| !p.group.is_empty());
 
     for p in visible_params {
-        let gname = if p.group.is_empty() && has_named_group {
-            "Other".to_string()
-        } else {
-            p.group.clone()
-        };
+        let gname = p.group.trim().to_string();
         if !groups.contains_key(&gname) {
             group_order.push(gname.clone());
         }
@@ -1172,6 +1226,114 @@ fn build_parameter_groups(
                     midi_target,
                     midi_label,
                 )
+            } else if p.unit.eq_ignore_ascii_case("blend") {
+                // Horizontal A–B blend slider (matching WebView unit === "blend" slider rendering)
+                let norm = norm_from_value(p, val).clamp(0.0, 1.0) as f32;
+                let track_w = 148.0_f32;
+                let pct_b = (norm * 100.0).round() as i32;
+                let pct_a = 100 - pct_b;
+                let lbl_str = if theme.skin.label.upper {
+                    short_label.to_uppercase()
+                } else {
+                    short_label
+                };
+                let nid_d = node.id.clone();
+                let nid_w = node.id.clone();
+                let p_d = (*p).clone();
+                let p_w = (*p).clone();
+                let thumb_x = (norm * (track_w - 14.0)).clamp(0.0, track_w - 14.0);
+                with_midi_learn(
+                    col()
+                        .min_w(184.0)
+                        .h(78.0)
+                        .justify_center()
+                        .items_center()
+                        .gap(6.0)
+                        .child(
+                            text(lbl_str)
+                                .font(theme.control_text_style(&theme.skin.label))
+                                .color(argb(theme.skin.label.colour)),
+                        )
+                        .child(
+                            row()
+                                .center_y()
+                                .gap(6.0)
+                                .child(text("A").font(theme.ui_font(9.5, 700.0)).color(theme.info_col()))
+                                .child(
+                                    el().key(format!("blend-sl/{}/{}", node.id, p.key))
+                                        .w(track_w)
+                                        .h(20.0)
+                                        .cursor(Cursor::ResizeEw)
+                                        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| match d.phase {
+                                            Phase::Down => {
+                                                if d.clicks >= 2 {
+                                                    s.proto.set_node_param(&mut s.client, &nid_d, &p_d.key, p_d.default_value);
+                                                    s.request_response_if_needed();
+                                                    d.data = f32::NAN;
+                                                } else {
+                                                    let t = (d.x / track_w).clamp(0.0, 1.0);
+                                                    d.data = t;
+                                                    let v = value_from_norm(&p_d, t as f64);
+                                                    s.proto.set_node_param(&mut s.client, &nid_d, &p_d.key, v);
+                                                    s.request_response_if_needed();
+                                                }
+                                            }
+                                            Phase::Move => {
+                                                if d.data.is_nan() {
+                                                    return;
+                                                }
+                                                let fine = tx.mods().shift || d.press_mods().shift;
+                                                let denom = if fine { track_w * 4.0 } else { track_w };
+                                                let t = (d.data + d.dx / denom).clamp(0.0, 1.0);
+                                                let v = value_from_norm(&p_d, t as f64);
+                                                s.proto.set_node_param(&mut s.client, &nid_d, &p_d.key, v);
+                                                s.request_response_if_needed();
+                                            }
+                                            Phase::Up => {}
+                                        })
+                                        .on_wheel(move |s: &mut AppState, w: rune::WheelEvent, _tx: &mut Tx| {
+                                            let step = if w.mods.shift { 0.01 } else { 0.05 };
+                                            let dir = if w.dy > 0.0 { 1.0 } else { -1.0 };
+                                            let next_t = (norm as f64 + dir * step).clamp(0.0, 1.0);
+                                            let v = value_from_norm(&p_w, next_t);
+                                            s.proto.set_node_param(&mut s.client, &nid_w, &p_w.key, v);
+                                            s.request_response_if_needed();
+                                            true
+                                        })
+                                        .child(
+                                            el().absolute(0.0, 7.0)
+                                                .w(track_w)
+                                                .h(6.0)
+                                                .radius(3.0)
+                                                .fill(theme.input())
+                                                .border(1.0, theme.border()),
+                                        )
+                                        .child(
+                                            el().absolute(0.0, 7.0)
+                                                .w((norm * track_w).max(3.0))
+                                                .h(6.0)
+                                                .radius(3.0)
+                                                .fill(theme.accent()),
+                                        )
+                                        .child(
+                                            el().absolute(thumb_x, 3.0)
+                                                .w(14.0)
+                                                .h(14.0)
+                                                .radius(7.0)
+                                                .fill(theme.elevated())
+                                                .border(1.5, theme.accent()),
+                                        ),
+                                )
+                                .child(text("B").font(theme.ui_font(9.5, 700.0)).color(theme.accent())),
+                        )
+                        .child(
+                            text(format!("{pct_a}% / {pct_b}%"))
+                                .font(theme.control_text_style(&theme.skin.value))
+                                .color(argb(theme.skin.value.colour)),
+                        ),
+                    midi_target,
+                    midi_label,
+                )
             } else {
                 param_knob(s, &node.id, p, &short_label, val, theme)
             };
@@ -1199,12 +1361,15 @@ fn build_parameter_groups(
             cells_col = cells_col.child(r);
         }
 
+        let redundant_single_title = !gname.is_empty()
+            && params.len() == 1
+            && params[0].name.trim().eq_ignore_ascii_case(gname.trim());
         let mut gbox = col()
             .px(14.0)
             .py(12.0)
             .gap(10.0)
             .items_center();
-        if !gname.is_empty() {
+        if !gname.is_empty() && !redundant_single_title {
             let gtitle = if theme.skin.group_title.upper {
                 gname.to_uppercase()
             } else {
@@ -1257,16 +1422,262 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
     let mut rows = col().w_full().gap(3.0);
     let shown_count: usize;
 
-    if s.resource_picker_tab == 1 {
+    let show_t3k_tab = s.client.ext.feature_enabled("tone3000")
+        && (rp.resource_type == "nam" || rp.resource_type == "ir");
+    let active_tab = if s.resource_picker_tab == 2 && !show_t3k_tab {
+        0
+    } else {
+        s.resource_picker_tab
+    };
+
+    if active_tab == 2 {
+        shown_count = s.client.ext.t3k_tones.len();
+        if s.client.ext.t3k_loading {
+            rows = rows.child(
+                el().w_full()
+                    .py(32.0)
+                    .center()
+                    .child(text("Searching Tone3000…").font(theme.ui_font(12.0, 500.0)).color(theme.modal_text_muted())),
+            );
+        } else if !s.client.ext.t3k_error.is_empty() {
+            rows = rows.child(
+                el().w_full()
+                    .py(24.0)
+                    .px(12.0)
+                    .center()
+                    .child(text(s.client.ext.t3k_error.as_str()).font(theme.ui_font(11.5, 500.0)).color(theme.warning()).wrap()),
+            );
+        } else if s.client.ext.t3k_tones.is_empty() {
+            rows = rows.child(
+                el().w_full()
+                    .py(32.0)
+                    .center()
+                    .child(text("No Tone3000 tones found. Try a different search or filter.").font(theme.ui_font(12.0, 500.0)).color(theme.modal_text_muted())),
+            );
+        } else {
+            for tone in &s.client.ext.t3k_tones {
+                let is_exp = s.rp_t3k_expanded_tone_id.as_deref() == Some(tone.id.as_str());
+                let tid_toggle = tone.id.clone();
+                let need_models = tone.models.is_empty();
+                let meta = [
+                    if tone.creator.is_empty() { String::new() } else { format!("by {}", tone.creator) },
+                    tone.gear.clone(),
+                    if tone.downloads > 0 { format!("{} DLs", tone.downloads) } else { String::new() },
+                ]
+                .into_iter()
+                .filter(|x| !x.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+
+                let mut tone_box = col()
+                    .key(format!("rp-t3k/tone/{}", tone.id))
+                    .w_full()
+                    .radius(7.0)
+                    .fill(if is_exp { theme.modal_bg_raised() } else { theme.input() })
+                    .border(1.0, if is_exp { set_alpha(theme.accent(), 0.45) } else { theme.modal_border() });
+
+                let head = row()
+                    .key(format!("rp-t3k/hdr/{}", tone.id))
+                    .w_full()
+                    .px(10.0)
+                    .py(8.0)
+                    .gap(8.0)
+                    .center_y()
+                    .cursor(Cursor::Pointer)
+                    .hover_fill(set_alpha(theme.modal_text(), 0.05))
+                    .on_press(move |s: &mut AppState| {
+                        if s.rp_t3k_expanded_tone_id.as_deref() == Some(tid_toggle.as_str()) {
+                            s.rp_t3k_expanded_tone_id = None;
+                        } else {
+                            s.rp_t3k_expanded_tone_id = Some(tid_toggle.clone());
+                            if need_models {
+                                s.proto.fetch_tone3000_models(&tid_toggle);
+                            }
+                        }
+                    })
+                    .child(icon_el(
+                        &s.assets,
+                        if is_exp { "ui-chevron-down" } else { "ui-chevron-right" },
+                        10.0,
+                        theme.modal_text_muted(),
+                    ))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                text(tone.title.as_str())
+                                    .font(theme.ui_font(12.0, 600.0))
+                                    .color(theme.modal_text())
+                                    .truncate(),
+                            )
+                            .child(
+                                text(meta)
+                                    .font(theme.ui_font(10.0, 400.0))
+                                    .color(theme.modal_text_muted())
+                                    .truncate(),
+                            ),
+                    )
+                    .child(if !tone.architecture.is_empty() {
+                        el().px(6.0)
+                            .py(2.0)
+                            .radius(4.0)
+                            .fill(set_alpha(theme.accent(), 0.16))
+                            .child(text(tone.architecture.as_str()).font(theme.ui_font(9.0, 700.0)).color(theme.accent()))
+                    } else {
+                        el()
+                    });
+
+                tone_box = tone_box.child(head);
+
+                if is_exp {
+                    let mut mlist = col().w_full().px(10.0).pb(8.0).gap(4.0);
+                    if tone.models.is_empty() {
+                        mlist = mlist.child(
+                            text("Loading models…")
+                                .font(theme.ui_font(10.5, 500.0))
+                                .color(theme.modal_text_muted()),
+                        );
+                    } else {
+                        for m in &tone.models {
+                            let rtype = rp.resource_type.clone();
+                            let rtype_imp = rp.resource_type.clone();
+                            let nid_prev = rp.node_id.clone();
+                            let nid_imp = rp.node_id.clone();
+                            let ridx = rp.resource_index;
+                            let mid = m.id.clone();
+                            let mid_imp = m.id.clone();
+                            let mname = m.name.clone();
+                            let mname_imp = m.name.clone();
+                            let murl = m.download_url.clone();
+                            let murl_imp = m.download_url.clone();
+                            let creator = tone.creator.clone();
+                            let gear = tone.gear.clone();
+                            let tone_clone = tone.clone();
+                            let model_clone = m.clone();
+                            let arch_txt = if !m.architecture.is_empty() {
+                                m.architecture.as_str()
+                            } else {
+                                tone.architecture.as_str()
+                            };
+                            mlist = mlist.child(
+                                row()
+                                    .key(format!("rp-t3k/m/{}", m.id))
+                                    .w_full()
+                                    .px(8.0)
+                                    .py(5.0)
+                                    .gap(6.0)
+                                    .center_y()
+                                    .radius(5.0)
+                                    .fill(theme.surface())
+                                    .border(1.0, theme.modal_border())
+                                    .child(
+                                        text(m.name.as_str())
+                                            .font(theme.ui_font(11.0, 500.0))
+                                            .color(theme.modal_text())
+                                            .truncate()
+                                            .grow(1.0)
+                                            .min_w(0.0),
+                                    )
+                                    .child(if !arch_txt.is_empty() {
+                                        el().px(5.0)
+                                            .py(1.0)
+                                            .radius(3.0)
+                                            .fill(set_alpha(theme.accent(), 0.14))
+                                            .child(text(arch_txt).font(theme.ui_font(8.5, 700.0)).color(theme.accent()))
+                                    } else {
+                                        el()
+                                    })
+                                    .child(skinned_button(
+                                        &format!("rp-t3k/prev/{}", m.id),
+                                        theme,
+                                        &s.assets,
+                                        ButtonLook::Edged,
+                                        Some("ui-play"),
+                                        Some("Preview"),
+                                        None,
+                                        22.0,
+                                        9.5,
+                                        murl.is_empty() || s.resource_picker_for_cab_match,
+                                        move |s| {
+                                            s.client.ext.t3k_preview_active = true;
+                                            s.client.ext.t3k_preview_node_id = nid_prev.clone();
+                                            s.client.ext.t3k_preview_name = mname.clone();
+                                            s.proto.send("previewRemoteResource", json!({
+                                                "resourceType": rtype,
+                                                "tempResourceId": format!("preview:tone3000:{mid}"),
+                                                "nodeId": nid_prev,
+                                                "resourceIndex": ridx,
+                                                "url": murl,
+                                                "name": mname,
+                                                "source": "tone3000",
+                                                "sourceId": mid,
+                                                "creator": creator,
+                                                "gear": gear,
+                                            }));
+                                            s.client.set_toast(format!("Previewing {mname}…"));
+                                        },
+                                    ))
+                                    .child(skinned_button(
+                                        &format!("rp-t3k/load/{}", m.id),
+                                        theme,
+                                        &s.assets,
+                                        ButtonLook::Primary,
+                                        None,
+                                        Some("Load"),
+                                        None,
+                                        22.0,
+                                        9.5,
+                                        murl_imp.is_empty(),
+                                        move |s| {
+                                            let req_id = format!("rp-t3k-load-{mid_imp}");
+                                            s.client.ext.pending_resource_assign = Some((
+                                                req_id.clone(),
+                                                nid_imp.clone(),
+                                                rtype_imp.clone(),
+                                                ridx,
+                                            ));
+                                            let rtype_str = if rtype_imp == "ir" { "ir" } else { "nam" };
+                                            s.proto.send(
+                                                "importRemoteResource",
+                                                crate::model_ext::tone3000_import_request(&tone_clone, &model_clone, rtype_str, &req_id),
+                                            );
+                                            s.client.set_toast(format!("Downloading & loading {mname_imp}…"));
+                                            s.resource_picker = None;
+                                        },
+                                    )),
+                            );
+                        }
+                    }
+                    tone_box = tone_box.child(el().w_full().h(1.0).fill(theme.modal_border())).child(mlist);
+                }
+                rows = rows.child(tone_box);
+            }
+        }
+    } else if active_tab == 1 {
         let idx = &s.client.ext.local_index;
+        let lim = s.rp_index_limit.max(120);
         shown_count = idx.query_total;
-        for f in idx.items.iter().take(120) {
-            let active = !f.library_id.is_empty() && f.library_id == rp.original_resource_id;
+        let current_slot_res_id = s
+            .client
+            .active_preset
+            .as_ref()
+            .and_then(|p| p.graph.find_node(&rp.node_id))
+            .and_then(|n| n.resources.get(rp.resource_index as usize))
+            .map(|r| r.resource_id.as_str())
+            .unwrap_or(rp.original_resource_id.as_str());
+        for f in idx.items.iter().take(lim) {
+            let active = !f.library_id.is_empty() && f.library_id == current_slot_res_id;
             let nid = rp.node_id.clone();
+            let nid_dbl = rp.node_id.clone();
             let rtype = rp.resource_type.clone();
+            let rtype_dbl = rp.resource_type.clone();
             let ridx = rp.resource_index;
             let rid = f.library_id.clone();
+            let rid_dbl = f.library_id.clone();
             let fpath = f.path.clone();
+            let fpath_dbl = f.path.clone();
             let meta = [f.category.as_str(), f.creator.as_str(), f.gear.as_str(), f.architecture.as_str()]
                 .into_iter()
                 .filter(|x| !x.is_empty())
@@ -1291,7 +1702,12 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     .on_press(move |s: &mut AppState| {
                         s.proto.set_node_resource_with_path(&mut s.client, &nid, &rtype, &rid, &fpath, ridx);
                         s.request_response_if_needed();
+                    })
+                    .on_double_press(move |s: &mut AppState| {
+                        s.proto.set_node_resource_with_path(&mut s.client, &nid_dbl, &rtype_dbl, &rid_dbl, &fpath_dbl, ridx);
+                        s.request_response_if_needed();
                         s.resource_picker = None;
+                        s.resource_picker_for_cab_match = false;
                     })
                     .child(
                         col()
@@ -1320,6 +1736,27 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     }),
             );
         }
+        if idx.query_total > idx.items.len().min(lim) && !idx.loading {
+            let remaining = idx.query_total.saturating_sub(idx.items.len().min(lim));
+            rows = rows.child(
+                el().w_full().py(8.0).center().child(skinned_button(
+                    "rp-idx/load-more",
+                    theme,
+                    &s.assets,
+                    ButtonLook::Edged,
+                    None,
+                    Some(&format!("Load More ({remaining} more)")),
+                    None,
+                    26.0,
+                    10.5,
+                    false,
+                    |s| {
+                        s.rp_index_limit = s.rp_index_limit.saturating_add(120);
+                        s.resource_picker_index_sig.clear();
+                    },
+                )),
+            );
+        }
         if idx.loading {
             rows = rows.child(el().w_full().py(16.0).center().child(text("Searching local index…").font(theme.ui_font(11.5, 500.0)).color(theme.modal_text_muted())));
         } else if idx.items.is_empty() {
@@ -1332,9 +1769,22 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
             .get(&rp.resource_type)
             .cloned()
             .unwrap_or_default();
-        let filtered: Vec<_> = all_list
+        let mut filtered: Vec<&LibraryResource> = all_list
             .iter()
             .filter(|r| crate::model_ext::in_resource_category(r, &rp.category))
+            .filter(|r| !s.rp_favorites_only || s.client.ext.resource_favorites.contains(&r.id))
+            .filter(|r| {
+                s.rp_tag_filter.is_empty()
+                    || r.tags.iter().any(|t| t.eq_ignore_ascii_case(&s.rp_tag_filter))
+            })
+            .filter(|r| {
+                if s.rp_arch_filter == "any" || s.rp_arch_filter.is_empty() {
+                    true
+                } else {
+                    r.architecture_version.eq_ignore_ascii_case(&s.rp_arch_filter)
+                        || r.architecture.to_lowercase().contains(&s.rp_arch_filter.to_lowercase())
+                }
+            })
             .filter(|r| {
                 if query.is_empty() {
                     return true;
@@ -1344,17 +1794,50 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     || r.category.to_lowercase().contains(&query)
                     || r.gear.to_lowercase().contains(&query)
                     || r.architecture.to_lowercase().contains(&query)
+                    || r.tags.iter().any(|t| t.to_lowercase().contains(&query))
             })
-            .take(120)
             .collect();
+        match s.rp_sort.as_str() {
+            "newest" => filtered.sort_by(|a, b| {
+                b.modified_ms
+                    .cmp(&a.modified_ms)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }),
+            "creator" => filtered.sort_by(|a, b| {
+                a.creator
+                    .to_lowercase()
+                    .cmp(&b.creator.to_lowercase())
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            }),
+            _ => filtered.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+        }
         shown_count = filtered.len();
+        let current_slot_res_id = s
+            .client
+            .active_preset
+            .as_ref()
+            .and_then(|p| p.graph.find_node(&rp.node_id))
+            .and_then(|n| n.resources.get(rp.resource_index as usize))
+            .map(|r| r.resource_id.as_str())
+            .unwrap_or(rp.original_resource_id.as_str());
 
         for r in &filtered {
-            let active = r.id == rp.original_resource_id;
+            let active = r.id == current_slot_res_id;
+            let is_fav = s.client.ext.resource_favorites.contains(&r.id);
+            let is_editing = s.rp_editing_meta_id.as_deref() == Some(r.id.as_str());
             let nid = rp.node_id.clone();
+            let nid_dbl = rp.node_id.clone();
             let rtype = rp.resource_type.clone();
+            let rtype_dbl = rp.resource_type.clone();
+            let rtype_save = rp.resource_type.clone();
             let ridx = rp.resource_index;
             let rid = r.id.clone();
+            let rid_dbl = r.id.clone();
+            let rid_fav = r.id.clone();
+            let rid_edit = r.id.clone();
+            let rid_save = r.id.clone();
+            let rname_init = r.name.clone();
+            let rtags_init = r.tags.join(", ");
 
             let meta_parts: Vec<&str> = [
                 r.category.as_str(),
@@ -1367,7 +1850,53 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
             .collect();
             let meta = meta_parts.join(" · ");
 
-            rows = rows.child(
+            let star_btn = el()
+                .key(format!("res-pick/star/{}", r.id))
+                .role("button")
+                .focusable(true)
+                .size(22.0, 22.0)
+                .center()
+                .radius(5.0)
+                .hover_fill(set_alpha(theme.modal_text(), 0.1))
+                .cursor(Cursor::Pointer)
+                .help(if is_fav { "Remove favourite" } else { "Add favourite" })
+                .on_press(move |s: &mut AppState| {
+                    if is_fav {
+                        s.client.ext.resource_favorites.remove(&rid_fav);
+                    } else {
+                        s.client.ext.resource_favorites.insert(rid_fav.clone());
+                    }
+                    s.proto.send("setResourceFavorite", json!({ "resourceId": rid_fav, "favorite": !is_fav }));
+                })
+                .child(icon_el(
+                    &s.assets,
+                    if is_fav { "ui-star-filled" } else { "ui-star" },
+                    12.0,
+                    if is_fav { theme.warning() } else { set_alpha(theme.modal_text_muted(), 0.6) },
+                ));
+
+            let edit_btn = el()
+                .key(format!("res-pick/edit/{}", r.id))
+                .role("button")
+                .focusable(true)
+                .size(22.0, 22.0)
+                .center()
+                .radius(5.0)
+                .hover_fill(set_alpha(theme.modal_text(), 0.1))
+                .cursor(Cursor::Pointer)
+                .help("Edit name & tags")
+                .on_press(move |s: &mut AppState| {
+                    if s.rp_editing_meta_id.as_deref() == Some(rid_edit.as_str()) {
+                        s.rp_editing_meta_id = None;
+                    } else {
+                        s.rp_editing_meta_id = Some(rid_edit.clone());
+                        s.rp_edit_name = crate::text_field::TextEdit::new(&rname_init);
+                        s.rp_edit_tags = crate::text_field::TextEdit::new(&rtags_init);
+                    }
+                })
+                .child(icon_el(&s.assets, "ui-pencil", 11.0, if is_editing { theme.accent() } else { theme.modal_text_muted() }));
+
+            let mut item_col = col().w_full().gap(4.0).child(
                 row()
                     .key(format!("res-pick/{}", r.id))
                     .role("button")
@@ -1387,12 +1916,25 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                             s.proto.match_simple_cab_to_ir(&rid);
                             s.resource_picker_for_cab_match = false;
                             s.client.set_toast("Matching Simple Cab to IR…".to_string());
+                            s.resource_picker = None;
                         } else {
+                            // Single-click auditions live without closing; double-click or OK commits.
                             s.proto.set_node_resource(&mut s.client, &nid, &rtype, &rid, ridx);
+                            s.request_response_if_needed();
+                        }
+                    })
+                    .on_double_press(move |s: &mut AppState| {
+                        if s.resource_picker_for_cab_match {
+                            s.proto.match_simple_cab_to_ir(&rid_dbl);
+                            s.resource_picker_for_cab_match = false;
+                            s.client.set_toast("Matching Simple Cab to IR…".to_string());
+                        } else {
+                            s.proto.set_node_resource(&mut s.client, &nid_dbl, &rtype_dbl, &rid_dbl, ridx);
                             s.request_response_if_needed();
                         }
                         s.resource_picker = None;
                     })
+                    .child(star_btn)
                     .child(
                         col()
                             .grow(1.0)
@@ -1425,8 +1967,78 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                             )
                     } else {
                         el()
-                    }),
+                    })
+                    .child(edit_btn),
             );
+            if is_editing {
+                item_col = item_col.child(
+                    row()
+                        .w_full()
+                        .px(10.0)
+                        .py(6.0)
+                        .gap(6.0)
+                        .center_y()
+                        .radius(6.0)
+                        .fill(theme.modal_bg_raised())
+                        .border(1.0, theme.modal_border())
+                        .child(
+                            row()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .h(24.0)
+                                .px(6.0)
+                                .center_y()
+                                .radius(4.0)
+                                .fill(theme.input())
+                                .border(1.0, theme.modal_border())
+                                .child(
+                                    text_input(&s.rp_edit_name, theme.ui_font(10.5, 500.0))
+                                        .label("Resource name")
+                                        .placeholder("Name…", theme.modal_text_muted())
+                                        .color(theme.modal_text())
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .on_edit(|s: &mut AppState| &mut s.rp_edit_name),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .h(24.0)
+                                .px(6.0)
+                                .center_y()
+                                .radius(4.0)
+                                .fill(theme.input())
+                                .border(1.0, theme.modal_border())
+                                .child(
+                                    text_input(&s.rp_edit_tags, theme.ui_font(10.5, 400.0))
+                                        .label("Resource tags")
+                                        .placeholder("Tags (comma separated)…", theme.modal_text_muted())
+                                        .color(theme.modal_text())
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .on_edit(|s: &mut AppState| &mut s.rp_edit_tags),
+                                ),
+                        )
+                        .child(skinned_button("rp/meta-save", theme, &s.assets, ButtonLook::Primary, None, Some("Save"), None, 24.0, 10.0, false, move |s| {
+                            let new_name = s.rp_edit_name.text.trim().to_string();
+                            let new_tags: Vec<String> = s
+                                .rp_edit_tags
+                                .text
+                                .split(',')
+                                .map(|x| x.trim().to_string())
+                                .filter(|x| !x.is_empty())
+                                .collect();
+                            s.proto.update_library_resource(&rtype_save, &rid_save, &new_name, &new_tags);
+                            s.rp_editing_meta_id = None;
+                        }))
+                        .child(skinned_button("rp/meta-cancel", theme, &s.assets, ButtonLook::Tool, Some("ui-close"), None, Some(24.0), 24.0, 10.0, false, |s| {
+                            s.rp_editing_meta_id = None;
+                        })),
+                );
+            }
+            rows = rows.child(item_col);
         }
 
         if filtered.is_empty() {
@@ -1443,26 +2055,74 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
         }
     }
 
+    let rp_type_for_sub = rp.resource_type.clone();
+    let rp_type_for_btn = rp.resource_type.clone();
     let search_box = row()
         .w_full()
-        .h(32.0)
-        .px(10.0)
-        .gap(8.0)
+        .gap(6.0)
         .center_y()
-        .radius(6.0)
-        .fill(theme.input())
-        .border(1.0, theme.modal_border())
-        .child(icon_el(&s.assets, "ui-search", 13.0, theme.modal_text_muted()))
         .child(
-            text_input(&s.resource_search, theme.ui_font(12.0, 400.0))
-                .label("Search resources")
-                .placeholder("Search models / IRs…", theme.modal_text_muted())
-                .color(theme.modal_text())
+            row()
                 .grow(1.0)
                 .min_w(0.0)
-                .autofocus()
-                .on_edit(|s: &mut AppState| &mut s.resource_search),
-        );
+                .h(32.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(6.0)
+                .fill(theme.input())
+                .border(1.0, theme.modal_border())
+                .child(icon_el(&s.assets, "ui-search", 13.0, theme.modal_text_muted()))
+                .child(
+                    text_input(&s.resource_search, theme.ui_font(12.0, 400.0))
+                        .label("Search resources")
+                        .placeholder(
+                            if active_tab == 2 {
+                                "Search Tone3000 tones…"
+                            } else {
+                                "Search models / IRs…"
+                            },
+                            theme.modal_text_muted(),
+                        )
+                        .color(theme.modal_text())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .autofocus()
+                        .on_edit(|s: &mut AppState| &mut s.resource_search)
+                        .on_submit(move |s: &mut AppState, _tx| {
+                            if s.resource_picker_tab == 2 {
+                                s.client.ext.t3k_page = 1;
+                                let mode = if s.rp_t3k_mode == 1 { "favorites" } else { "search" };
+                                let q = s.resource_search.text.trim().to_string();
+                                let cat = if s.rp_t3k_category.is_empty() {
+                                    if rp_type_for_sub == "ir" { "ir".to_string() } else { "amp".to_string() }
+                                } else {
+                                    s.rp_t3k_category.clone()
+                                };
+                                let sort = s.rp_t3k_sort.clone();
+                                s.rp_t3k_sig.clear();
+                                s.proto.fetch_tone3000(&mut s.client, mode, &q, &sort, &cat);
+                            }
+                        }),
+                ),
+        )
+        .child(if active_tab == 2 {
+            skinned_button("rp-t3k/search-go", theme, &s.assets, ButtonLook::Primary, None, Some("Search"), None, 32.0, 11.0, false, move |s| {
+                s.client.ext.t3k_page = 1;
+                let mode = if s.rp_t3k_mode == 1 { "favorites" } else { "search" };
+                let q = s.resource_search.text.trim().to_string();
+                let cat = if s.rp_t3k_category.is_empty() {
+                    if rp_type_for_btn == "ir" { "ir".to_string() } else { "amp".to_string() }
+                } else {
+                    s.rp_t3k_category.clone()
+                };
+                let sort = s.rp_t3k_sort.clone();
+                s.rp_t3k_sig.clear();
+                s.proto.fetch_tone3000(&mut s.client, mode, &q, &sort, &cat);
+            })
+        } else {
+            el()
+        });
 
     let title = if s.resource_picker_for_cab_match {
         format!("Match Simple Cab to IR ({shown_count})")
@@ -1472,28 +2132,220 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
         format!("Select Model ({shown_count})")
     };
 
-    let tab_bar = row()
+    let rp_type_for_t3k_tab = rp.resource_type.clone();
+    let mut tab_bar = row()
         .w_full()
         .gap(6.0)
-        .child(skinned_button("rp/tab-lib", theme, &s.assets, if s.resource_picker_tab == 0 { ButtonLook::Active } else { ButtonLook::Edged }, None, Some("Library"), None, 24.0, 10.5, false, |s| {
+        .center_y()
+        .child(skinned_button("rp/tab-lib", theme, &s.assets, if active_tab == 0 { ButtonLook::Active } else { ButtonLook::Edged }, None, Some("Library"), None, 26.0, 10.5, false, |s| {
             s.resource_picker_tab = 0;
         }))
-        .child(skinned_button("rp/tab-idx", theme, &s.assets, if s.resource_picker_tab == 1 { ButtonLook::Active } else { ButtonLook::Edged }, Some("ui-folder"), Some(&format!("All Folders ({idx_total})")), None, 24.0, 10.5, false, |s| {
+        .child(skinned_button("rp/tab-idx", theme, &s.assets, if active_tab == 1 { ButtonLook::Active } else { ButtonLook::Edged }, Some("ui-folder"), Some(&format!("All Folders ({idx_total})")), None, 26.0, 10.5, false, |s| {
             s.resource_picker_tab = 1;
             s.resource_picker_index_sig.clear();
         }));
+    if show_t3k_tab {
+        tab_bar = tab_bar.child(skinned_button(
+            "rp/tab-t3k",
+            theme,
+            &s.assets,
+            if active_tab == 2 { ButtonLook::Active } else { ButtonLook::Edged },
+            Some("ui-globe"),
+            Some("Tone3000"),
+            None,
+            26.0,
+            10.5,
+            false,
+            move |s| {
+                s.resource_picker_tab = 2;
+                s.rp_t3k_category = if rp_type_for_t3k_tab == "ir" { "ir".to_string() } else { "amp".to_string() };
+                s.client.ext.t3k_page = 1;
+                s.rp_t3k_sig.clear();
+            },
+        ));
+    }
 
-    // Category chips (Library tab): the slot opens on its own category; All shows every one.
-    let category_row = if s.resource_picker_tab == 0 && !s.resource_picker_for_cab_match {
+    // Category & filter controls (Library / All Folders / TONE3000)
+    let category_row = if active_tab == 0 && !s.resource_picker_for_cab_match {
+        let all_res = s.client.resources.get(&rp.resource_type).map(|v| v.as_slice()).unwrap_or(&[]);
         let mut cats: Vec<String> = Vec::new();
-        for r in s.client.resources.get(&rp.resource_type).map(|v| v.as_slice()).unwrap_or(&[]) {
+        let mut all_tags: Vec<String> = Vec::new();
+        for r in all_res {
             let c = r.category.trim();
             if !c.is_empty() && !cats.iter().any(|x| x.eq_ignore_ascii_case(c)) {
                 cats.push(c.to_string());
             }
+            for t in &r.tags {
+                let tt = t.trim();
+                if !tt.is_empty() && !all_tags.iter().any(|x| x.eq_ignore_ascii_case(tt)) {
+                    all_tags.push(tt.to_string());
+                }
+            }
         }
         cats.sort_by_key(|c| c.to_lowercase());
-        let mut r = row().w_full().gap(5.0).wrap();
+        all_tags.sort_by_key(|t| t.to_lowercase());
+
+        // Compute ordered filtered IDs for Prev/Next stepping
+        let cur_id_step = s
+            .client
+            .active_preset
+            .as_ref()
+            .and_then(|p| p.graph.find_node(&rp.node_id))
+            .and_then(|n| n.resources.get(rp.resource_index as usize))
+            .map(|r| r.resource_id.clone())
+            .unwrap_or_default();
+        let mut step_ids: Vec<String> = all_res
+            .iter()
+            .filter(|r| crate::model_ext::in_resource_category(r, &rp.category))
+            .filter(|r| !s.rp_favorites_only || s.client.ext.resource_favorites.contains(&r.id))
+            .filter(|r| s.rp_tag_filter.is_empty() || r.tags.iter().any(|t| t.eq_ignore_ascii_case(&s.rp_tag_filter)))
+            .filter(|r| {
+                s.rp_arch_filter == "any"
+                    || s.rp_arch_filter.is_empty()
+                    || r.architecture_version.eq_ignore_ascii_case(&s.rp_arch_filter)
+                    || r.architecture.to_lowercase().contains(&s.rp_arch_filter.to_lowercase())
+            })
+            .filter(|r| {
+                query.is_empty()
+                    || r.name.to_lowercase().contains(&query)
+                    || r.creator.to_lowercase().contains(&query)
+                    || r.category.to_lowercase().contains(&query)
+                    || r.gear.to_lowercase().contains(&query)
+                    || r.architecture.to_lowercase().contains(&query)
+                    || r.tags.iter().any(|t| t.to_lowercase().contains(&query))
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        if s.rp_sort == "name" {
+            step_ids.sort_by(|a, b| {
+                let na = all_res.iter().find(|r| r.id == *a).map(|r| r.name.to_lowercase()).unwrap_or_default();
+                let nb = all_res.iter().find(|r| r.id == *b).map(|r| r.name.to_lowercase()).unwrap_or_default();
+                na.cmp(&nb)
+            });
+        }
+        let cur_pos = step_ids.iter().position(|id| *id == cur_id_step);
+        let prev_id = if !step_ids.is_empty() {
+            let i = cur_pos.map(|p| if p == 0 { step_ids.len() - 1 } else { p - 1 }).unwrap_or(0);
+            Some(step_ids[i].clone())
+        } else {
+            None
+        };
+        let next_id = if !step_ids.is_empty() {
+            let i = cur_pos.map(|p| (p + 1) % step_ids.len()).unwrap_or(0);
+            Some(step_ids[i].clone())
+        } else {
+            None
+        };
+        let nid_p = rp.node_id.clone();
+        let nid_n = rp.node_id.clone();
+        let nid_f = rp.node_id.clone();
+        let rt_p = rp.resource_type.clone();
+        let rt_n = rp.resource_type.clone();
+        let rt_f = rp.resource_type.clone();
+        let ridx_p = rp.resource_index;
+
+        let sorts = [("name", "Name A–Z"), ("newest", "Newest"), ("creator", "Creator")];
+        let sort_lbl = sorts.iter().find(|(v, _)| *v == s.rp_sort.as_str()).map(|(_, l)| *l).unwrap_or("Name A–Z");
+        let archs = [("any", "All Arch"), ("A2", "A2"), ("A1", "A1")];
+        let arch_lbl = archs.iter().find(|(v, _)| *v == s.rp_arch_filter.as_str()).map(|(_, l)| *l).unwrap_or("All Arch");
+
+        let mut tag_items = vec![DropdownItem::new("All Tags", s.rp_tag_filter.is_empty())];
+        for t in &all_tags {
+            tag_items.push(DropdownItem::new(t.as_str(), s.rp_tag_filter.eq_ignore_ascii_case(t)));
+        }
+        let all_tags_cb = all_tags.clone();
+
+        let mut filter_bar = row()
+            .w_full()
+            .gap(5.0)
+            .center_y()
+            .wrap()
+            .child(skinned_button(
+                "rp/fav-only",
+                theme,
+                &s.assets,
+                if s.rp_favorites_only { ButtonLook::Active } else { ButtonLook::Edged },
+                Some(if s.rp_favorites_only { "ui-star-filled" } else { "ui-star" }),
+                Some("Favs"),
+                None,
+                24.0,
+                9.5,
+                false,
+                |s| s.rp_favorites_only = !s.rp_favorites_only,
+            ))
+            .child(dropdown(
+                "rp/sort",
+                s,
+                theme,
+                sort_lbl,
+                Some(94.0),
+                24.0,
+                sorts.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.rp_sort.as_str())).collect(),
+                move |s, idx| {
+                    if let Some((v, _)) = sorts.get(idx) {
+                        s.rp_sort = (*v).to_string();
+                    }
+                },
+            ));
+        if !all_tags.is_empty() {
+            let tag_lbl = if s.rp_tag_filter.is_empty() {
+                "All Tags"
+            } else {
+                s.rp_tag_filter.as_str()
+            };
+            filter_bar = filter_bar.child(dropdown(
+                "rp/tags",
+                s,
+                theme,
+                tag_lbl,
+                Some(96.0),
+                24.0,
+                tag_items,
+                move |s, idx| {
+                    if idx == 0 {
+                        s.rp_tag_filter.clear();
+                    } else if let Some(t) = all_tags_cb.get(idx - 1) {
+                        s.rp_tag_filter = t.clone();
+                    }
+                },
+            ));
+        }
+        if rp.resource_type == "nam" {
+            filter_bar = filter_bar.child(dropdown(
+                "rp/arch",
+                s,
+                theme,
+                arch_lbl,
+                Some(78.0),
+                24.0,
+                archs.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.rp_arch_filter.as_str())).collect(),
+                move |s, idx| {
+                    if let Some((v, _)) = archs.get(idx) {
+                        s.rp_arch_filter = (*v).to_string();
+                    }
+                },
+            ));
+        }
+        filter_bar = filter_bar
+            .child(spacer())
+            .child(skinned_button("rp/prev", theme, &s.assets, ButtonLook::Tool, Some("ui-chevron-left"), None, Some(24.0), 24.0, 10.0, prev_id.is_none(), move |s| {
+                if let Some(id) = &prev_id {
+                    s.proto.set_node_resource(&mut s.client, &nid_p, &rt_p, id, ridx_p);
+                    s.request_response_if_needed();
+                }
+            }).help("Previous matching resource"))
+            .child(skinned_button("rp/next", theme, &s.assets, ButtonLook::Tool, Some("ui-chevron-right"), None, Some(24.0), 24.0, 10.0, next_id.is_none(), move |s| {
+                if let Some(id) = &next_id {
+                    s.proto.set_node_resource(&mut s.client, &nid_n, &rt_n, id, ridx_p);
+                    s.request_response_if_needed();
+                }
+            }).help("Next matching resource"))
+            .child(skinned_button("rp/browse-file", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some("File…"), None, 24.0, 9.5, false, move |s| {
+                s.proto.browse_node_resource(&nid_f, &rt_f, ridx_p);
+                s.resource_picker = None;
+            }).help("Browse local file…"));
+
+        let mut cat_chips = row().w_full().gap(5.0).wrap();
         let chip = |key: String, label: String, value: String, r: El| {
             let on = rp.category.eq_ignore_ascii_case(&value)
                 || (value != "all" && crate::model_ext::category_matches_hint(&value, &rp.category) && !cats.iter().any(|c| c.eq_ignore_ascii_case(&rp.category)));
@@ -1503,19 +2355,291 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 }
             }))
         };
-        r = chip("rp/cat/all".into(), "All".into(), "all".into(), r);
+        cat_chips = chip("rp/cat/all".into(), "All".into(), "all".into(), cat_chips);
         for c in &cats {
-            r = chip(format!("rp/cat/{c}"), c.clone(), c.clone(), r);
+            cat_chips = chip(format!("rp/cat/{c}"), c.clone(), c.clone(), cat_chips);
         }
-        if cats.len() > 1 { r } else { el() }
+        let mut wrap_col = col().w_full().gap(6.0).child(filter_bar);
+        if cats.len() > 1 {
+            wrap_col = wrap_col.child(cat_chips);
+        }
+        wrap_col
+    } else if active_tab == 1 {
+        let mut frow = row().w_full().gap(5.0).center_y().wrap();
+        frow = frow.child(skinned_button(
+            "rp-idx/folder/all",
+            theme,
+            &s.assets,
+            if s.rp_folder_filter.is_empty() { ButtonLook::Active } else { ButtonLook::Edged },
+            None,
+            Some("All Roots"),
+            None,
+            22.0,
+            9.5,
+            false,
+            |s| {
+                s.rp_folder_filter.clear();
+                s.rp_index_limit = 120;
+                s.resource_picker_index_sig.clear();
+            },
+        ));
+        for fp in &s.client.ext.watch_folders {
+            let fp = fp.clone();
+            let active_f = s.rp_folder_filter == fp;
+            let lbl = std::path::Path::new(&fp)
+                .file_name()
+                .map(|x| x.to_string_lossy().into_owned())
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| fp.clone());
+            frow = frow.child(skinned_button(
+                &format!("rp-idx/folder/{fp}"),
+                theme,
+                &s.assets,
+                if active_f { ButtonLook::Active } else { ButtonLook::Edged },
+                Some("ui-folder"),
+                Some(&lbl),
+                None,
+                22.0,
+                9.5,
+                false,
+                move |s| {
+                    s.rp_folder_filter = fp.clone();
+                    s.rp_index_limit = 120;
+                    s.resource_picker_index_sig.clear();
+                },
+            ));
+        }
+        frow = frow
+            .child(spacer())
+            .child(skinned_button(
+                "rp-idx/fav-only",
+                theme,
+                &s.assets,
+                if s.rp_favorites_only { ButtonLook::Active } else { ButtonLook::Edged },
+                Some(if s.rp_favorites_only { "ui-star-filled" } else { "ui-star" }),
+                Some("Favs"),
+                None,
+                22.0,
+                9.5,
+                false,
+                |s| {
+                    s.rp_favorites_only = !s.rp_favorites_only;
+                    s.resource_picker_index_sig.clear();
+                },
+            ));
+        frow
+    } else if active_tab == 2 {
+        let cat_val = if s.rp_t3k_category.is_empty() {
+            if rp.resource_type == "ir" { "ir" } else { "amp" }
+        } else {
+            s.rp_t3k_category.as_str()
+        };
+        let cat_label = match cat_val {
+            "amp" => "Amp",
+            "preamp" => "Preamps",
+            "full-rig" => "Full Rig",
+            "pedal" => "Pedal",
+            "ir" => "IR / Cab",
+            "outboard" => "Outboard",
+            _ => "All Gear",
+        };
+        let sort_label = match s.rp_t3k_sort.as_str() {
+            "trending" => "Trending",
+            "newest" => "Newest",
+            "best-match" => "Best Match",
+            _ => "Most Popular",
+        };
+        let arch_label = match s.client.ext.t3k_arch.as_str() {
+            "1" => "A1",
+            "2" => "A2",
+            "custom" => "Custom",
+            _ => "All Arch",
+        };
+        let cats = [
+            ("all", "All Gear"),
+            ("amp", "Amp"),
+            ("preamp", "Preamps"),
+            ("full-rig", "Full Rig"),
+            ("pedal", "Pedal"),
+            ("ir", "IR / Cab"),
+            ("outboard", "Outboard"),
+        ];
+        let sorts = [
+            ("popular", "Most Popular"),
+            ("trending", "Trending"),
+            ("newest", "Newest"),
+            ("best-match", "Best Match"),
+        ];
+        let archs = [("", "All Arch"), ("2", "A2"), ("1", "A1"), ("custom", "Custom")];
+        let rp_type_ref = rp.resource_type.clone();
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(segmented(
+                "rp-t3k/mode",
+                theme,
+                &["Search".to_string(), "Favourites".to_string()],
+                Some(if s.rp_t3k_mode == 1 { 1 } else { 0 }),
+                26.0,
+                |s, idx| {
+                    s.rp_t3k_mode = idx;
+                    s.client.ext.t3k_page = 1;
+                    s.rp_t3k_sig.clear();
+                },
+            ))
+            .child(dropdown(
+                "rp-t3k/cat",
+                s,
+                theme,
+                cat_label,
+                Some(104.0),
+                26.0,
+                cats.iter().map(|(v, l)| DropdownItem::new(*l, *v == cat_val)).collect(),
+                move |s, idx| {
+                    if let Some((v, _)) = cats.get(idx) {
+                        s.rp_t3k_category = (*v).to_string();
+                        s.client.ext.t3k_page = 1;
+                        s.rp_t3k_sig.clear();
+                    }
+                },
+            ))
+            .child(dropdown(
+                "rp-t3k/sort",
+                s,
+                theme,
+                sort_label,
+                Some(118.0),
+                26.0,
+                sorts.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.rp_t3k_sort.as_str())).collect(),
+                move |s, idx| {
+                    if let Some((v, _)) = sorts.get(idx) {
+                        s.rp_t3k_sort = (*v).to_string();
+                        s.client.ext.t3k_page = 1;
+                        s.rp_t3k_sig.clear();
+                    }
+                },
+            ))
+            .child(dropdown(
+                "rp-t3k/arch",
+                s,
+                theme,
+                arch_label,
+                Some(84.0),
+                26.0,
+                archs.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.client.ext.t3k_arch.as_str())).collect(),
+                move |s, idx| {
+                    if let Some((v, _)) = archs.get(idx) {
+                        s.client.ext.t3k_arch = (*v).to_string();
+                        s.client.ext.t3k_page = 1;
+                        s.rp_t3k_sig.clear();
+                    }
+                },
+            ))
+            .child(spacer())
+            .child(skinned_button("rp-t3k/refresh", theme, &s.assets, ButtonLook::Tool, Some("ui-refresh"), None, Some(26.0), 26.0, 12.0, false, move |s| {
+                s.client.ext.t3k_query_cache.clear();
+                let mode = if s.rp_t3k_mode == 1 { "favorites" } else { "search" };
+                let q = s.resource_search.text.trim().to_string();
+                let cat = if s.rp_t3k_category.is_empty() {
+                    if rp_type_ref == "ir" { "ir".to_string() } else { "amp".to_string() }
+                } else {
+                    s.rp_t3k_category.clone()
+                };
+                let sort = s.rp_t3k_sort.clone();
+                s.rp_t3k_sig.clear();
+                s.proto.fetch_tone3000(&mut s.client, mode, &q, &sort, &cat);
+            }).help("Refresh Tone3000 results"))
+    } else {
+        el()
+    };
+
+    let t3k_footer = if active_tab == 2 {
+        let cur_p = s.client.ext.t3k_page.max(1);
+        let tot_p = s.client.ext.t3k_total_pages.max(1);
+        row()
+            .w_full()
+            .pt(4.0)
+            .center_y()
+            .gap(8.0)
+            .child(text("Powered by Tone3000").font(theme.ui_font(9.5, 500.0)).color(theme.modal_text_muted()))
+            .child(spacer())
+            .child(skinned_button("rp-t3k/prev-pg", theme, &s.assets, ButtonLook::Edged, Some("ui-chevron-left"), Some("Prev"), None, 24.0, 10.0, cur_p <= 1, |s| {
+                if s.client.ext.t3k_page > 1 {
+                    s.client.ext.t3k_page -= 1;
+                    s.rp_t3k_sig.clear();
+                }
+            }))
+            .child(text(format!("Page {cur_p} / {tot_p}")).font(theme.ui_font(10.5, 600.0)).color(theme.modal_text_secondary()))
+            .child(skinned_button("rp-t3k/next-pg", theme, &s.assets, ButtonLook::Edged, None, Some("Next"), None, 24.0, 10.0, cur_p >= tot_p, |s| {
+                if s.client.ext.t3k_page < s.client.ext.t3k_total_pages {
+                    s.client.ext.t3k_page += 1;
+                    s.rp_t3k_sig.clear();
+                }
+            }))
+    } else {
+        el()
+    };
+
+    let card_w = if active_tab == 2 {
+        680.0_f32.min((s.viewport[0] - 48.0).max(480.0))
+    } else {
+        560.0
+    };
+
+    let revert_picker = |s: &mut AppState| {
+        if let Some(p) = s.resource_picker.take() {
+            if !s.resource_picker_for_cab_match {
+                let cur = s
+                    .client
+                    .active_preset
+                    .as_ref()
+                    .and_then(|pr| pr.graph.find_node(&p.node_id))
+                    .and_then(|n| n.resources.get(p.resource_index as usize))
+                    .map(|r| r.resource_id.clone())
+                    .unwrap_or_default();
+                if cur != p.original_resource_id {
+                    s.proto.set_node_resource(
+                        &mut s.client,
+                        &p.node_id,
+                        &p.resource_type,
+                        &p.original_resource_id,
+                        p.resource_index,
+                    );
+                    s.request_response_if_needed();
+                }
+            }
+        }
+        s.resource_picker_for_cab_match = false;
+    };
+
+    let action_footer = if !s.resource_picker_for_cab_match && active_tab != 2 {
+        row()
+            .w_full()
+            .pt(6.0)
+            .gap(8.0)
+            .center_y()
+            .child(
+                text("Click a row to audition live · OK keeps selection, Cancel reverts")
+                    .font(theme.ui_font(10.0, 400.0))
+                    .color(theme.modal_text_muted()),
+            )
+            .child(spacer())
+            .child(skinned_button("res-picker/cancel", theme, &s.assets, ButtonLook::Edged, None, Some("Cancel"), None, 26.0, 10.5, false, move |s| {
+                revert_picker(s);
+            }))
+            .child(skinned_button("res-picker/ok", theme, &s.assets, ButtonLook::Primary, Some("ui-check"), Some("OK"), None, 26.0, 10.5, false, |s| {
+                s.resource_picker = None;
+                s.resource_picker_for_cab_match = false;
+            }))
     } else {
         el()
     };
 
     let card = col()
         .key("res-picker/card")
-        .w(560.0)
-        .h((s.viewport[1] - 110.0).clamp(320.0, 540.0))
+        .w(card_w)
+        .h((s.viewport[1] - 110.0).clamp(360.0, 580.0))
         .padding(16.0)
         .gap(10.0)
         .radius(12.0)
@@ -1540,29 +2664,23 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     26.0,
                     13.0,
                     false,
-                    |s| {
-                        // Rows commit and close, so closing changes nothing: re-sending the
-                        // node's own model would only reload it and add an undo step.
-                        s.resource_picker = None;
-                        s.resource_picker_for_cab_match = false;
-                    },
+                    move |s| revert_picker(s),
                 )),
         )
         .child(tab_bar)
         .child(search_box)
         .child(category_row)
-        .child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(rows));
+        .child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(rows))
+        .child(t3k_footer)
+        .child(action_footer);
 
     el().key("res-picker/backdrop")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .center()
-        .fill(argb(0x66000000))
-        .on_press(|s: &mut AppState| {
-            s.resource_picker = None;
-            s.resource_picker_for_cab_match = false;
-        })
+        .fill(argb(0xB3000000))
+        .on_press(move |s: &mut AppState| revert_picker(s))
         .child(card)
 }
 
@@ -1588,12 +2706,13 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
         let params = ep.parameters.clone();
         let order = ep.parameter_order.clone();
         let known: Vec<String> = info.parameters.iter().map(|p| p.key.clone()).collect();
-        let is_user = ep.source == "custom";
+        let is_user = ep.source == "custom" || ep.source == "user";
         // User and factory-pack presets are applied by the engine, which holds what they restore
         // (models, IRs, hosted plugin state), as the WebView's applyStoredEffectPreset.
-        let engine_applies = is_user || ep.source == "user" || ep.source == "factoryPack";
+        let engine_applies = is_user || ep.source == "factoryPack";
         let et_del = node.node_type.clone();
         let epid_del = ep.id.clone();
+        let ep_name_del = ep.name.clone();
         let mut r = row()
             .key(format!("ep/{}", ep.id))
             .w_full()
@@ -1639,7 +2758,12 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
             );
         if is_user {
             r = r.child(skinned_button(&format!("ep/del/{}", ep.id), theme, &s.assets, ButtonLook::Tool, Some("ui-trash"), None, Some(20.0), 20.0, 10.0, false, move |s| {
-                s.proto.delete_effect_preset(&et_del, &epid_del);
+                s.ask_confirm(
+                    "Delete Effect Preset?",
+                    format!("Delete \"{ep_name_del}\"? This cannot be undone."),
+                    "Delete",
+                    crate::app_state::ConfirmAction::DeleteEffectPreset(et_del.clone(), epid_del.clone()),
+                );
             }));
         }
         list = list.child(r);
@@ -1647,6 +2771,13 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
 
     let et_save = node.node_type.clone();
     let nid_save = node.id.clone();
+    let existing_user_names: Vec<String> = info
+        .presets
+        .iter()
+        .filter(|ep| ep.source == "custom" || ep.source == "user")
+        .map(|ep| ep.name.clone())
+        .collect();
+    let existing_user_names_sub = existing_user_names.clone();
     let save_row = row()
         .w_full()
         .gap(6.0)
@@ -1675,8 +2806,21 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
                             move |s: &mut AppState, _tx| {
                                 let name = s.effect_preset_save_name.text.trim().to_string();
                                 if !name.is_empty() {
-                                    s.proto.save_effect_preset(&et_sub, &name, &nid_sub);
-                                    s.effect_preset_save_name = rune::TextEdit::new("");
+                                    if existing_user_names_sub.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                                        s.ask_confirm(
+                                            "Overwrite Effect Preset?",
+                                            format!("Replace existing effect preset \"{name}\"?"),
+                                            "Overwrite",
+                                            crate::app_state::ConfirmAction::OverwriteEffectPreset(
+                                                et_sub.clone(),
+                                                name,
+                                                nid_sub.clone(),
+                                            ),
+                                        );
+                                    } else {
+                                        s.proto.save_effect_preset(&et_sub, &name, &nid_sub);
+                                        s.effect_preset_save_name = crate::text_field::TextEdit::new("");
+                                    }
                                 }
                             }
                         }),
@@ -1685,8 +2829,21 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
         .child(skinned_button("ep/save", theme, &s.assets, ButtonLook::Primary, None, Some("Save"), None, 26.0, 10.5, s.effect_preset_save_name.text.trim().is_empty(), move |s| {
             let name = s.effect_preset_save_name.text.trim().to_string();
             if !name.is_empty() {
-                s.proto.save_effect_preset(&et_save, &name, &nid_save);
-                s.effect_preset_save_name = rune::TextEdit::new("");
+                if existing_user_names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                    s.ask_confirm(
+                        "Overwrite Effect Preset?",
+                        format!("Replace existing effect preset \"{name}\"?"),
+                        "Overwrite",
+                        crate::app_state::ConfirmAction::OverwriteEffectPreset(
+                            et_save.clone(),
+                            name,
+                            nid_save.clone(),
+                        ),
+                    );
+                } else {
+                    s.proto.save_effect_preset(&et_save, &name, &nid_save);
+                    s.effect_preset_save_name = crate::text_field::TextEdit::new("");
+                }
             }
         }));
 
@@ -1904,10 +3061,10 @@ pub fn build_enum_menu_overlay(s: &AppState, theme: &Theme) -> El {
         .child(card)
 }
 
-/// Inline DSP Status Drawer below effect shell header (`dspStatusReadout.ts`).
+/// Inline DSP Status Drawer below effect shell header (`dspStatusReadout.ts`), customizable via `ui.dspStatus.items`.
 fn build_effect_dsp_drawer(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
-    let reading = s.client.telemetry.nodes.get(&node.id).copied().unwrap_or_default();
-    let dp = &s.client.ext.dsp_perf;
+    let reading = s.levels().nodes.get(&node.id).copied().unwrap_or_default();
+    let dp = s.dsp_perf();
     let l = &dp.node_loudness;
     let scoped_key = format!("{}::{}", s.client.active_preset_id, node.id);
     let proc_us = dp
@@ -1928,31 +3085,117 @@ fn build_effect_dsp_drawer(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
         0.0
     };
 
-    let tile = |lbl: &str, val: String| {
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .padding(6.0)
-            .gap(2.0)
-            .radius(5.0)
-            .fill(theme.input())
-            .border(1.0, theme.border())
-            .child(text(lbl).font(theme.ui_font(8.0, 700.0).tracking(0.5)).color(theme.text_muted()))
-            .child(text(val).font(theme.ui_font(10.5, 700.0)).color(theme.text()))
+    const ALL_ITEMS: &[(&str, &str)] = &[
+        ("peak", "PEAK"),
+        ("rms", "RMS"),
+        ("headroom", "HEADROOM"),
+        ("momentary", "MOMENTARY"),
+        ("shortTerm", "SHORT-TERM"),
+        ("integrated", "INTEGRATED"),
+        ("cpu", "CPU"),
+        ("latency", "LATENCY"),
+    ];
+    let active_items: Vec<String> = s
+        .client
+        .ext
+        .app_settings
+        .get("ui.dspStatus.items")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .filter(|id| ALL_ITEMS.iter().any(|(k, _)| k == id))
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| ALL_ITEMS.iter().map(|(k, _)| (*k).to_string()).collect());
+
+    let value_for = |id: &str| -> String {
+        match id {
+            "peak" => format!("{:.1} dBFS", reading.peak_db),
+            "rms" => format!("{:.1} dBFS", reading.rms_db),
+            "headroom" => format!("{:.1} dB", (-reading.peak_db).max(0.0)),
+            "momentary" => crate::model_ext::LoudnessReading::fmt_lufs(l.momentary),
+            "shortTerm" => crate::model_ext::LoudnessReading::fmt_lufs(l.short_term),
+            "integrated" => crate::model_ext::LoudnessReading::fmt_lufs(l.integrated),
+            "cpu" => format!("{proc_us:.0} µs"),
+            "latency" => format!("{lat_ms:.2} ms"),
+            _ => "—".to_string(),
+        }
     };
 
-    row()
-        .w_full()
-        .gap(6.0)
-        .px(2.0)
-        .child(tile("PEAK", format!("{:.1} dBFS", reading.peak_db)))
-        .child(tile("RMS", format!("{:.1} dBFS", reading.rms_db)))
-        .child(tile("HEADROOM", format!("{:.1} dB", (-reading.peak_db).max(0.0))))
-        .child(tile("MOMENTARY", crate::model_ext::LoudnessReading::fmt_lufs(l.momentary)))
-        .child(tile("SHORT-TERM", crate::model_ext::LoudnessReading::fmt_lufs(l.short_term)))
-        .child(tile("INTEGRATED", crate::model_ext::LoudnessReading::fmt_lufs(l.integrated)))
-        .child(tile("CPU", format!("{proc_us:.0} µs")))
-        .child(tile("LATENCY", format!("{lat_ms:.2} ms")))
+    let mut tiles = row().w_full().gap(6.0).px(2.0).center_y();
+    let can_remove = active_items.len() > 1;
+    for id in &active_items {
+        let lbl = ALL_ITEMS.iter().find(|(k, _)| *k == id.as_str()).map(|(_, l)| *l).unwrap_or(id.as_str());
+        let val = value_for(id);
+        let id_rm = id.clone();
+        let cur_list = active_items.clone();
+        let mut hdr = row().w_full().center_y().child(
+            text(lbl)
+                .font(theme.ui_font(8.0, 700.0).tracking(0.5))
+                .color(theme.text_muted()),
+        );
+        if can_remove {
+            hdr = hdr.child(spacer()).child(
+                el().key(format!("eff-dsp/rm/{id}"))
+                    .size(12.0, 12.0)
+                    .center()
+                    .radius(3.0)
+                    .hover_fill(set_alpha(theme.text(), 0.1))
+                    .cursor(Cursor::Pointer)
+                    .help("Hide metric")
+                    .on_press(move |s: &mut AppState| {
+                        let next: Vec<String> = cur_list.iter().filter(|x| *x != &id_rm).cloned().collect();
+                        if !next.is_empty() {
+                            s.proto.set_app_setting(&mut s.client, "ui.dspStatus.items", json!(next));
+                        }
+                    })
+                    .child(icon_el(&s.assets, "ui-close", 7.0, theme.text_muted())),
+            );
+        }
+        tiles = tiles.child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .padding(6.0)
+                .gap(2.0)
+                .radius(5.0)
+                .fill(theme.input())
+                .border(1.0, theme.border())
+                .child(hdr)
+                .child(text(val).font(theme.ui_font(10.5, 700.0)).color(theme.text())),
+        );
+    }
+
+    let missing: Vec<(&str, &str)> = ALL_ITEMS
+        .iter()
+        .copied()
+        .filter(|(k, _)| !active_items.iter().any(|a| a == k))
+        .collect();
+    if !missing.is_empty() {
+        let cur_list = active_items.clone();
+        let missing_keys: Vec<String> = missing.iter().map(|(k, _)| (*k).to_string()).collect();
+        tiles = tiles.child(dropdown(
+            "eff-dsp/add",
+            s,
+            theme,
+            "+",
+            Some(36.0),
+            28.0,
+            missing.iter().map(|(_, l)| DropdownItem::new(*l, false)).collect(),
+            move |s, idx| {
+                if let Some(k) = missing_keys.get(idx) {
+                    let mut next = cur_list.clone();
+                    if !next.contains(k) {
+                        next.push(k.clone());
+                    }
+                    s.proto.set_app_setting(&mut s.client, "ui.dspStatus.items", json!(next));
+                }
+            },
+        ));
+    }
+    tiles
 }
 
 fn set_layout_preference_rule(
@@ -2160,7 +3403,13 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
         );
 
     if s.layout_picker_scope == "keyword" {
-        card = card.child(
+        let sugg_tokens: Vec<String> = disp_name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 3)
+            .map(|w| w.to_lowercase())
+            .take(5)
+            .collect();
+        let mut kw_col = col().w_full().gap(4.0).child(
             row()
                 .w_full()
                 .h(28.0)
@@ -2179,9 +3428,58 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
                         .on_edit(|s: &mut AppState| &mut s.layout_picker_keyword),
                 ),
         );
+        if !sugg_tokens.is_empty() {
+            let mut srow = row().w_full().gap(4.0).wrap();
+            for tok in sugg_tokens {
+                let tc = tok.clone();
+                srow = srow.child(skinned_button(&format!("lp/kw/{tok}"), theme, &s.assets, ButtonLook::Tool, None, Some(&tok), None, 20.0, 9.0, false, move |s| {
+                    s.layout_picker_keyword = crate::text_field::TextEdit::new(&tc);
+                }));
+            }
+            kw_col = kw_col.child(srow);
+        }
+        card = card.child(kw_col);
     }
 
     card = card.child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list));
+    let matching_rules: Vec<_> = rules.iter().filter(|r| r.lookup_key == lookup_key).collect();
+    if !matching_rules.is_empty() {
+        let mut rcol = col().w_full().gap(3.0).pt(4.0).child(
+            text(format!("ACTIVE RULES ({})", matching_rules.len()))
+                .font(theme.ui_font(8.5, 700.0).tracking(0.8))
+                .color(theme.modal_text_muted()),
+        );
+        for (ri, r) in matching_rules.iter().enumerate() {
+            let rk = r.lookup_key.clone();
+            let rsc = r.scope.clone();
+            let rkw = r.keyword.clone();
+            let rpid = r.preset_id.clone();
+            let desc = match r.scope.as_str() {
+                "preset" => format!("Preset → {}", r.layout_id),
+                "keyword" => format!("Keyword '{}' → {}", r.keyword, r.layout_id),
+                _ => format!("Default → {}", r.layout_id),
+            };
+            rcol = rcol.child(
+                row()
+                    .key(format!("lp/rule/{ri}"))
+                    .w_full()
+                    .px(8.0)
+                    .py(3.0)
+                    .gap(6.0)
+                    .center_y()
+                    .radius(5.0)
+                    .fill(theme.modal_bg_raised())
+                    .child(text(desc).font(theme.ui_font(10.0, 500.0)).color(theme.modal_text_secondary()).grow(1.0).truncate())
+                    .child(skinned_button(&format!("lp/rule-rm/{ri}"), theme, &s.assets, ButtonLook::Tool, Some("ui-close"), None, Some(18.0), 18.0, 9.0, false, move |s| {
+                        let mut cur = parse_preference_rules(s.client.ext.app_settings.get("ui.effectLayoutPreferences"));
+                        cur.retain(|x| !(x.lookup_key == rk && x.scope == rsc && x.keyword == rkw && x.preset_id == rpid));
+                        let arr: Vec<serde_json::Value> = cur.iter().map(|x| x.to_json()).collect();
+                        s.proto.set_app_setting(&mut s.client, "ui.effectLayoutPreferences", json!(arr));
+                    })),
+            );
+        }
+        card = card.child(rcol);
+    }
     if s.client.ext.feature_enabled("effectLayouts") {
         let et_des = node.node_type.clone();
         let bid_des = node.config.get("blendId").cloned().unwrap_or_default();
@@ -2206,7 +3504,7 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
         .w_full()
         .h_full()
         .center()
-        .fill(argb(0x66000000))
+        .fill(argb(0xB3000000))
         .on_press(|s: &mut AppState| s.layout_picker_open = false)
         .child(card)
 }

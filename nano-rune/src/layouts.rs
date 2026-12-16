@@ -13,6 +13,7 @@ pub const STANDARD_LAYOUT_ID: &str = "__standard__";
 pub struct LayoutImageStrip {
     pub image_id: String,
     pub frames: usize,
+    pub columns: usize,
     pub orientation: String, // "vertical" | "horizontal"
 }
 
@@ -24,6 +25,7 @@ pub struct LayoutKnobImage {
     pub strip: Option<LayoutImageStrip>,
     pub start_angle: f32,
     pub end_angle: f32,
+    pub clip: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,6 +41,37 @@ pub struct LayoutSwitchImage {
     pub toggle: LayoutToggleImage,
     pub width: Option<f32>,
     pub height: Option<f32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LayoutSliderImage {
+    pub track_image_id: String,
+    pub thumb_image_id: String,
+    pub orientation: String, // "horizontal" | "vertical"
+    pub strip: Option<LayoutImageStrip>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LayoutControlShadow {
+    pub enabled: bool,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub blur: f32,
+    pub color: String,
+    pub opacity: f32,
+}
+
+impl Default for LayoutControlShadow {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            offset_x: 0.0,
+            offset_y: 4.0,
+            blur: 8.0,
+            color: "#000000".to_string(),
+            opacity: 0.45,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -72,6 +105,9 @@ pub struct LayoutControlStyle {
     pub toggle_height: Option<f32>,
     pub knob_image: Option<LayoutKnobImage>,
     pub toggle_image: Option<LayoutToggleImage>,
+    pub slider_image: Option<LayoutSliderImage>,
+    pub cast_shadow: Option<bool>,
+    pub control_shadow: Option<LayoutControlShadow>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -156,6 +192,7 @@ pub struct EffectLayout {
     pub default_controls_scale: (f32, f32),
     pub default_controls_area: Option<(f32, f32)>,
     pub default_controls_main_only: bool,
+    pub fit_default_controls: bool,
     pub container_theme: String,
     pub control_label_color: String,
     pub control_value_color: String,
@@ -163,8 +200,11 @@ pub struct EffectLayout {
     pub control_value_font_size: Option<f32>,
     pub knob_image: Option<LayoutKnobImage>,
     pub switch_image: Option<LayoutSwitchImage>,
+    pub slider_image: Option<LayoutSliderImage>,
+    pub control_shadow: Option<LayoutControlShadow>,
     pub scaling: LayoutScaling,
     pub thumbnail_data_url: String,
+    pub raw_json: Value,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -245,30 +285,54 @@ fn parse_strip(v: &Value) -> Option<LayoutImageStrip> {
     if image_id.is_empty() {
         return None;
     }
-    Some(LayoutImageStrip {
-        image_id,
-        frames: v.get("frames").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as usize,
-        orientation: v
-            .get("orientation")
-            .and_then(|x| x.as_str())
-            .unwrap_or("vertical")
-            .to_string(),
-    })
+    let frames = v.get("frames").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as usize;
+    let columns = v.get("columns").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as usize;
+    let orientation = v
+        .get("orientation")
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| if columns >= frames && frames > 1 { "horizontal".to_string() } else { "vertical".to_string() });
+    Some(LayoutImageStrip { image_id, frames, columns, orientation })
 }
 
 fn parse_knob_image(v: &Value) -> Option<LayoutKnobImage> {
     let image_id = v.get("imageId").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let strip = v.get("strip").and_then(parse_strip);
+    let mode = v.get("mode").and_then(|x| x.as_str()).unwrap_or("");
+    let strip = v.get("strip").and_then(parse_strip).or_else(|| {
+        if mode.eq_ignore_ascii_case("filmstrip") && !image_id.is_empty() {
+            let frames = v.get("frames").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as usize;
+            let columns = v.get("columns").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as usize;
+            let orientation = if columns >= frames && frames > 1 {
+                "horizontal".to_string()
+            } else {
+                "vertical".to_string()
+            };
+            Some(LayoutImageStrip { image_id: image_id.clone(), frames, columns, orientation })
+        } else {
+            None
+        }
+    });
     if image_id.is_empty() && strip.is_none() {
         return None;
     }
+    let start_angle = v
+        .get("minAngle")
+        .or_else(|| v.get("startAngle"))
+        .and_then(|x| x.as_f64())
+        .unwrap_or(-135.0) as f32;
+    let end_angle = v
+        .get("maxAngle")
+        .or_else(|| v.get("endAngle"))
+        .and_then(|x| x.as_f64())
+        .unwrap_or(135.0) as f32;
     Some(LayoutKnobImage {
         image_id,
         base_image_id: v.get("baseImageId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         glare_image_id: v.get("glareImageId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         strip,
-        start_angle: v.get("startAngle").and_then(|x| x.as_f64()).unwrap_or(-135.0) as f32,
-        end_angle: v.get("endAngle").and_then(|x| x.as_f64()).unwrap_or(135.0) as f32,
+        start_angle,
+        end_angle,
+        clip: v.get("clip").and_then(|x| x.as_bool()).unwrap_or(false),
     })
 }
 
@@ -284,6 +348,61 @@ fn parse_toggle_image(v: &Value) -> Option<LayoutToggleImage> {
         off_image_id: off_id,
         strip,
         aspect: v.get("aspect").and_then(|x| x.as_f64()).map(|f| f as f32),
+    })
+}
+
+fn parse_slider_image(v: &Value) -> Option<LayoutSliderImage> {
+    let track_id = v
+        .get("trackImageId")
+        .or_else(|| v.get("imageId"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let thumb_id = v
+        .get("thumbImageId")
+        .or_else(|| v.get("handleImageId"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mode = v.get("mode").and_then(|x| x.as_str()).unwrap_or("");
+    let strip = v.get("strip").and_then(parse_strip).or_else(|| {
+        if mode.eq_ignore_ascii_case("filmstrip") && !track_id.is_empty() {
+            let frames = v.get("frames").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as usize;
+            let columns = v.get("columns").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as usize;
+            let orientation = if columns >= frames && frames > 1 {
+                "horizontal".to_string()
+            } else {
+                "vertical".to_string()
+            };
+            Some(LayoutImageStrip { image_id: track_id.clone(), frames, columns, orientation })
+        } else {
+            None
+        }
+    });
+    if track_id.is_empty() && thumb_id.is_empty() && strip.is_none() {
+        return None;
+    }
+    let orientation = v
+        .get("orientation")
+        .and_then(|x| x.as_str())
+        .unwrap_or("horizontal")
+        .to_string();
+    Some(LayoutSliderImage { track_image_id: track_id, thumb_image_id: thumb_id, orientation, strip })
+}
+
+fn parse_control_shadow(v: &Value) -> Option<LayoutControlShadow> {
+    if let Some(b) = v.as_bool() {
+        return Some(LayoutControlShadow { enabled: b, ..Default::default() });
+    }
+    let obj = v.as_object()?;
+    let enabled = obj.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
+    Some(LayoutControlShadow {
+        enabled,
+        offset_x: obj.get("offsetX").or_else(|| obj.get("x")).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+        offset_y: obj.get("offsetY").or_else(|| obj.get("y")).and_then(|x| x.as_f64()).unwrap_or(4.0) as f32,
+        blur: obj.get("blur").or_else(|| obj.get("radius")).and_then(|x| x.as_f64()).unwrap_or(8.0) as f32,
+        color: obj.get("color").and_then(|x| x.as_str()).unwrap_or("#000000").to_string(),
+        opacity: obj.get("opacity").and_then(|x| x.as_f64()).unwrap_or(0.45) as f32,
     })
 }
 
@@ -413,6 +532,13 @@ pub fn parse_layout_library(val: &Value) -> LayoutLibrary {
                             toggle_image: st
                                 .and_then(|s| s.get("toggleImage"))
                                 .and_then(parse_toggle_image),
+                            slider_image: st
+                                .and_then(|s| s.get("sliderImage"))
+                                .and_then(parse_slider_image),
+                            cast_shadow: st.and_then(|s| s.get("castShadow")).and_then(|x| x.as_bool()),
+                            control_shadow: st
+                                .and_then(|s| s.get("controlShadow"))
+                                .and_then(parse_control_shadow),
                         };
                         controls.push(LayoutControl {
                             param_key: c.get("paramKey").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -461,7 +587,7 @@ pub fn parse_layout_library(val: &Value) -> LayoutLibrary {
                             background_opacity: st
                                 .and_then(|s| s.get("backgroundOpacity"))
                                 .and_then(|x| x.as_f64())
-                                .unwrap_or(0.0) as f32,
+                                .unwrap_or(0.25) as f32,
                             border_color: st
                                 .and_then(|s| s.get("borderColor"))
                                 .and_then(|x| x.as_str())
@@ -557,6 +683,10 @@ pub fn parse_layout_library(val: &Value) -> LayoutLibrary {
                         .get("defaultControlsMainOnly")
                         .and_then(|x| x.as_bool())
                         .unwrap_or(false),
+                    fit_default_controls: lv
+                        .get("fitDefaultControls")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(false),
                     container_theme: lv.get("containerTheme").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     control_label_color: lv.get("controlLabelColor").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     control_value_color: lv.get("controlValueColor").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -564,8 +694,11 @@ pub fn parse_layout_library(val: &Value) -> LayoutLibrary {
                     control_value_font_size: lv.get("controlValueFontSize").and_then(|x| x.as_f64()).map(|f| f as f32),
                     knob_image: lv.get("knobImage").and_then(parse_knob_image),
                     switch_image,
+                    slider_image: lv.get("sliderImage").and_then(parse_slider_image),
+                    control_shadow: lv.get("controlShadow").and_then(parse_control_shadow),
                     scaling,
                     thumbnail_data_url: lv.get("thumbnailDataUrl").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    raw_json: lv.clone(),
                 };
 
                 entries.push(LayoutLibraryEntry {
@@ -715,6 +848,63 @@ pub fn compute_layout_scale(
     let min_s = if scaling.min_scale > 0.0 { scaling.min_scale } else { 0.25 };
     let max_s = if scaling.max_scale > 0.0 { scaling.max_scale } else { 1.0 };
     let scale = raw.clamp(min_s, max_s.max(min_s));
-    let centred = scaling.align != "left";
+    let centred = scaling.align != "left" && scaling.align != "start";
     (scale, centred)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_filmstrip_knob_min_max_angles_and_start_align() {
+        let ki = parse_knob_image(&json!({
+            "mode": "filmstrip",
+            "imageId": "knob-sheet",
+            "frames": 64,
+            "columns": 8,
+            "minAngle": -150.0,
+            "maxAngle": 150.0,
+            "clip": true
+        }))
+        .unwrap();
+        let strip = ki.strip.as_ref().unwrap();
+        assert_eq!(strip.image_id, "knob-sheet");
+        assert_eq!(strip.frames, 64);
+        assert_eq!(strip.columns, 8);
+        assert_eq!(ki.start_angle, -150.0);
+        assert_eq!(ki.end_angle, 150.0);
+        assert!(ki.clip);
+
+        let (_, centred_start) = compute_layout_scale(500.0, 300.0, 800.0, 500.0, &LayoutScaling {
+            mode: "fit-width".into(),
+            min_scale: 0.5,
+            max_scale: 1.0,
+            align: "start".into(),
+        });
+        assert!(!centred_start);
+
+        let sh = parse_control_shadow(&json!({
+            "enabled": true,
+            "offsetY": 6.0,
+            "blur": 12.0,
+            "color": "#112233",
+            "opacity": 0.6
+        }))
+        .unwrap();
+        assert!(sh.enabled);
+        assert_eq!(sh.offset_y, 6.0);
+        assert_eq!(sh.blur, 12.0);
+        assert_eq!(sh.color, "#112233");
+
+        let sl = parse_slider_image(&json!({
+            "trackImageId": "fader-track",
+            "thumbImageId": "fader-cap",
+            "orientation": "vertical"
+        }))
+        .unwrap();
+        assert_eq!(sl.track_image_id, "fader-track");
+        assert_eq!(sl.thumb_image_id, "fader-cap");
+        assert_eq!(sl.orientation, "vertical");
+    }
 }
