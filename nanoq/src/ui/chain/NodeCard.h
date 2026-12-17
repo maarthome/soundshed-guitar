@@ -4,6 +4,7 @@
 // note their bounds in. It paints from the theme; the strip decides where it goes.
 
 #include "ui/Drawn.h"
+#include "ui/UiText.h"
 #include "ui/widgets/ControlSkin.h"
 #include "ui/widgets/DragScroll.h"
 #include "ui/widgets/Graphics.h"
@@ -774,7 +775,7 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
         // Off: a red OFF at the top right, under the power (.node-bypass-badge).
         if (!on && !mLook.iconOnly && !boundary)
         {
-            tag("OFF", 7.0f, r.right - 2.0f, r.top + 20.0f, ghost(el::rgba(255, 102, 102, 255)),
+            tag(Tr("common.offCaps"), 7.0f, r.right - 2.0f, r.top + 20.0f, ghost(el::rgba(255, 102, 102, 255)),
                 dim(el::rgba(255, 102, 102, 51)), el::rgba(0, 0, 0, 0), 4.0f, 2.0f);
         }
 
@@ -833,7 +834,7 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
                                                  : el::rgba(255, 255, 255, 38);
             // Off, it fades with the card, as the web UI's sits inside the faded node.
             corner(p, dim(fill), dim(ring));
-            mIcons.Draw(cnv, "output", p.inset(3.0f, 3.0f),
+            mIcons.Draw(cnv, "ui-out-speaker", p.inset(3.0f, 3.0f),
                         !on           ? ghost(el::rgba(255, 170, 170, 250))
                         : mHoverPower ? el::rgba(196, 255, 216, 250)
                                       : el::rgba(160, 236, 186, 242));
@@ -998,8 +999,8 @@ class NodeCard final : public el::element, public Drawn, public Focusable, publi
         if (inside)
         {
             Tooltips::Hover(this, ctx.bounds,
-                            power    ? std::string(mLook.enabled ? "Bypass" : "Enable")
-                            : remove ? std::string("Remove")
+                            power    ? std::string(mLook.enabled ? Tr("common.bypass") : Tr("effects.enable"))
+                            : remove ? std::string(Tr("common.remove"))
                                      : TooltipText());
         }
         else

@@ -8,6 +8,7 @@
 // Everything that changes without the list being rebuilt (ticked, highlighted, being listened
 // to, starred) is read as the row draws, so a tick or a star redraws one row and builds nothing.
 
+#include "ui/UiText.h"
 #include "ui/library/ResourceBrowserParts.h"
 
 #include <functional>
@@ -28,7 +29,7 @@ inline void DrawTickBox(artist::canvas& cnv, const Theme& theme, Icons& icons, c
 
     if (on)
     {
-        icons.Draw(cnv, "check", box.inset(2.5f, 2.5f), theme.OnAccent());
+        icons.Draw(cnv, "ui-check", box.inset(2.5f, 2.5f), theme.OnAccent());
     }
 }
 
@@ -108,7 +109,8 @@ class ResourceRow final : public el::element, public Focusable, public TapTarget
         {
             if (!part->empty())
             {
-                info.value += (info.value.empty() ? "" : ", ") + (part == &creator ? "by " + *part : *part);
+                info.value += (info.value.empty() ? "" : ", ") +
+                              (part == &creator ? Tr("common.by", {{"author", *part}}) : *part);
             }
         }
 
@@ -391,7 +393,7 @@ class ResourceRow final : public el::element, public Focusable, public TapTarget
         {
             say(kind.empty() ? "" : dot, sep);
             const bool hot = mHoverPart == Part::Creator && onCreator;
-            mCreator = say("by " + creator, hot ? mTheme.Accent() : muted);
+            mCreator = say(Tr("common.by", {{"author", creator}}), hot ? mTheme.Accent() : muted);
         }
 
         if (!rest.empty() && mx < metaLine.right - 40.0f)
@@ -633,7 +635,7 @@ class DropButton final : public Pressable
         AccessInfo info = Pressable::Describe();
         info.role = AccessRole::ComboBox;
         info.name = NameOr(mText);
-        info.value = count > 0 ? std::to_string(count) + " on" : (mChosen ? mText : std::string());
+        info.value = count > 0 ? Tr("common.on3", {{"label", count}}) : (mChosen ? mText : std::string());
         info.expanded = 0;
         return info;
     }

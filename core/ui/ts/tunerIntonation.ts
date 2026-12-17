@@ -16,6 +16,8 @@
  */
 
 /** The highest fret read; a note further above the open string is taken as another string. */
+import { tr } from "./i18n.js";
+
 export const kIntonationMaxFret = 24;
 
 /** Readings skipped at the start of each pluck (a reading is ~43 ms): the attack reads sharp. */
@@ -45,10 +47,10 @@ export function intonationQuality(cents: number): IntonationQuality {
 }
 
 export const kIntonationQualityLabels: Record<IntonationQuality, string> = {
-  excellent: "Excellent",
-  good: "Good",
-  fair: "Fair",
-  poor: "Poor",
+  excellent: tr("common.excellent"),
+  good: tr("common.good"),
+  fair: tr("common.fair"),
+  poor: tr("common.poor"),
 };
 
 export interface FretReading {
@@ -72,6 +74,11 @@ export function fretReading(openFrequency: number, frequency: number): FretReadi
   return { fret, cents: cents === 0 ? 0 : cents, targetFrequency: openFrequency * Math.pow(2, fret / 12) };
 }
 
+export function formatCents(cents: number): string {
+  const rounded = Math.round(cents * 10) / 10;
+  return `${rounded > 0 ? "+" : rounded < 0 ? "−" : "±"}${Math.abs(rounded).toFixed(1)}¢`;
+}
+
 const kSharpNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 /** The nearest note to a frequency against the reference pitch, as "E2", and how far from it. */
@@ -88,24 +95,24 @@ export const kNutFrets = 3;
 /** From this fret up the saddle's position dominates; the 12th is the usual check. */
 export const kSaddleFrets = 7;
 
-const kSaddleSharp = "Move this string's saddle further from the fretboard (lengthens the string).";
-const kSaddleFlat = "Move this string's saddle closer to the fretboard (shortens the string).";
+const kSaddleSharp = tr("tuner.moveThisStringsSaddleFurther");
+const kSaddleFlat = tr("tuner.moveThisStringsSaddleCloser");
 const kNutHigh =
-  "The nut slot may be cut too high: fretting near the nut stretches the string sharp. Fret lightly to rule out finger pressure.";
+  tr("tuner.theNutSlotMayBe");
 
 /** What to do about one fret that is out, in a sentence; empty when it is fine. */
 export function intonationAdvice(fret: number, cents: number): string {
   const quality = intonationQuality(cents);
   if (quality === "excellent" || quality === "good") return "";
   const sharp = cents > 0;
-  if (fret === 0) return "The open string has drifted: retune it and set it again.";
+  if (fret === 0) return tr("tuner.theOpenStringHasDrifted");
   if (fret <= kNutFrets) {
-    return sharp ? kNutHigh : "Flat this close to the nut: check the open string is still in tune.";
+    return sharp ? kNutHigh : tr("tuner.flatThisCloseToThe");
   }
   if (fret < kSaddleFrets) {
     return sharp
-      ? "Sharp: fret lightly, then check the 12th fret to see whether the saddle needs moving."
-      : "Flat: check the 12th fret to see whether the saddle needs moving.";
+      ? tr("tuner.sharpFretLightlyThenCheck")
+      : tr("tuner.flatCheckThe12thFret");
   }
   return sharp ? kSaddleSharp : kSaddleFlat;
 }
@@ -124,7 +131,7 @@ export function stringAdvice(frets: readonly IntonationFret[]): string[] {
   if (saddle && intonationQuality(saddle.cents) !== "excellent" && intonationQuality(saddle.cents) !== "good") {
     out.push(saddle.cents > 0 ? kSaddleSharp : kSaddleFlat);
   } else if (saddle) {
-    out.push(`Saddle is right: fret ${saddle.fret} is within ${Math.ceil(Math.abs(saddle.cents))}¢.`);
+    out.push(tr("tuner.saddleIsRightFretIs", { fret: saddle.fret, cents: Math.ceil(Math.abs(saddle.cents)) }));
   }
 
   const low = frets.filter((f) => f.fret >= 1 && f.fret <= kNutFrets);

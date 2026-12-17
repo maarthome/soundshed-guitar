@@ -1,6 +1,8 @@
 #include "uiclient/PracticeTool.h"
+#include "config/AppConfig.generated.h"
 
 #include "dsp/FiniteCheck.h"
+#include "i18n/Strings.h"
 #include "uiclient/Looper.h"
 #include "uiclient/UiCommands.h"
 
@@ -447,7 +449,7 @@ std::optional<Project> ParseProject(const nlohmann::json& value)
 
     if (p.fileTitle.empty())
     {
-        p.fileTitle = p.youtubeTitle.empty() ? "YouTube video" : p.youtubeTitle;
+        p.fileTitle = p.youtubeTitle.empty() ? Tr("common.youtubeVideo") : p.youtubeTitle;
     }
 
     p.durationSec = std::max(0.0, ReadNumber(value, "durationSec", 0.0));
@@ -623,11 +625,11 @@ std::string SuggestDefaultLoopName(const std::vector<Loop>& loops)
     const auto taken = [&loops](const std::string& name) {
         return std::any_of(loops.begin(), loops.end(), [&name](const Loop& l) { return l.name == name; });
     };
-    auto candidate = "New Loop " + std::to_string(n);
+    auto candidate = Tr("practice.newLoop", {{"value", n}});
 
     while (taken(candidate))
     {
-        candidate = "New Loop " + std::to_string(++n);
+        candidate = Tr("practice.newLoop", {{"value", ++n}});
     }
 
     return candidate;
@@ -1269,7 +1271,7 @@ std::string PracticeTool::AddLoop(const std::string& name)
     {
         if (onNotice)
         {
-            onNotice("Load an audio file first", {});
+            onNotice(Tr("practice.loadAnAudioFileFirst"), {});
         }
 
         return {};
@@ -1541,7 +1543,7 @@ bool PracticeTool::SaveProject(const std::string& name, bool includePreset)
 
     WriteProjects(projects);
     mSelectedProject = p.id;
-    mCommands.SetSetting("practiceTool.lastProjectId", p.id);
+    mCommands.SetSetting(settings::kPracticeToolLastProjectId, p.id);
     Changed();
     return true;
 }
@@ -1574,7 +1576,7 @@ bool PracticeTool::LoadProject(const std::string& projectId)
 
     if (IsSameTrackPath(Track().filePath, it->filePath))
     {
-        mCommands.SetSetting("practiceTool.lastProjectId", projectId);
+        mCommands.SetSetting(settings::kPracticeToolLastProjectId, projectId);
         ApplyProject(*it);
         Changed();
         return true;
@@ -1586,7 +1588,7 @@ bool PracticeTool::LoadProject(const std::string& projectId)
         return false;
     }
 
-    mCommands.SetSetting("practiceTool.lastProjectId", projectId);
+    mCommands.SetSetting(settings::kPracticeToolLastProjectId, projectId);
     // Applied once the engine reports the track loaded (OnTrack).
     mPendingRecall = *it;
     mCommands.LoadPracticeToolFile(it->filePath);
@@ -1609,7 +1611,7 @@ bool PracticeTool::TryAutoLoadLastProject()
     }
 
     const auto& settings = mClient.State().appSettings;
-    const auto it = settings.find("practiceTool.lastProjectId");
+    const auto it = settings.find(settings::kPracticeToolLastProjectId);
 
     if (it == settings.end() || !it->is_string())
     {
@@ -1680,10 +1682,10 @@ void PracticeTool::DeleteProject(const std::string& projectId)
 
     const auto& settings = mClient.State().appSettings;
 
-    if (const auto lastIt = settings.find("practiceTool.lastProjectId");
+    if (const auto lastIt = settings.find(settings::kPracticeToolLastProjectId);
         lastIt != settings.end() && lastIt->is_string() && lastIt->get<std::string>() == projectId)
     {
-        mCommands.SetSetting("practiceTool.lastProjectId", "");
+        mCommands.SetSetting(settings::kPracticeToolLastProjectId, "");
     }
 
     Changed();

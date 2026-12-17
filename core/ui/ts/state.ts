@@ -3,6 +3,8 @@ import { createEmptyLayoutLibrary } from "./layoutTypes.js";
 import { EffectGuids } from "./effectGuids.js";
 import { normalizePresetScenes } from "./presetScenes.js";
 import { createDefaultPracticeToolEq } from "./practiceTool/eq.js";
+import { AppSetting } from "./generated/appConfig.js";
+import { tr } from "./i18n.js";
 
 export const LOG_ENTRY_LIMIT = 200;
 
@@ -11,7 +13,7 @@ const DEFAULT_PRE_CHAIN_GRAPH: SignalGraph = {
     {
       id: "__input__",
       type: "input",
-      displayName: "Input",
+      displayName: tr("common.input"),
       category: "utility",
       bypassed: false,
       params: {},
@@ -20,7 +22,7 @@ const DEFAULT_PRE_CHAIN_GRAPH: SignalGraph = {
     {
       id: "global_pickup",
       type: EffectGuids.kPickupMatch,
-      displayName: "Pickup Match",
+      displayName: tr("common.pickupMatch"),
       category: "eq",
       bypassed: true,
       params: {},
@@ -29,7 +31,7 @@ const DEFAULT_PRE_CHAIN_GRAPH: SignalGraph = {
     {
       id: "global_gate",
       type: EffectGuids.kDynamicsGate,
-      displayName: "Noise Gate",
+      displayName: tr("common.noiseGate"),
       category: "dynamics",
       bypassed: true,
       params: {
@@ -43,7 +45,7 @@ const DEFAULT_PRE_CHAIN_GRAPH: SignalGraph = {
     {
       id: "global_transpose",
       type: "transpose",
-      displayName: "Transpose",
+      displayName: tr("common.transpose2"),
       category: "modulation",
       bypassed: true,
       params: {
@@ -54,7 +56,7 @@ const DEFAULT_PRE_CHAIN_GRAPH: SignalGraph = {
     {
       id: "__output__",
       type: "output",
-      displayName: "Output",
+      displayName: tr("common.output"),
       category: "utility",
       bypassed: false,
       params: {},
@@ -74,7 +76,7 @@ const DEFAULT_POST_CHAIN_GRAPH: SignalGraph = {
     {
       id: "__input__",
       type: "input",
-      displayName: "Input",
+      displayName: tr("common.input"),
       category: "utility",
       bypassed: false,
       params: {},
@@ -83,7 +85,7 @@ const DEFAULT_POST_CHAIN_GRAPH: SignalGraph = {
     {
       id: "global_eq",
       type: "eq_parametric",
-      displayName: "Global EQ",
+      displayName: tr("common.globalEq"),
       category: "eq",
       bypassed: true,
       params: {
@@ -103,7 +105,7 @@ const DEFAULT_POST_CHAIN_GRAPH: SignalGraph = {
     {
       id: "global_doubler",
       type: "delay_doubler",
-      displayName: "Doubler",
+      displayName: tr("common.doubler2"),
       category: "modulation",
       bypassed: true,
       params: {
@@ -116,7 +118,7 @@ const DEFAULT_POST_CHAIN_GRAPH: SignalGraph = {
     {
       id: "__output__",
       type: "output",
-      displayName: "Output",
+      displayName: tr("common.output"),
       category: "utility",
       bypassed: false,
       params: {},
@@ -176,11 +178,11 @@ export const uiState: UiState = {
   blendLibrary: [],
   customEffectLibrary: [],
   appSettings: {
-    "audio.nam.slimmableSize": 1.0,
-    "audio.nam.oversampling": 0,
-    "audio.nam.antiAliasPhase": 0,
-    "audio.userInputCalibration.profiles": [],
-    "audio.userInputCalibration.activeProfileId": null,
+    [AppSetting.audioNamSlimmableSize]: 1.0,
+    [AppSetting.audioNamOversampling]: 0,
+    [AppSetting.audioNamAntiAliasPhase]: 0,
+    [AppSetting.audioUserInputCalibrationProfiles]: [],
+    [AppSetting.audioUserInputCalibrationActiveProfileId]: null,
     // The click kits come from the engine's own manifest (metronome/kits.json);
     // this setting now only ever holds the user's own added sounds.
   },

@@ -22,17 +22,16 @@ on:
       - "tools/gen-ui-shared.mjs"
       - "tools/gen-native-theme.mjs"
       - "tools/theme-css.mjs"
-      - "core/src/uiclient/ThemeTokens.generated.h"
       - "tools/capture-native-controls.mjs"
-      - "core/src/uiclient/ThemeControls.generated.h"
-      - "core/src/uiclient/UiShared.generated.h"
-      - "nano-rune/src/ui_shared.rs"
-      - "core/src/dsp/effects/PickupSensing.generated.h"
-      - "core/src/dsp/EffectGuids.h"
-      - "core/src/uiclient/FeatureFlags.cpp"
-      - "core/src/controller/internal/PracticeToolSupport.h"
-      - "nano-rune/src/ui/settings.rs"
-      - "nano-rune/src/model_ext.rs"
+      - "nano-rune/src/**"
+      - "nanoq/src/**"
+      - "core/src/**"
+      - "juce/source/**"
+      - "tools/gen-ui-icons.mjs"
+      - "tools/gen-app-config.mjs"
+      - "tools/gen-ui-strings.mjs"
+      - "tools/strings-ratchet.json"
+      - "tools/lib/**"
       - ".github/workflows/ui-checks.yml"
   pull_request:
     paths:
@@ -45,17 +44,16 @@ on:
       - "tools/gen-ui-shared.mjs"
       - "tools/gen-native-theme.mjs"
       - "tools/theme-css.mjs"
-      - "core/src/uiclient/ThemeTokens.generated.h"
       - "tools/capture-native-controls.mjs"
-      - "core/src/uiclient/ThemeControls.generated.h"
-      - "core/src/uiclient/UiShared.generated.h"
-      - "nano-rune/src/ui_shared.rs"
-      - "core/src/dsp/effects/PickupSensing.generated.h"
-      - "core/src/dsp/EffectGuids.h"
-      - "core/src/uiclient/FeatureFlags.cpp"
-      - "core/src/controller/internal/PracticeToolSupport.h"
-      - "nano-rune/src/ui/settings.rs"
-      - "nano-rune/src/model_ext.rs"
+      - "nano-rune/src/**"
+      - "nanoq/src/**"
+      - "core/src/**"
+      - "juce/source/**"
+      - "tools/gen-ui-icons.mjs"
+      - "tools/gen-app-config.mjs"
+      - "tools/gen-ui-strings.mjs"
+      - "tools/strings-ratchet.json"
+      - "tools/lib/**"
       - ".github/workflows/ui-checks.yml"
   workflow_dispatch:
 
@@ -113,6 +111,16 @@ jobs:
       # Tags, limits and help text the UIs share; each UI's copy is generated from the JSON.
       - name: Shared UI data
         run: npm run check:ui-shared
+
+      - name: Shared settings, features, links and licences (none typed in)
+        run: npm run check:app-config
+
+      - name: Interface icons (one file each, none typed in)
+        run: npm run check:icons
+
+      # Every key in the code is in the catalogue and the other way round; typed-in text may only shrink.
+      - name: Shared text (none typed in)
+        run: npm run check:strings
 
       - name: File size budget
         run: npm run check:sizes

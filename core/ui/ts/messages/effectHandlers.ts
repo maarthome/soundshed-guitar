@@ -25,6 +25,7 @@ import { refreshSelectedNodeParams } from "../signalPath.js";
 import { getActivePresetForRender } from "../state.js";
 import type { CompositePreset, CustomEffectLibrary } from "../types.js";
 import type { IncomingPayload } from "./types.js";
+import { tr } from "../i18n.js";
 
 export function onCompositeLibrary(payload: IncomingPayload): void {
   const compPayload = payload as { definitions?: CompositeEffectDefinition[] };
@@ -44,19 +45,20 @@ export function onCustomEffectLibrary(payload: IncomingPayload): void {
 
 export function onCustomEffectSaved(payload: IncomingPayload): void {
   const customPayload = payload as { name?: string; applyToNode?: boolean };
-  const detail = customPayload.name ?? "Custom Effect";
+  const detail = customPayload.name ?? tr("common.customEffect");
   appendLog(`custom effect saved ← ${detail}`);
-  showNotification(customPayload.applyToNode ? "Custom Effect applied" : "Custom Effect saved", detail);
+  showNotification(customPayload.applyToNode ? tr("effects.customEffectApplied") : tr("effects.customEffectSaved"), detail);
 }
 
 export function onGeneratedCustomEffectBundleExportSaved(payload: IncomingPayload): void {
   const exportPayload = payload as { path?: string };
-  showNotification("Custom Effect bundle exported", exportPayload.path ?? "");
+  showNotification(tr("effects.customEffectBundleExported"), exportPayload.path ?? "");
 }
 
 export function onGeneratedCustomEffectBundleExportFailed(payload: IncomingPayload): void {
-  const exportPayload = payload as { message?: string };
-  showNotification("Custom Effect bundle export failed", exportPayload.message ?? "");
+  const exportPayload = payload as { message?: string; canceled?: boolean };
+  if (exportPayload.canceled) return;
+  showNotification(tr("effects.customEffectBundleExportFailed"), exportPayload.message ?? "");
 }
 
 /** An effect's response curve, answering getEffectResponse (see effectResponse.ts). */

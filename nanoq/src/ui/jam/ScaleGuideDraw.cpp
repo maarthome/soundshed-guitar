@@ -4,6 +4,7 @@
 
 #include "ui/jam/ScaleGuideDraw.h"
 
+#include "ui/UiText.h"
 #include "ui/widgets/TextDraw.h"
 
 #include <algorithm>
@@ -908,13 +909,13 @@ void ChordTabView::draw(const el::context& ctx)
                  {cx - 12.0f, y - 9.0f, cx + 12.0f, y + 9.0f}, HAlign::Centre);
     };
 
-    FillText(cnv, "Strum", small, mTheme.TextMuted(), {strumX - 20.0f, b.top + 2.0f, strumX + 20.0f, b.top + 18.0f},
-             HAlign::Centre);
+    FillText(cnv, Tr("scaleGuide.strum"), small, mTheme.TextMuted(),
+             {strumX - 20.0f, b.top + 2.0f, strumX + 20.0f, b.top + 18.0f}, HAlign::Centre);
 
     if (!mPicked.empty())
     {
-        FillText(cnv, "Picked", small, mTheme.TextMuted(), {pickFrom + 2.0f, b.top + 2.0f, end, b.top + 18.0f},
-                 HAlign::Left);
+        FillText(cnv, Tr("scaleGuide.picked"), small, mTheme.TextMuted(),
+                 {pickFrom + 2.0f, b.top + 2.0f, end, b.top + 18.0f}, HAlign::Left);
     }
 
     for (int s = 0; s < strings; ++s)
@@ -1195,7 +1196,7 @@ void ProgressionTabView::draw(const el::context& ctx)
 
         if (bar.count == 0)
         {
-            FillText(cnv, "no run", small, mTheme.TextMuted(),
+            FillText(cnv, Tr("scaleGuide.noRun"), small, mTheme.TextMuted(),
                      {b.left + segment.from, intervalY - 8.0f, b.left + segment.to, intervalY + 8.0f}, HAlign::Centre);
         }
 
@@ -1282,7 +1283,7 @@ ChordBoxView::ChordBoxView(const Theme& theme, GuideShape shape, std::vector<int
       mRootPitchClass(rootPitchClass), mLeftHanded(leftHanded), mCaption(std::move(caption)), mTitle(std::move(title)),
       mSelected(selected)
 {
-    AccessName(mTitle + " at fret " + std::to_string(mShape.position));
+    AccessName(Tr("scaleGuide.atFret", {{"title", mTitle}, {"position", mShape.position}}));
 }
 
 float ChordBoxView::WidthFor(std::size_t strings)
@@ -1731,7 +1732,7 @@ AccessInfo LevelSlider::Describe() const
 {
     AccessInfo info;
     info.role = AccessRole::Slider;
-    info.name = "Play volume";
+    info.name = Tr("common.playVolume");
     info.value = std::to_string(mLevel) + "%";
     info.position = mLevel / 100.0;
     info.help = TooltipText();

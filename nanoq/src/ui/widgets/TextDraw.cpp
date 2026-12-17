@@ -2,6 +2,8 @@
 
 #include "ui/widgets/TextDraw.h"
 
+#include "i18n/Strings.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -196,9 +198,6 @@ std::string Lower(std::string text)
 
 std::string Upper(std::string text)
 {
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
-        return c < 0x80 ? static_cast<char>(std::toupper(c)) : static_cast<char>(c);
-    });
-    return text;
+    return guitarfx::UpperCase(text);
 }
 } // namespace nanoq::ui

@@ -9,8 +9,10 @@
 import { getAppSetting, updateAppSetting } from "../appSettingsStore.js";
 import { normalizeTagKey } from "../resourceBrowser/tagBar.js";
 import type { AppSettingValue } from "../types.js";
+import { AppSetting } from "../generated/appConfig.js";
+import { tr } from "../i18n.js";
 
-export const SAVED_LIBRARY_FILTERS_SETTING = "resources.savedFilters";
+export const SAVED_LIBRARY_FILTERS_SETTING = AppSetting.resourcesSavedFilters;
 const MAX_SAVED_FILTERS = 24;
 const MAX_NAME_LENGTH = 40;
 
@@ -61,9 +63,9 @@ export function sameLibraryFilter(a: LibraryFilterState, b: LibraryFilterState):
     && tagKey(a.tags) === tagKey(b.tags);
 }
 
-const TYPE_LABELS: Record<string, string> = { nam: "Models", ir: "IRs" };
-const USAGE_LABELS: Record<string, string> = { used: "In use", unused: "Unused", missing: "File not found" };
-const SOURCE_LABELS: Record<string, string> = { "built-in": "Built-in", local: "Local", tone3000: "Tone3000", imported: "Imported" };
+const TYPE_LABELS: Record<string, string> = { nam: tr("common.models"), ir: tr("common.irs") };
+const USAGE_LABELS: Record<string, string> = { used: tr("common.inUse2"), unused: tr("common.unused"), missing: tr("library.fileNotFound") };
+const SOURCE_LABELS: Record<string, string> = { "built-in": tr("library.builtIn"), local: tr("library.local"), tone3000: "Tone3000", imported: tr("common.imported2") };
 
 /** What a filter keeps, in a few words: the name it is offered under, and a chip's tooltip. */
 export function describeLibraryFilter(filter: LibraryFilterState): string {
@@ -72,13 +74,13 @@ export function describeLibraryFilter(filter: LibraryFilterState): string {
     filter.type !== "all" ? (TYPE_LABELS[filter.type] ?? filter.type) : "",
     filter.category !== "all" ? filter.category : "",
     filter.architecture !== "all" ? filter.architecture : "",
-    filter.creator !== "all" ? `by ${filter.creator}` : "",
+    filter.creator !== "all" ? tr("common.by", { author: filter.creator }) : "",
     filter.source !== "all" ? (SOURCE_LABELS[filter.source] ?? filter.source) : "",
     filter.usage !== "all" ? (USAGE_LABELS[filter.usage] ?? filter.usage) : "",
     ...filter.tags.map((tag) => `#${tag}`),
     filter.query.trim() ? `"${filter.query.trim()}"` : "",
   ].filter(Boolean);
-  return parts.length ? parts.join(" ") : "Everything";
+  return parts.length ? parts.join(" ") : tr("common.everything");
 }
 
 function asText(value: AppSettingValue | undefined, fallback: string): string {

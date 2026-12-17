@@ -1,8 +1,10 @@
 #include "controller/RemoteContentService.h"
+#include "config/AppConfig.generated.h"
 
 #include "MessageHandlerRegistry.h"
 #include "controller/internal/SettingsKeys.h"
 #include "util/Base64.h"
+#include "i18n/Strings.h"
 
 #include <miniz.h>
 
@@ -17,14 +19,14 @@ namespace guitarfx
 {
 namespace
 {
-constexpr const char* kDefaultApiBaseUrl = "https://api-guitar.soundshed.com/v1";
-constexpr const char* kDefaultTone3000ProxyBase = "https://api-guitar.soundshed.com/v1/resourcesearch";
-constexpr const char* kTone3000OfficialPrefix = "https://www.tone3000.com/api/v1";
+constexpr const char* kDefaultApiBaseUrl = links::kSoundshedApi;
+constexpr const char* kDefaultTone3000ProxyBase = links::kSoundshedTone3000Proxy;
+constexpr const char* kTone3000OfficialPrefix = links::kTone3000Api;
 constexpr const char* kTone3000OfficialAltPrefix = "https://tone3000.com/api/v1";
-constexpr const char* kUpdateCheckEnabledKey = "app.updateCheckEnabled";
-constexpr const char* kInstanceIdKey = "app.instanceId";
-constexpr const char* kToneSharingSessionKey = "toneSharing.sessionId";
-constexpr const char* kTone3000ProxyBaseKey = "tone3000.proxyApiBaseUrl";
+constexpr const char* kUpdateCheckEnabledKey = settings::kAppUpdateCheckEnabled;
+constexpr const char* kInstanceIdKey = settings::kAppInstanceId;
+constexpr const char* kToneSharingSessionKey = settings::kToneSharingSessionId;
+constexpr const char* kTone3000ProxyBaseKey = settings::kTone3000ProxyApiBaseUrl;
 
 std::string Trim(std::string s)
 {
@@ -426,7 +428,7 @@ void RemoteContentService::HandleCheckForUpdates(const nlohmann::json& msg)
 
         if (res.status < 200 || res.status >= 300)
         {
-            out["error"] = res.error.empty() ? ("HTTP " + std::to_string(res.status)) : res.error;
+            out["error"] = res.error.empty() ? (Tr("common.http", {{"status", res.status}})) : res.error;
         }
         else
         {
@@ -447,7 +449,7 @@ void RemoteContentService::HandleCheckForUpdates(const nlohmann::json& msg)
             }
             catch (...)
             {
-                out["error"] = "Invalid update response";
+                out["error"] = Tr("engine.invalidUpdateResponse");
             }
         }
 
@@ -517,8 +519,8 @@ void RemoteContentService::HandlePreviewCommunityItem(const nlohmann::json& msg)
 
             const std::string dumped =
                 nlohmann::json{
-                    {"type", "presetArchivePreviewFailed"}, {"requestId", reqId}, {"itemId", itemId},
-                    {"message", "Preview failed"},          {"detail", detail},
+                    {"type", "presetArchivePreviewFailed"},  {"requestId", reqId}, {"itemId", itemId},
+                    {"message", Tr("common.previewFailed")}, {"detail", detail},
                 }
                     .dump();
             mCallbacks.runOnMainThread([this, alive, dumped]() {
@@ -531,7 +533,7 @@ void RemoteContentService::HandlePreviewCommunityItem(const nlohmann::json& msg)
 
         if (res.status < 200 || res.status >= 300)
         {
-            failOnMain(res.error.empty() ? ("Download failed (HTTP " + std::to_string(res.status) + ")") : res.error);
+            failOnMain(res.error.empty() ? (Tr("engine.downloadFailedHttp", {{"status", res.status}})) : res.error);
             return;
         }
 
@@ -539,7 +541,7 @@ void RemoteContentService::HandlePreviewCommunityItem(const nlohmann::json& msg)
 
         if (zipBytes.empty())
         {
-            failOnMain("Downloaded item was not a valid preset archive");
+            failOnMain(Tr("engine.downloadedItemWasNotA"));
             return;
         }
 
@@ -619,8 +621,8 @@ void RemoteContentService::HandleInstallCommunityItem(const nlohmann::json& msg)
 
             const std::string dumped =
                 nlohmann::json{
-                    {"type", "presetArchivesInstallFailed"}, {"requestId", reqId}, {"entryId", entryId},
-                    {"message", "Install failed"},           {"detail", detail},
+                    {"type", "presetArchivesInstallFailed"},      {"requestId", reqId}, {"entryId", entryId},
+                    {"message", Tr("toneSharing.installFailed")}, {"detail", detail},
                 }
                     .dump();
             mCallbacks.runOnMainThread([this, alive, dumped]() {
@@ -633,7 +635,7 @@ void RemoteContentService::HandleInstallCommunityItem(const nlohmann::json& msg)
 
         if (res.status < 200 || res.status >= 300)
         {
-            failOnMain(res.error.empty() ? ("Download failed (HTTP " + std::to_string(res.status) + ")") : res.error);
+            failOnMain(res.error.empty() ? (Tr("engine.downloadFailedHttp", {{"status", res.status}})) : res.error);
             return;
         }
 
@@ -641,7 +643,7 @@ void RemoteContentService::HandleInstallCommunityItem(const nlohmann::json& msg)
 
         if (zipBytes.empty())
         {
-            failOnMain("Downloaded item was not a valid preset archive");
+            failOnMain(Tr("engine.downloadedItemWasNotA"));
             return;
         }
 
@@ -725,8 +727,8 @@ void RemoteContentService::HandleInstallCommunityPack(const nlohmann::json& msg)
 
             const std::string dumped =
                 nlohmann::json{
-                    {"type", "presetArchivesInstallFailed"}, {"requestId", reqId}, {"entryId", entryId},
-                    {"message", "Pack install failed"},      {"detail", detail},
+                    {"type", "presetArchivesInstallFailed"},     {"requestId", reqId}, {"entryId", entryId},
+                    {"message", Tr("engine.packInstallFailed")}, {"detail", detail},
                 }
                     .dump();
             mCallbacks.runOnMainThread([this, alive, dumped]() {
@@ -766,7 +768,7 @@ void RemoteContentService::HandleInstallCommunityPack(const nlohmann::json& msg)
 
             if (metaRes.status < 200 || metaRes.status >= 300)
             {
-                failOnMain("Failed to load pack details (HTTP " + std::to_string(metaRes.status) + ")");
+                failOnMain(Tr("engine.failedToLoadPackDetails", {{"status", metaRes.status}}));
                 return;
             }
 
@@ -821,20 +823,20 @@ void RemoteContentService::HandleInstallCommunityPack(const nlohmann::json& msg)
             }
             catch (...)
             {
-                failOnMain("Invalid pack metadata response");
+                failOnMain(Tr("engine.invalidPackMetadataResponse"));
                 return;
             }
         }
         else
         {
-            failOnMain(packRes.error.empty() ? ("Download failed (HTTP " + std::to_string(packRes.status) + ")")
+            failOnMain(packRes.error.empty() ? (Tr("engine.downloadFailedHttp", {{"status", packRes.status}}))
                                              : packRes.error);
             return;
         }
 
         if (archives.empty())
         {
-            failOnMain("No downloadable presets found in pack");
+            failOnMain(Tr("engine.noDownloadablePresetsFoundIn"));
             return;
         }
 

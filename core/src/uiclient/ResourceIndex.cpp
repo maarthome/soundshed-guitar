@@ -1,7 +1,9 @@
 #include "uiclient/ResourceIndex.h"
+#include "config/AppConfig.generated.h"
 
 #include "uiclient/LibraryManager.h"
 
+#include "i18n/Strings.h"
 #include "uiclient/UiCommands.h"
 
 #include <algorithm>
@@ -102,7 +104,7 @@ std::string NormalizeArchitectureBadge(const std::string& raw)
 
     if (value == "custom")
     {
-        return "Custom";
+        return Tr("common.custom");
     }
 
     if (value.find("slimmable") != std::string::npos)
@@ -337,7 +339,7 @@ std::string ResourceMetaLine(const LibraryResource& resource, const std::string&
 
     if (const auto creator = ResourceCreator(resource); !creator.empty())
     {
-        parts.push_back("by " + creator);
+        parts.push_back(Tr("common.by", {{"author", creator}}));
     }
 
     if (resourceType == "nam")
@@ -398,7 +400,7 @@ ResourceFacets LibraryFacets(const std::vector<const LibraryResource*>& resource
 
 bool IsResourceFavorite(const ClientState& state, const std::string& resourceId)
 {
-    const auto it = state.appSettings.find("resources.favorites");
+    const auto it = state.appSettings.find(settings::kResourcesFavorites);
 
     if (it == state.appSettings.end() || !it->is_array())
     {
@@ -623,7 +625,7 @@ std::optional<LibraryPack> LibraryPackOf(const LibraryResource& resource)
             title = Trim(MetaString(resource, "groupName"));
         }
 
-        return LibraryPack{"tone:" + toneId, title.empty() ? "Tone3000 pack " + toneId : title};
+        return LibraryPack{"tone:" + toneId, title.empty() ? Tr("common.tone3000Pack", {{"toneId", toneId}}) : title};
     }
 
     const auto archive = Trim(MetaString(resource, "factoryArchiveKey"));
@@ -753,7 +755,7 @@ std::vector<LibraryEntry> GroupLibraryByPack(const ClientState& state,
 
 bool IsPackGroupingEnabled(const ClientState& state)
 {
-    const auto it = state.appSettings.find("resources.library.groupPacks");
+    const auto it = state.appSettings.find(settings::kResourcesLibraryGroupPacks);
     return it == state.appSettings.end() || !it->is_boolean() || it->get<bool>();
 }
 
@@ -858,7 +860,8 @@ std::string FolderFileMetaLine(const ResourceFolderListing::File& file, const st
         }
     };
 
-    add(wantedType == file.resourceType ? std::string() : (file.resourceType == "ir" ? "IR" : "Model"));
+    add(wantedType == file.resourceType ? std::string()
+                                        : (file.resourceType == "ir" ? Tr("common.ir") : Tr("common.model")));
 
     if (nam)
     {
@@ -895,7 +898,7 @@ std::string FolderFileMetaLine(const ResourceFolderListing::File& file, const st
 
     if (const auto rate = JsonText(m, "sampleRate"); !rate.empty() && rate != "0")
     {
-        add(rate + " Hz");
+        add(Tr("common.hz", {{"value", rate}}));
     }
 
     std::string tags;
@@ -923,7 +926,7 @@ std::string FormatBytes(std::int64_t bytes)
         return "0 B";
     }
 
-    static const char* const units[] = {"B", "KB", "MB", "GB"};
+    static const char* const units[] = {"B", Tr("library.kb"), Tr("library.mb"), Tr("library.gb")};
     double value = static_cast<double>(bytes);
     int unit = 0;
 

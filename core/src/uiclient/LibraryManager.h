@@ -11,6 +11,7 @@
  * flagged, so it can be pointed at again.
  */
 
+#include "config/AppConfig.generated.h"
 #include "uiclient/ClientState.h"
 
 #include <string>
@@ -27,6 +28,8 @@ namespace guitarfx::uiclient::library_manager
 /// Where a resource came from (inferResourceOrigin): "Tone3000", "Imported", "Local", "Built-in",
 /// or "Unknown" with no file. Its metadata's provider first, else its file's place.
 [[nodiscard]] std::string Origin(const LibraryResource& resource);
+/// An origin's name, as shown.
+[[nodiscard]] std::string OriginLabel(const std::string& origin);
 /// "Model", "IR", else the type in capitals.
 [[nodiscard]] std::string TypeLabel(const std::string& type);
 
@@ -194,7 +197,7 @@ struct TagSuggestionSubject
 
 // ── Saved filters (the web UI's tonesPanel/savedFilters.ts) ──────────────────────────────────────
 /// The app setting both UIs keep them in: an array of flat objects, a Filter's fields and a name.
-inline constexpr const char* kSavedFiltersSetting = "resources.savedFilters";
+inline constexpr const char* kSavedFiltersSetting = settings::kResourcesSavedFilters;
 inline constexpr std::size_t kMaxSavedFilters = 24;
 inline constexpr std::size_t kMaxSavedFilterName = 40;
 

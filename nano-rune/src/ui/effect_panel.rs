@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+use crate::name_order::compare_names;
+use crate::i18n::{tr, tr_args, tr_upper};
+use crate::app_config;
 use crate::app_state::{AppState, DropdownItem};
 use crate::layouts::{
     LayoutPreferenceRule, STANDARD_LAYOUT_ID, available_layouts_for_node, lookup_keys_for_node,
@@ -9,6 +12,7 @@ use crate::model::*;
 use crate::theme::{
     Theme, apply_control_box, argb, backdrop_layers, node_class_accent, set_alpha,
 };
+use crate::ui::fit_row::{fit_row, narrow_icon};
 use crate::ui::custom_effects;
 use crate::ui::layout_view;
 use crate::ui::plots;
@@ -89,7 +93,7 @@ fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
             .w(500.0)
             .py(48.0)
             .center()
-            .child(text("No preset loaded").font(theme.ui_font(13.0, 500.0)).color(theme.text_muted()));
+            .child(text(tr("setlist.noPresetLoaded")).font(theme.ui_font(13.0, 500.0)).color(theme.text_muted()));
     };
 
     let node_id = &s.selected_node_id;
@@ -106,7 +110,7 @@ fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
             .py(48.0)
             .center()
             .child(
-                text("Select an effect in the signal chain to edit its parameters")
+                text(tr("effects.selectAnEffectInThe"))
                     .font(theme.ui_font(13.0, 500.0))
                     .color(theme.text_muted()),
             );
@@ -128,7 +132,7 @@ fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
     let header = build_effect_header(s, node, info, &cat_alias, accent, theme);
 
     // Check if a custom effect layout is active for this node!
-    let pref_rules = parse_preference_rules(s.client.ext.app_settings.get("ui.effectLayoutPreferences"));
+    let pref_rules = parse_preference_rules(s.client.ext.app_settings.get(app_config::UI_EFFECT_LAYOUT_PREFERENCES));
     let disp_name = s.client.node_display_name(node);
     let active_layout = resolve_layout_for_node(
         &s.client.ext.layout_library,
@@ -296,7 +300,7 @@ fn build_effect_shell(s: &AppState, theme: &Theme, wide: bool) -> El {
 
 fn build_boundary_editor(s: &AppState, theme: &Theme, is_input: bool) -> El {
     let nid = if is_input { INPUT_NODE_ID } else { OUTPUT_NODE_ID };
-    let title = if is_input { "Input Stage" } else { "Output Stage" };
+    let title = if is_input { tr("effects.inputStage") } else { tr("effects.outputStage") };
     let trim = boundary_gain_param();
     let cur_val = s
         .client
@@ -311,11 +315,11 @@ fn build_boundary_editor(s: &AppState, theme: &Theme, is_input: bool) -> El {
         .gap(10.0)
         .items_center()
         .child(
-            text("LEVEL")
+            text(tr_upper("common.level"))
                 .font(theme.control_text_style(&theme.skin.group_title))
                 .color(argb(theme.skin.group_title.colour)),
         )
-        .child(param_knob(s, nid, &trim, "Gain", cur_val, theme));
+        .child(param_knob(s, nid, &trim, tr("common.gain2"), cur_val, theme));
     group = apply_control_box(group, &theme.skin.group, None);
 
     let mut panel = col()
@@ -409,8 +413,8 @@ fn build_effect_header(
                     .fill(theme.input())
                     .border(1.0, theme.accent())
                     .child(
-                        text_input(&s.effect_rename_edit, theme.ui_font(12.5, 600.0))
-                            .label("Effect name")
+                        text_input(&s.effect_rename_edit, theme.ui_font(12.5, 600.0)).single_line()
+                            .label(tr("common.effectName"))
                             .color(theme.text())
                             .w(210.0)
                             .autofocus()
@@ -502,7 +506,7 @@ fn build_effect_header(
                                 .radius(3.0)
                                 .fill(set_alpha(theme.success(), 0.18))
                                 .border(1.0, set_alpha(theme.success(), 0.45))
-                                .child(text("CALIBRATED").font(theme.ui_font(8.0, 700.0)).color(theme.success()))
+                                .child(text(tr_upper("effects.calibrated")).font(theme.ui_font(8.0, 700.0)).color(theme.success()))
                         } else {
                             el()
                         }),
@@ -550,12 +554,12 @@ fn build_effect_header(
         })
         .child(canvas_live(&rail).size(88.0, 7.0));
 
-    let show_channels = s.client.ext.setting_bool("audio.signalPath.channelModeControl", false);
+    let show_channels = s.client.ext.setting_bool(app_config::AUDIO_SIGNAL_PATH_CHANNEL_MODE_CONTROL, app_config::AUDIO_SIGNAL_PATH_CHANNEL_MODE_CONTROL_DEFAULT);
     let nid_ch = node.id.clone();
     let cur_ch = node.channel_mode.clone();
 
     let available_layouts = available_layouts_for_node(&s.client.ext.layout_library, node);
-    let pref_rules = parse_preference_rules(s.client.ext.app_settings.get("ui.effectLayoutPreferences"));
+    let pref_rules = parse_preference_rules(s.client.ext.app_settings.get(app_config::UI_EFFECT_LAYOUT_PREFERENCES));
     let active_layout = resolve_layout_for_node(
         &s.client.ext.layout_library,
         &pref_rules,
@@ -608,13 +612,13 @@ fn build_effect_header(
                 }
             },
         )
-        .help("Toggle live DSP status & loudness readout"));
+        .help(tr("effects.toggleLiveDspStatusLoudness")));
     if show_channels {
         let ch_lbl = match cur_ch.as_str() {
-            "mono" => "Mono",
-            "monoLeft" => "Mono L",
-            "monoRight" => "Mono R",
-            _ => "Follow",
+            "mono" => tr("common.mono"),
+            "monoLeft" => tr("effects.monoL"),
+            "monoRight" => tr("effects.monoR"),
+            _ => tr("effects.follow"),
         };
         right = right.child(skinned_button("eff/ch-mode", theme, &s.assets, ButtonLook::Edged, None, Some(ch_lbl), None, 26.0, 10.5, false, move |s| {
             let next = match cur_ch.as_str() {
@@ -652,7 +656,7 @@ fn build_effect_header(
                 &s.assets,
                 if s.layout_picker_open || has_custom { ButtonLook::Active } else { ButtonLook::Edged },
                 None,
-                Some(active_layout.map(|e| e.layout.name.as_str()).unwrap_or("Layout ▾")),
+                Some(active_layout.map(|e| e.layout.name.as_str()).unwrap_or(tr("effects.layout"))),
                 None,
                 26.0,
                 11.0,
@@ -672,7 +676,7 @@ fn build_effect_header(
                 &s.assets,
                 if s.effect_presets_menu_open { ButtonLook::Active } else { ButtonLook::Edged },
                 None,
-                Some("Presets ▾"),
+                Some(tr("effects.presets")),
                 None,
                 26.0,
                 11.5,
@@ -701,7 +705,7 @@ fn build_effect_header(
             },
         ),
         format!("node.{}.bypassed|id:{}", node.node_type, node.id),
-        format!("{} · Bypass", disp_name),
+        tr_args("effects.bypass", &[("dispName", &disp_name)]),
     ));
 
     row().w_full().center_y().gap(10.0).child(left).child(right)
@@ -716,8 +720,8 @@ fn build_resource_slots(
     // Collect slots to render: (label, resource_type, slot_index, optional exposedResourceId).
     let mut slots: Vec<(String, String, i32, Option<String>)> = Vec::new();
     if node.node_type.eq_ignore_ascii_case(GUID_IR_CAB) {
-        slots.push(("IR A".to_string(), "ir".to_string(), 0, None));
-        slots.push(("IR B".to_string(), "ir".to_string(), 1, None));
+        slots.push((tr("common.irA").to_string(), "ir".to_string(), 0, None));
+        slots.push((tr("common.irB").to_string(), "ir".to_string(), 1, None));
     } else if !info.exposed_resources.is_empty() {
         for (decl_idx, er) in info.exposed_resources.iter().enumerate() {
             slots.push((
@@ -734,9 +738,9 @@ fn build_resource_slots(
             info.resource_type.clone()
         };
         let label = match rtype.as_str() {
-            "nam" => "MODEL",
-            "ir" => "IMPULSE RESPONSE",
-            _ => "RESOURCE",
+            "nam" => tr_upper("common.model"),
+            "ir" => tr_upper("effects.impulseResponse"),
+            _ => tr_upper("common.resource"),
         };
         slots.push((label.to_string(), rtype, 0, None));
     }
@@ -767,7 +771,7 @@ fn build_resource_slots(
                         }
                     })
             })
-            .unwrap_or_else(|| format!("Select {}...", label.to_lowercase()));
+            .unwrap_or_else(|| tr_args("common.select3", &[("label", &label.to_lowercase())]));
 
         // Prev/next step through the slot's category (pedal, amp, full rig, cab, reverb), as the WebView does.
         let all_list = s.client.resources.get(&rtype).map(Vec::as_slice).unwrap_or_default();
@@ -955,8 +959,8 @@ fn build_main_advanced_tabs(s: &AppState, theme: &Theme) -> El {
         .child(
             row()
                 .gap(16.0)
-                .child(tab("MAIN", !s.effect_tab_advanced, false))
-                .child(tab("ADVANCED", s.effect_tab_advanced, true)),
+                .child(tab(tr_upper("common.main"), !s.effect_tab_advanced, false))
+                .child(tab(tr_upper("common.advanced"), s.effect_tab_advanced, true)),
         )
         .child(el().w_full().h(1.0).fill(argb(ts.rule)))
 }
@@ -989,7 +993,7 @@ fn build_splitter_controls(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
             &s.assets,
             if branch_count == cnt { ButtonLook::Active } else { ButtonLook::Edged },
             None,
-            Some(&format!("{cnt} Branches")),
+            Some(&tr_args("effects.branches3", &[("cnt", &cnt)])),
             None,
             26.0,
             11.0,
@@ -1004,7 +1008,7 @@ fn build_splitter_controls(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
         .gap(12.0)
         .center_y()
         .child(
-            text("PARALLEL BRANCHES")
+            text(tr_upper("effects.parallelBranches2"))
                 .font(theme.control_text_style(&theme.skin.group_title))
                 .color(argb(theme.skin.group_title.colour)),
         )
@@ -1098,9 +1102,9 @@ fn build_parameter_groups(
     if visible_params.is_empty() {
         return el().py(16.0).child(
             text(if s.effect_tab_advanced {
-                "No advanced parameters for this effect."
+                tr("effects.noAdvancedParametersForThis")
             } else {
-                "No editable parameters."
+                tr("effects.noEditableParameters")
             })
             .font(theme.ui_font(12.0, 500.0))
             .color(theme.text_muted()),
@@ -1437,7 +1441,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 el().w_full()
                     .py(32.0)
                     .center()
-                    .child(text("Searching Tone3000…").font(theme.ui_font(12.0, 500.0)).color(theme.modal_text_muted())),
+                    .child(text(tr("effects.searchingTone3000")).font(theme.ui_font(12.0, 500.0)).color(theme.modal_text_muted())),
             );
         } else if !s.client.ext.t3k_error.is_empty() {
             rows = rows.child(
@@ -1452,7 +1456,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 el().w_full()
                     .py(32.0)
                     .center()
-                    .child(text("No Tone3000 tones found. Try a different search or filter.").font(theme.ui_font(12.0, 500.0)).color(theme.modal_text_muted())),
+                    .child(text(tr("effects.noTone3000TonesFoundTry")).font(theme.ui_font(12.0, 500.0)).color(theme.modal_text_muted())),
             );
         } else {
             for tone in &s.client.ext.t3k_tones {
@@ -1460,9 +1464,9 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 let tid_toggle = tone.id.clone();
                 let need_models = tone.models.is_empty();
                 let meta = [
-                    if tone.creator.is_empty() { String::new() } else { format!("by {}", tone.creator) },
+                    if tone.creator.is_empty() { String::new() } else { tr_args("common.by", &[("author", &tone.creator)]) },
                     tone.gear.clone(),
-                    if tone.downloads > 0 { format!("{} DLs", tone.downloads) } else { String::new() },
+                    if tone.downloads > 0 { tr_args("effects.dls", &[("downloads", &tone.downloads)]) } else { String::new() },
                 ]
                 .into_iter()
                 .filter(|x| !x.is_empty())
@@ -1535,7 +1539,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     let mut mlist = col().w_full().px(10.0).pb(8.0).gap(4.0);
                     if tone.models.is_empty() {
                         mlist = mlist.child(
-                            text("Loading models…")
+                            text(tr("common.loadingModels2"))
                                 .font(theme.ui_font(10.5, 500.0))
                                 .color(theme.modal_text_muted()),
                         );
@@ -1595,7 +1599,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                                         &s.assets,
                                         ButtonLook::Edged,
                                         Some("ui-play"),
-                                        Some("Preview"),
+                                        Some(tr("common.preview")),
                                         None,
                                         22.0,
                                         9.5,
@@ -1616,7 +1620,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                                                 "creator": creator,
                                                 "gear": gear,
                                             }));
-                                            s.client.set_toast(format!("Previewing {mname}…"));
+                                            s.client.set_toast(tr_args("effects.previewing", &[("mname", &mname)]));
                                         },
                                     ))
                                     .child(skinned_button(
@@ -1625,7 +1629,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                                         &s.assets,
                                         ButtonLook::Primary,
                                         None,
-                                        Some("Load"),
+                                        Some(tr("common.load")),
                                         None,
                                         22.0,
                                         9.5,
@@ -1643,7 +1647,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                                                 "importRemoteResource",
                                                 crate::model_ext::tone3000_import_request(&tone_clone, &model_clone, rtype_str, &req_id),
                                             );
-                                            s.client.set_toast(format!("Downloading & loading {mname_imp}…"));
+                                            s.client.set_toast(tr_args("effects.downloadingLoading", &[("mnameImp", &mname_imp)]));
                                             s.resource_picker = None;
                                         },
                                     )),
@@ -1745,7 +1749,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     &s.assets,
                     ButtonLook::Edged,
                     None,
-                    Some(&format!("Load More ({remaining} more)")),
+                    Some(&tr_args("effects.loadMoreMore", &[("remaining", &remaining)])),
                     None,
                     26.0,
                     10.5,
@@ -1758,9 +1762,9 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
             );
         }
         if idx.loading {
-            rows = rows.child(el().w_full().py(16.0).center().child(text("Searching local index…").font(theme.ui_font(11.5, 500.0)).color(theme.modal_text_muted())));
+            rows = rows.child(el().w_full().py(16.0).center().child(text(tr("effects.searchingLocalIndex")).font(theme.ui_font(11.5, 500.0)).color(theme.modal_text_muted())));
         } else if idx.items.is_empty() {
-            rows = rows.child(el().w_full().py(24.0).center().child(text("No indexed files match. Add folders in Tones → Library.").font(theme.ui_font(11.5, 500.0)).color(theme.modal_text_muted())));
+            rows = rows.child(el().w_full().py(24.0).center().child(text(tr("effects.noIndexedFilesMatchAdd")).font(theme.ui_font(11.5, 500.0)).color(theme.modal_text_muted())));
         }
     } else {
         let all_list = s
@@ -1801,15 +1805,13 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
             "newest" => filtered.sort_by(|a, b| {
                 b.modified_ms
                     .cmp(&a.modified_ms)
-                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    .then_with(|| compare_names(&a.name, &b.name))
             }),
             "creator" => filtered.sort_by(|a, b| {
-                a.creator
-                    .to_lowercase()
-                    .cmp(&b.creator.to_lowercase())
-                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                compare_names(&a.creator, &b.creator)
+                    .then_with(|| compare_names(&a.name, &b.name))
             }),
-            _ => filtered.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+            _ => filtered.sort_by(|a, b| compare_names(&a.name, &b.name)),
         }
         shown_count = filtered.len();
         let current_slot_res_id = s
@@ -1859,7 +1861,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 .radius(5.0)
                 .hover_fill(set_alpha(theme.modal_text(), 0.1))
                 .cursor(Cursor::Pointer)
-                .help(if is_fav { "Remove favourite" } else { "Add favourite" })
+                .help(if is_fav { tr("common.removeFavourite") } else { tr("effects.addFavourite") })
                 .on_press(move |s: &mut AppState| {
                     if is_fav {
                         s.client.ext.resource_favorites.remove(&rid_fav);
@@ -1884,7 +1886,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 .radius(5.0)
                 .hover_fill(set_alpha(theme.modal_text(), 0.1))
                 .cursor(Cursor::Pointer)
-                .help("Edit name & tags")
+                .help(tr("effects.editNameTags"))
                 .on_press(move |s: &mut AppState| {
                     if s.rp_editing_meta_id.as_deref() == Some(rid_edit.as_str()) {
                         s.rp_editing_meta_id = None;
@@ -1915,7 +1917,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                         if s.resource_picker_for_cab_match {
                             s.proto.match_simple_cab_to_ir(&rid);
                             s.resource_picker_for_cab_match = false;
-                            s.client.set_toast("Matching Simple Cab to IR…".to_string());
+                            s.client.set_toast(tr("effects.matchingSimpleCabToIr").to_string());
                             s.resource_picker = None;
                         } else {
                             // Single-click auditions live without closing; double-click or OK commits.
@@ -1927,7 +1929,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                         if s.resource_picker_for_cab_match {
                             s.proto.match_simple_cab_to_ir(&rid_dbl);
                             s.resource_picker_for_cab_match = false;
-                            s.client.set_toast("Matching Simple Cab to IR…".to_string());
+                            s.client.set_toast(tr("effects.matchingSimpleCabToIr").to_string());
                         } else {
                             s.proto.set_node_resource(&mut s.client, &nid_dbl, &rtype_dbl, &rid_dbl, ridx);
                             s.request_response_if_needed();
@@ -1992,9 +1994,9 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                                 .fill(theme.input())
                                 .border(1.0, theme.modal_border())
                                 .child(
-                                    text_input(&s.rp_edit_name, theme.ui_font(10.5, 500.0))
-                                        .label("Resource name")
-                                        .placeholder("Name…", theme.modal_text_muted())
+                                    text_input(&s.rp_edit_name, theme.ui_font(10.5, 500.0)).single_line()
+                                        .label(tr("common.resourceName"))
+                                        .placeholder(tr("effects.name"), theme.modal_text_muted())
                                         .color(theme.modal_text())
                                         .grow(1.0)
                                         .min_w(0.0)
@@ -2012,16 +2014,16 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                                 .fill(theme.input())
                                 .border(1.0, theme.modal_border())
                                 .child(
-                                    text_input(&s.rp_edit_tags, theme.ui_font(10.5, 400.0))
-                                        .label("Resource tags")
-                                        .placeholder("Tags (comma separated)…", theme.modal_text_muted())
+                                    text_input(&s.rp_edit_tags, theme.ui_font(10.5, 400.0)).single_line()
+                                        .label(tr("effects.resourceTags"))
+                                        .placeholder(tr("common.commaSeparatedTags"), theme.modal_text_muted())
                                         .color(theme.modal_text())
                                         .grow(1.0)
                                         .min_w(0.0)
                                         .on_edit(|s: &mut AppState| &mut s.rp_edit_tags),
                                 ),
                         )
-                        .child(skinned_button("rp/meta-save", theme, &s.assets, ButtonLook::Primary, None, Some("Save"), None, 24.0, 10.0, false, move |s| {
+                        .child(skinned_button("rp/meta-save", theme, &s.assets, ButtonLook::Primary, None, Some(tr("common.save")), None, 24.0, 10.0, false, move |s| {
                             let new_name = s.rp_edit_name.text.trim().to_string();
                             let new_tags: Vec<String> = s
                                 .rp_edit_tags
@@ -2047,7 +2049,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     .py(32.0)
                     .center()
                     .child(
-                        text("No matching resources in library")
+                        text(tr("effects.noMatchingResourcesInLibrary"))
                             .font(theme.ui_font(12.0, 500.0))
                             .color(theme.modal_text_muted()),
                     ),
@@ -2074,13 +2076,13 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 .border(1.0, theme.modal_border())
                 .child(icon_el(&s.assets, "ui-search", 13.0, theme.modal_text_muted()))
                 .child(
-                    text_input(&s.resource_search, theme.ui_font(12.0, 400.0))
-                        .label("Search resources")
+                    text_input(&s.resource_search, theme.ui_font(12.0, 400.0)).single_line()
+                        .label(tr("effects.searchResources"))
                         .placeholder(
                             if active_tab == 2 {
-                                "Search Tone3000 tones…"
+                                tr("effects.searchTone3000Tones")
                             } else {
-                                "Search models / IRs…"
+                                tr("common.searchModelsAndIrs")
                             },
                             theme.modal_text_muted(),
                         )
@@ -2107,7 +2109,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 ),
         )
         .child(if active_tab == 2 {
-            skinned_button("rp-t3k/search-go", theme, &s.assets, ButtonLook::Primary, None, Some("Search"), None, 32.0, 11.0, false, move |s| {
+            skinned_button("rp-t3k/search-go", theme, &s.assets, ButtonLook::Primary, None, Some(tr("common.search")), None, 32.0, 11.0, false, move |s| {
                 s.client.ext.t3k_page = 1;
                 let mode = if s.rp_t3k_mode == 1 { "favorites" } else { "search" };
                 let q = s.resource_search.text.trim().to_string();
@@ -2125,11 +2127,11 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
         });
 
     let title = if s.resource_picker_for_cab_match {
-        format!("Match Simple Cab to IR ({shown_count})")
+        tr_args("effects.matchSimpleCabToIr", &[("shownCount", &shown_count)])
     } else if rp.resource_type == "ir" {
-        format!("Select Impulse Response ({shown_count})")
+        tr_args("effects.selectImpulseResponse", &[("shownCount", &shown_count)])
     } else {
-        format!("Select Model ({shown_count})")
+        tr_args("effects.selectModel", &[("shownCount", &shown_count)])
     };
 
     let rp_type_for_t3k_tab = rp.resource_type.clone();
@@ -2137,10 +2139,10 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(skinned_button("rp/tab-lib", theme, &s.assets, if active_tab == 0 { ButtonLook::Active } else { ButtonLook::Edged }, None, Some("Library"), None, 26.0, 10.5, false, |s| {
+        .child(skinned_button("rp/tab-lib", theme, &s.assets, if active_tab == 0 { ButtonLook::Active } else { ButtonLook::Edged }, None, Some(tr("common.library")), None, 26.0, 10.5, false, |s| {
             s.resource_picker_tab = 0;
         }))
-        .child(skinned_button("rp/tab-idx", theme, &s.assets, if active_tab == 1 { ButtonLook::Active } else { ButtonLook::Edged }, Some("ui-folder"), Some(&format!("All Folders ({idx_total})")), None, 26.0, 10.5, false, |s| {
+        .child(skinned_button("rp/tab-idx", theme, &s.assets, if active_tab == 1 { ButtonLook::Active } else { ButtonLook::Edged }, Some("ui-folder"), Some(&tr_args("common.allFolders2", &[("totalEntries", &idx_total)])), None, 26.0, 10.5, false, |s| {
             s.resource_picker_tab = 1;
             s.resource_picker_index_sig.clear();
         }));
@@ -2244,108 +2246,109 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
         let rt_f = rp.resource_type.clone();
         let ridx_p = rp.resource_index;
 
-        let sorts = [("name", "Name A–Z"), ("newest", "Newest"), ("creator", "Creator")];
-        let sort_lbl = sorts.iter().find(|(v, _)| *v == s.rp_sort.as_str()).map(|(_, l)| *l).unwrap_or("Name A–Z");
-        let archs = [("any", "All Arch"), ("A2", "A2"), ("A1", "A1")];
-        let arch_lbl = archs.iter().find(|(v, _)| *v == s.rp_arch_filter.as_str()).map(|(_, l)| *l).unwrap_or("All Arch");
+        let sorts = [("name", tr("common.nameAZ")), ("newest", tr("common.newest")), ("creator", tr("common.creator"))];
+        let sort_lbl = sorts.iter().find(|(v, _)| *v == s.rp_sort.as_str()).map(|(_, l)| *l).unwrap_or(tr("common.nameAZ"));
+        let archs = [("any", tr("effects.allArch")), ("A2", "A2"), ("A1", "A1")];
+        let arch_lbl = archs.iter().find(|(v, _)| *v == s.rp_arch_filter.as_str()).map(|(_, l)| *l).unwrap_or(tr("effects.allArch"));
 
-        let mut tag_items = vec![DropdownItem::new("All Tags", s.rp_tag_filter.is_empty())];
+        let mut tag_items = vec![DropdownItem::new(tr("common.allTags2"), s.rp_tag_filter.is_empty())];
         for t in &all_tags {
             tag_items.push(DropdownItem::new(t.as_str(), s.rp_tag_filter.eq_ignore_ascii_case(t)));
         }
         let all_tags_cb = all_tags.clone();
 
-        let mut filter_bar = row()
-            .w_full()
-            .gap(5.0)
-            .center_y()
-            .wrap()
-            .child(skinned_button(
-                "rp/fav-only",
-                theme,
-                &s.assets,
-                if s.rp_favorites_only { ButtonLook::Active } else { ButtonLook::Edged },
-                Some(if s.rp_favorites_only { "ui-star-filled" } else { "ui-star" }),
-                Some("Favs"),
-                None,
-                24.0,
-                9.5,
-                false,
-                |s| s.rp_favorites_only = !s.rp_favorites_only,
-            ))
-            .child(dropdown(
-                "rp/sort",
-                s,
-                theme,
-                sort_lbl,
-                Some(94.0),
-                24.0,
-                sorts.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.rp_sort.as_str())).collect(),
-                move |s, idx| {
-                    if let Some((v, _)) = sorts.get(idx) {
-                        s.rp_sort = (*v).to_string();
+        let filter_bar = fit_row(s, "rp/filter", || {
+            let mut filter_bar = row()
+                .gap(5.0)
+                .center_y()
+                .child(skinned_button(
+                    "rp/fav-only",
+                    theme,
+                    &s.assets,
+                    if s.rp_favorites_only { ButtonLook::Active } else { ButtonLook::Edged },
+                    Some(if s.rp_favorites_only { "ui-star-filled" } else { "ui-star" }),
+                    Some(tr("effects.favs")),
+                    None,
+                    24.0,
+                    9.5,
+                    false,
+                    |s| s.rp_favorites_only = !s.rp_favorites_only,
+                ))
+                .child(dropdown(
+                    "rp/sort",
+                    s,
+                    theme,
+                    sort_lbl,
+                    Some(94.0),
+                    24.0,
+                    sorts.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.rp_sort.as_str())).collect(),
+                    move |s, idx| {
+                        if let Some((v, _)) = sorts.get(idx) {
+                            s.rp_sort = (*v).to_string();
+                        }
+                    },
+                ));
+            if !all_tags.is_empty() {
+                let tag_lbl = if s.rp_tag_filter.is_empty() {
+                    tr("common.allTags2")
+                } else {
+                    s.rp_tag_filter.as_str()
+                };
+                filter_bar = filter_bar.child(dropdown(
+                    "rp/tags",
+                    s,
+                    theme,
+                    tag_lbl,
+                    Some(96.0),
+                    24.0,
+                    tag_items,
+                    move |s, idx| {
+                        if idx == 0 {
+                            s.rp_tag_filter.clear();
+                        } else if let Some(t) = all_tags_cb.get(idx - 1) {
+                            s.rp_tag_filter = t.clone();
+                        }
+                    },
+                ));
+            }
+            if rp.resource_type == "nam" {
+                filter_bar = filter_bar.child(dropdown(
+                    "rp/arch",
+                    s,
+                    theme,
+                    arch_lbl,
+                    Some(78.0),
+                    24.0,
+                    archs.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.rp_arch_filter.as_str())).collect(),
+                    move |s, idx| {
+                        if let Some((v, _)) = archs.get(idx) {
+                            s.rp_arch_filter = (*v).to_string();
+                        }
+                    },
+                ));
+            }
+            filter_bar = filter_bar
+                .child(spacer())
+                .child(skinned_button("rp/prev", theme, &s.assets, ButtonLook::Tool, Some("ui-chevron-left"), None, Some(24.0), 24.0, 10.0, prev_id.is_none(), move |s| {
+                    if let Some(id) = &prev_id {
+                        s.proto.set_node_resource(&mut s.client, &nid_p, &rt_p, id, ridx_p);
+                        s.request_response_if_needed();
                     }
-                },
-            ));
-        if !all_tags.is_empty() {
-            let tag_lbl = if s.rp_tag_filter.is_empty() {
-                "All Tags"
-            } else {
-                s.rp_tag_filter.as_str()
-            };
-            filter_bar = filter_bar.child(dropdown(
-                "rp/tags",
-                s,
-                theme,
-                tag_lbl,
-                Some(96.0),
-                24.0,
-                tag_items,
-                move |s, idx| {
-                    if idx == 0 {
-                        s.rp_tag_filter.clear();
-                    } else if let Some(t) = all_tags_cb.get(idx - 1) {
-                        s.rp_tag_filter = t.clone();
+                }).help(tr("effects.previousMatchingResource")))
+                .child(skinned_button("rp/next", theme, &s.assets, ButtonLook::Tool, Some("ui-chevron-right"), None, Some(24.0), 24.0, 10.0, next_id.is_none(), move |s| {
+                    if let Some(id) = &next_id {
+                        s.proto.set_node_resource(&mut s.client, &nid_n, &rt_n, id, ridx_p);
+                        s.request_response_if_needed();
                     }
-                },
-            ));
-        }
-        if rp.resource_type == "nam" {
-            filter_bar = filter_bar.child(dropdown(
-                "rp/arch",
-                s,
-                theme,
-                arch_lbl,
-                Some(78.0),
-                24.0,
-                archs.iter().map(|(v, l)| DropdownItem::new(*l, *v == s.rp_arch_filter.as_str())).collect(),
-                move |s, idx| {
-                    if let Some((v, _)) = archs.get(idx) {
-                        s.rp_arch_filter = (*v).to_string();
-                    }
-                },
-            ));
-        }
-        filter_bar = filter_bar
-            .child(spacer())
-            .child(skinned_button("rp/prev", theme, &s.assets, ButtonLook::Tool, Some("ui-chevron-left"), None, Some(24.0), 24.0, 10.0, prev_id.is_none(), move |s| {
-                if let Some(id) = &prev_id {
-                    s.proto.set_node_resource(&mut s.client, &nid_p, &rt_p, id, ridx_p);
-                    s.request_response_if_needed();
-                }
-            }).help("Previous matching resource"))
-            .child(skinned_button("rp/next", theme, &s.assets, ButtonLook::Tool, Some("ui-chevron-right"), None, Some(24.0), 24.0, 10.0, next_id.is_none(), move |s| {
-                if let Some(id) = &next_id {
-                    s.proto.set_node_resource(&mut s.client, &nid_n, &rt_n, id, ridx_p);
-                    s.request_response_if_needed();
-                }
-            }).help("Next matching resource"))
-            .child(skinned_button("rp/browse-file", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some("File…"), None, 24.0, 9.5, false, move |s| {
-                s.proto.browse_node_resource(&nid_f, &rt_f, ridx_p);
-                s.resource_picker = None;
-            }).help("Browse local file…"));
+                }).help(tr("effects.nextMatchingResource")))
+                .child(skinned_button("rp/browse-file", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some(tr("common.file")), None, 24.0, 9.5, false, move |s| {
+                    s.proto.browse_node_resource(&nid_f, &rt_f, ridx_p);
+                    s.resource_picker = None;
+                }).help(tr("effects.browseLocalFile")));
+            filter_bar
+        });
 
-        let mut cat_chips = row().w_full().gap(5.0).wrap();
+        let mut cat_chips = row().w_full().gap(5.0).flex_wrap();
         let chip = |key: String, label: String, value: String, r: El| {
             let on = rp.category.eq_ignore_ascii_case(&value)
                 || (value != "all" && crate::model_ext::category_matches_hint(&value, &rp.category) && !cats.iter().any(|c| c.eq_ignore_ascii_case(&rp.category)));
@@ -2355,7 +2358,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 }
             }))
         };
-        cat_chips = chip("rp/cat/all".into(), "All".into(), "all".into(), cat_chips);
+        cat_chips = chip("rp/cat/all".into(), tr("common.all").into(), "all".into(), cat_chips);
         for c in &cats {
             cat_chips = chip(format!("rp/cat/{c}"), c.clone(), c.clone(), cat_chips);
         }
@@ -2365,14 +2368,14 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
         }
         wrap_col
     } else if active_tab == 1 {
-        let mut frow = row().w_full().gap(5.0).center_y().wrap();
+        let mut frow = row().w_full().gap(5.0).center_y().flex_wrap();
         frow = frow.child(skinned_button(
             "rp-idx/folder/all",
             theme,
             &s.assets,
             if s.rp_folder_filter.is_empty() { ButtonLook::Active } else { ButtonLook::Edged },
             None,
-            Some("All Roots"),
+            Some(tr("effects.allRoots")),
             None,
             22.0,
             9.5,
@@ -2417,7 +2420,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 &s.assets,
                 if s.rp_favorites_only { ButtonLook::Active } else { ButtonLook::Edged },
                 Some(if s.rp_favorites_only { "ui-star-filled" } else { "ui-star" }),
-                Some("Favs"),
+                Some(tr("effects.favs")),
                 None,
                 22.0,
                 9.5,
@@ -2435,51 +2438,50 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
             s.rp_t3k_category.as_str()
         };
         let cat_label = match cat_val {
-            "amp" => "Amp",
-            "preamp" => "Preamps",
-            "full-rig" => "Full Rig",
-            "pedal" => "Pedal",
-            "ir" => "IR / Cab",
-            "outboard" => "Outboard",
-            _ => "All Gear",
+            "amp" => tr("common.amp"),
+            "preamp" => tr("common.preamps"),
+            "full-rig" => tr("common.fullRig"),
+            "pedal" => tr("common.pedal"),
+            "ir" => tr("effects.irCab"),
+            "outboard" => tr("common.outboard"),
+            _ => tr("common.allGear"),
         };
         let sort_label = match s.rp_t3k_sort.as_str() {
-            "trending" => "Trending",
-            "newest" => "Newest",
-            "best-match" => "Best Match",
-            _ => "Most Popular",
+            "trending" => tr("common.trending"),
+            "newest" => tr("common.newest"),
+            "best-match" => tr("common.bestMatch"),
+            _ => tr("common.mostPopular"),
         };
         let arch_label = match s.client.ext.t3k_arch.as_str() {
             "1" => "A1",
             "2" => "A2",
-            "custom" => "Custom",
-            _ => "All Arch",
+            "custom" => tr("common.custom"),
+            _ => tr("effects.allArch"),
         };
         let cats = [
-            ("all", "All Gear"),
-            ("amp", "Amp"),
-            ("preamp", "Preamps"),
-            ("full-rig", "Full Rig"),
-            ("pedal", "Pedal"),
-            ("ir", "IR / Cab"),
-            ("outboard", "Outboard"),
+            ("all", tr("common.allGear")),
+            ("amp", tr("common.amp")),
+            ("preamp", tr("common.preamps")),
+            ("full-rig", tr("common.fullRig")),
+            ("pedal", tr("common.pedal")),
+            ("ir", tr("effects.irCab")),
+            ("outboard", tr("common.outboard")),
         ];
         let sorts = [
-            ("popular", "Most Popular"),
-            ("trending", "Trending"),
-            ("newest", "Newest"),
-            ("best-match", "Best Match"),
+            ("popular", tr("common.mostPopular")),
+            ("trending", tr("common.trending")),
+            ("newest", tr("common.newest")),
+            ("best-match", tr("common.bestMatch")),
         ];
-        let archs = [("", "All Arch"), ("2", "A2"), ("1", "A1"), ("custom", "Custom")];
+        let archs = [("", tr("effects.allArch")), ("2", "A2"), ("1", "A1"), ("custom", tr("common.custom"))];
         let rp_type_ref = rp.resource_type.clone();
-        row()
-            .w_full()
+        fit_row(s, "rp/t3k-filter", || row()
             .gap(6.0)
             .center_y()
             .child(segmented(
                 "rp-t3k/mode",
                 theme,
-                &["Search".to_string(), "Favourites".to_string()],
+                &[tr("common.search").to_string(), tr("common.favourites").to_string()],
                 Some(if s.rp_t3k_mode == 1 { 1 } else { 0 }),
                 26.0,
                 |s, idx| {
@@ -2549,7 +2551,7 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 let sort = s.rp_t3k_sort.clone();
                 s.rp_t3k_sig.clear();
                 s.proto.fetch_tone3000(&mut s.client, mode, &q, &sort, &cat);
-            }).help("Refresh Tone3000 results"))
+            }).help(tr("effects.refreshTone3000Results"))))
     } else {
         el()
     };
@@ -2557,26 +2559,25 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
     let t3k_footer = if active_tab == 2 {
         let cur_p = s.client.ext.t3k_page.max(1);
         let tot_p = s.client.ext.t3k_total_pages.max(1);
-        row()
-            .w_full()
+        fit_row(s, "rp/t3k-foot", || row()
             .pt(4.0)
             .center_y()
             .gap(8.0)
-            .child(text("Powered by Tone3000").font(theme.ui_font(9.5, 500.0)).color(theme.modal_text_muted()))
+            .child(text(tr("effects.poweredByTone3000")).font(theme.ui_font(9.5, 500.0)).color(theme.modal_text_muted()))
             .child(spacer())
-            .child(skinned_button("rp-t3k/prev-pg", theme, &s.assets, ButtonLook::Edged, Some("ui-chevron-left"), Some("Prev"), None, 24.0, 10.0, cur_p <= 1, |s| {
+            .child(skinned_button("rp-t3k/prev-pg", theme, &s.assets, ButtonLook::Edged, Some("ui-chevron-left"), Some(tr("common.prev")), None, 24.0, 10.0, cur_p <= 1, |s| {
                 if s.client.ext.t3k_page > 1 {
                     s.client.ext.t3k_page -= 1;
                     s.rp_t3k_sig.clear();
                 }
             }))
-            .child(text(format!("Page {cur_p} / {tot_p}")).font(theme.ui_font(10.5, 600.0)).color(theme.modal_text_secondary()))
-            .child(skinned_button("rp-t3k/next-pg", theme, &s.assets, ButtonLook::Edged, None, Some("Next"), None, 24.0, 10.0, cur_p >= tot_p, |s| {
+            .child(text(tr_args("common.page3", &[("page", &cur_p), ("total", &tot_p)])).font(theme.ui_font(10.5, 600.0)).color(theme.modal_text_secondary()))
+            .child(skinned_button("rp-t3k/next-pg", theme, &s.assets, ButtonLook::Edged, narrow_icon("ui-chevron-right"), Some(tr("common.next")), None, 24.0, 10.0, cur_p >= tot_p, |s| {
                 if s.client.ext.t3k_page < s.client.ext.t3k_total_pages {
                     s.client.ext.t3k_page += 1;
                     s.rp_t3k_sig.clear();
                 }
-            }))
+            })))
     } else {
         el()
     };
@@ -2620,15 +2621,15 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
             .gap(8.0)
             .center_y()
             .child(
-                text("Click a row to audition live · OK keeps selection, Cancel reverts")
+                text(tr("effects.clickARowToAudition"))
                     .font(theme.ui_font(10.0, 400.0))
                     .color(theme.modal_text_muted()),
             )
             .child(spacer())
-            .child(skinned_button("res-picker/cancel", theme, &s.assets, ButtonLook::Edged, None, Some("Cancel"), None, 26.0, 10.5, false, move |s| {
+            .child(skinned_button("res-picker/cancel", theme, &s.assets, ButtonLook::Edged, None, Some(tr("common.cancel")), None, 26.0, 10.5, false, move |s| {
                 revert_picker(s);
             }))
-            .child(skinned_button("res-picker/ok", theme, &s.assets, ButtonLook::Primary, Some("ui-check"), Some("OK"), None, 26.0, 10.5, false, |s| {
+            .child(skinned_button("res-picker/ok", theme, &s.assets, ButtonLook::Primary, Some("ui-check"), Some(tr("common.ok")), None, 26.0, 10.5, false, |s| {
                 s.resource_picker = None;
                 s.resource_picker_for_cab_match = false;
             }))
@@ -2638,8 +2639,8 @@ pub fn build_resource_picker_overlay(s: &AppState, theme: &Theme) -> El {
 
     let card = col()
         .key("res-picker/card")
-        .w(card_w)
-        .h((s.viewport[1] - 110.0).clamp(360.0, 580.0))
+        .w(s.fit_w(card_w))
+        .h(s.fit_h((s.viewport[1] - 110.0).clamp(360.0, 580.0)))
         .padding(16.0)
         .gap(10.0)
         .radius(12.0)
@@ -2752,16 +2753,16 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
                     .grow(1.0),
             )
             .child(
-                text(if is_user { "User" } else { "Factory" })
+                text(if is_user { tr("common.user") } else { tr("common.factory") })
                     .font(theme.ui_font(9.5, 600.0))
                     .color(theme.modal_text_muted()),
             );
         if is_user {
             r = r.child(skinned_button(&format!("ep/del/{}", ep.id), theme, &s.assets, ButtonLook::Tool, Some("ui-trash"), None, Some(20.0), 20.0, 10.0, false, move |s| {
                 s.ask_confirm(
-                    "Delete Effect Preset?",
-                    format!("Delete \"{ep_name_del}\"? This cannot be undone."),
-                    "Delete",
+                    tr("effects.deleteEffectPreset2"),
+                    tr_args("common.deleteThisCannotBeUndone", &[("riffTitle", &ep_name_del)]),
+                    tr("common.delete"),
                     crate::app_state::ConfirmAction::DeleteEffectPreset(et_del.clone(), epid_del.clone()),
                 );
             }));
@@ -2793,9 +2794,9 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
                 .fill(theme.input())
                 .border(1.0, theme.modal_border())
                 .child(
-                    text_input(&s.effect_preset_save_name, theme.ui_font(11.0, 400.0))
-                        .label("Save effect preset name")
-                        .placeholder("Save current as…", theme.modal_text_muted())
+                    text_input(&s.effect_preset_save_name, theme.ui_font(11.0, 400.0)).single_line()
+                        .label(tr("effects.saveEffectPresetName"))
+                        .placeholder(tr("presets.saveCurrentAs"), theme.modal_text_muted())
                         .color(theme.modal_text())
                         .grow(1.0)
                         .min_w(0.0)
@@ -2808,9 +2809,9 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
                                 if !name.is_empty() {
                                     if existing_user_names_sub.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
                                         s.ask_confirm(
-                                            "Overwrite Effect Preset?",
-                                            format!("Replace existing effect preset \"{name}\"?"),
-                                            "Overwrite",
+                                            tr("effects.overwriteEffectPreset"),
+                                            tr_args("effects.replaceExistingEffectPreset", &[("name", &name)]),
+                                            tr("effects.overwrite"),
                                             crate::app_state::ConfirmAction::OverwriteEffectPreset(
                                                 et_sub.clone(),
                                                 name,
@@ -2826,14 +2827,14 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
                         }),
                 ),
         )
-        .child(skinned_button("ep/save", theme, &s.assets, ButtonLook::Primary, None, Some("Save"), None, 26.0, 10.5, s.effect_preset_save_name.text.trim().is_empty(), move |s| {
+        .child(skinned_button("ep/save", theme, &s.assets, ButtonLook::Primary, None, Some(tr("common.save")), None, 26.0, 10.5, s.effect_preset_save_name.text.trim().is_empty(), move |s| {
             let name = s.effect_preset_save_name.text.trim().to_string();
             if !name.is_empty() {
                 if existing_user_names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
                     s.ask_confirm(
-                        "Overwrite Effect Preset?",
-                        format!("Replace existing effect preset \"{name}\"?"),
-                        "Overwrite",
+                        tr("effects.overwriteEffectPreset"),
+                        tr_args("effects.replaceExistingEffectPreset", &[("name", &name)]),
+                        tr("effects.overwrite"),
                         crate::app_state::ConfirmAction::OverwriteEffectPreset(
                             et_save.clone(),
                             name,
@@ -2849,8 +2850,8 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
 
     let card = col()
         .key("ep-menu/card")
-        .w(310.0)
-        .max_h(380.0)
+        .w(s.fit_w(310.0))
+        .max_h(s.fit_h(380.0))
         .padding(10.0)
         .gap(8.0)
         .radius(10.0)
@@ -2859,7 +2860,7 @@ pub fn build_effect_presets_overlay(s: &AppState, theme: &Theme) -> El {
         .shadow(10.0, 26.0, argb(0x88000000))
         .on_press(|_: &mut AppState| {})
         .child(
-            text("EFFECT PRESETS")
+            text(tr_upper("common.effectPresets"))
                 .font(theme.ui_font(9.5, 700.0).tracking(0.8))
                 .color(theme.modal_text_muted()),
         )
@@ -2997,8 +2998,8 @@ pub fn build_enum_menu_overlay(s: &AppState, theme: &Theme) -> El {
 
     let mut card = col()
         .key("enum-menu/card")
-        .w(if is_rich { 420.0 } else { 280.0 })
-        .max_h(if is_rich { 480.0 } else { 380.0 })
+        .w(s.fit_w(if is_rich { 420.0 } else { 280.0 }))
+        .max_h(s.fit_h(if is_rich { 480.0 } else { 380.0 }))
         .padding(12.0)
         .gap(8.0)
         .radius(10.0)
@@ -3028,9 +3029,9 @@ pub fn build_enum_menu_overlay(s: &AppState, theme: &Theme) -> El {
                 .border(1.0, theme.modal_border())
                 .child(icon_el(&s.assets, "ui-search", 12.0, theme.modal_text_muted()))
                 .child(
-                    text_input(&s.enum_picker_search, theme.ui_font(11.5, 400.0))
-                        .label("Search options")
-                        .placeholder("Search options…", theme.modal_text_muted())
+                    text_input(&s.enum_picker_search, theme.ui_font(11.5, 400.0)).single_line()
+                        .label(tr("effects.searchOptions"))
+                        .placeholder(tr("effects.searchOptions2"), theme.modal_text_muted())
                         .color(theme.modal_text())
                         .grow(1.0)
                         .min_w(0.0)
@@ -3039,8 +3040,8 @@ pub fn build_enum_menu_overlay(s: &AppState, theme: &Theme) -> El {
                 ),
         );
         if !groups.is_empty() {
-            let mut grp_row = row().w_full().gap(4.0).wrap();
-            grp_row = grp_row.child(skinned_button("enum/g/all", theme, &s.assets, if active_grp.is_empty() { ButtonLook::Active } else { ButtonLook::Edged }, None, Some("All"), None, 22.0, 9.5, false, |s| s.enum_picker_group.clear()));
+            let mut grp_row = row().w_full().gap(4.0).flex_wrap();
+            grp_row = grp_row.child(skinned_button("enum/g/all", theme, &s.assets, if active_grp.is_empty() { ButtonLook::Active } else { ButtonLook::Edged }, None, Some(tr("common.all")), None, 22.0, 9.5, false, |s| s.enum_picker_group.clear()));
             for g in groups {
                 let g_c = g.clone();
                 grp_row = grp_row.child(skinned_button(&format!("enum/g/{g}"), theme, &s.assets, if active_grp == g { ButtonLook::Active } else { ButtonLook::Edged }, None, Some(&g), None, 22.0, 9.5, false, move |s| s.enum_picker_group = g_c.clone()));
@@ -3085,30 +3086,30 @@ fn build_effect_dsp_drawer(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
         0.0
     };
 
-    const ALL_ITEMS: &[(&str, &str)] = &[
-        ("peak", "PEAK"),
-        ("rms", "RMS"),
-        ("headroom", "HEADROOM"),
-        ("momentary", "MOMENTARY"),
-        ("shortTerm", "SHORT-TERM"),
-        ("integrated", "INTEGRATED"),
-        ("cpu", "CPU"),
-        ("latency", "LATENCY"),
+    let all_items = [
+        ("peak", tr_upper("common.peak")),
+        ("rms", tr("common.rms")),
+        ("headroom", tr_upper("common.headroom")),
+        ("momentary", tr_upper("common.momentary")),
+        ("shortTerm", tr_upper("common.shortTerm")),
+        ("integrated", tr_upper("common.integrated")),
+        ("cpu", tr("effects.cpu")),
+        ("latency", tr_upper("common.latency")),
     ];
     let active_items: Vec<String> = s
         .client
         .ext
         .app_settings
-        .get("ui.dspStatus.items")
+        .get(app_config::UI_DSP_STATUS_ITEMS)
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
                 .filter_map(|x| x.as_str().map(str::to_string))
-                .filter(|id| ALL_ITEMS.iter().any(|(k, _)| k == id))
+                .filter(|id| all_items.iter().any(|(k, _)| k == id))
                 .collect::<Vec<_>>()
         })
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| ALL_ITEMS.iter().map(|(k, _)| (*k).to_string()).collect());
+        .unwrap_or_else(|| all_items.iter().map(|(k, _)| (*k).to_string()).collect());
 
     let value_for = |id: &str| -> String {
         match id {
@@ -3127,7 +3128,7 @@ fn build_effect_dsp_drawer(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
     let mut tiles = row().w_full().gap(6.0).px(2.0).center_y();
     let can_remove = active_items.len() > 1;
     for id in &active_items {
-        let lbl = ALL_ITEMS.iter().find(|(k, _)| *k == id.as_str()).map(|(_, l)| *l).unwrap_or(id.as_str());
+        let lbl = all_items.iter().find(|(k, _)| *k == id.as_str()).map(|(_, l)| *l).unwrap_or(id.as_str());
         let val = value_for(id);
         let id_rm = id.clone();
         let cur_list = active_items.clone();
@@ -3144,11 +3145,11 @@ fn build_effect_dsp_drawer(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
                     .radius(3.0)
                     .hover_fill(set_alpha(theme.text(), 0.1))
                     .cursor(Cursor::Pointer)
-                    .help("Hide metric")
+                    .help(tr("common.hideMetric"))
                     .on_press(move |s: &mut AppState| {
                         let next: Vec<String> = cur_list.iter().filter(|x| *x != &id_rm).cloned().collect();
                         if !next.is_empty() {
-                            s.proto.set_app_setting(&mut s.client, "ui.dspStatus.items", json!(next));
+                            s.proto.set_app_setting(&mut s.client, app_config::UI_DSP_STATUS_ITEMS, json!(next));
                         }
                     })
                     .child(icon_el(&s.assets, "ui-close", 7.0, theme.text_muted())),
@@ -3168,7 +3169,7 @@ fn build_effect_dsp_drawer(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
         );
     }
 
-    let missing: Vec<(&str, &str)> = ALL_ITEMS
+    let missing: Vec<(&str, &str)> = all_items
         .iter()
         .copied()
         .filter(|(k, _)| !active_items.iter().any(|a| a == k))
@@ -3190,7 +3191,7 @@ fn build_effect_dsp_drawer(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
                     if !next.contains(k) {
                         next.push(k.clone());
                     }
-                    s.proto.set_app_setting(&mut s.client, "ui.dspStatus.items", json!(next));
+                    s.proto.set_app_setting(&mut s.client, app_config::UI_DSP_STATUS_ITEMS, json!(next));
                 }
             },
         ));
@@ -3206,7 +3207,7 @@ fn set_layout_preference_rule(
     preset_id: &str,
     keyword: &str,
 ) {
-    let mut rules = parse_preference_rules(s.client.ext.app_settings.get("ui.effectLayoutPreferences"));
+    let mut rules = parse_preference_rules(s.client.ext.app_settings.get(app_config::UI_EFFECT_LAYOUT_PREFERENCES));
     rules.retain(|r| {
         if !r.lookup_key.eq_ignore_ascii_case(lookup_key) || r.scope != scope {
             return true;
@@ -3234,7 +3235,7 @@ fn set_layout_preference_rule(
     let arr: Vec<serde_json::Value> = rules.iter().map(|r| r.to_json()).collect();
     s.proto.set_app_setting(
         &mut s.client,
-        "ui.effectLayoutPreferences",
+        app_config::UI_EFFECT_LAYOUT_PREFERENCES,
         serde_json::Value::Array(arr),
     );
 }
@@ -3252,7 +3253,7 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
     let info = s.client.find_effect_type(&node.node_type);
     let disp_name = s.client.node_display_name(node);
     let available = available_layouts_for_node(&s.client.ext.layout_library, node);
-    let rules = parse_preference_rules(s.client.ext.app_settings.get("ui.effectLayoutPreferences"));
+    let rules = parse_preference_rules(s.client.ext.app_settings.get(app_config::UI_EFFECT_LAYOUT_PREFERENCES));
     let active = resolve_layout_for_node(
         &s.client.ext.layout_library,
         &rules,
@@ -3310,8 +3311,8 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
             .child(
                 col()
                     .grow(1.0)
-                    .child(text("Standard Controls").font(theme.ui_font(12.0, 600.0)).color(if is_std { theme.accent() } else { theme.modal_text() }))
-                    .child(text("Default auto-generated parameter groups").font(theme.ui_font(10.0, 400.0)).color(theme.modal_text_muted())),
+                    .child(text(tr("common.standardControls")).font(theme.ui_font(12.0, 600.0)).color(if is_std { theme.accent() } else { theme.modal_text() }))
+                    .child(text(tr("effects.defaultAutoGeneratedParameterGroups")).font(theme.ui_font(10.0, 400.0)).color(theme.modal_text_muted())),
             )
             .child(if is_std { icon_el(&s.assets, "ui-check", 12.0, theme.accent()) } else { el().size(12.0, 12.0) }),
     );
@@ -3362,7 +3363,7 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
                                 "{}×{}{}",
                                 entry.layout.width as i32,
                                 entry.layout.height as i32,
-                                if entry.is_factory { " · Factory" } else { "" }
+                                if entry.is_factory { tr("common.factory3") } else { "" }
                             ))
                             .font(theme.ui_font(10.0, 400.0))
                             .color(theme.modal_text_muted()),
@@ -3374,8 +3375,8 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
 
     let mut card = col()
         .key("lp/card")
-        .w(400.0)
-        .max_h(440.0)
+        .w(s.fit_w(400.0))
+        .max_h(s.fit_h(440.0))
         .padding(14.0)
         .gap(10.0)
         .radius(12.0)
@@ -3387,7 +3388,7 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(text("Effect Layout").font(theme.title_font(14.0)).color(theme.modal_text()))
+                .child(text(tr("common.effectLayout")).font(theme.title_font(14.0)).color(theme.modal_text()))
                 .child(spacer())
                 .child(skinned_button("lp/close", theme, &s.assets, ButtonLook::Tool, Some("ui-close"), None, Some(24.0), 24.0, 12.0, false, |s| s.layout_picker_open = false)),
         )
@@ -3396,10 +3397,11 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 .w_full()
                 .center_y()
                 .gap(6.0)
-                .child(text("APPLY TO").font(theme.ui_font(9.0, 700.0).tracking(0.7)).color(theme.modal_text_muted()))
-                .child(scope_chip("effectType", "All of this effect"))
-                .child(scope_chip("preset", "This preset"))
-                .child(scope_chip("keyword", "Keyword")),
+                .flex_wrap()
+                .child(text(tr("effects.applyTo")).font(theme.ui_font(9.0, 700.0).tracking(0.7)).color(theme.modal_text_muted()))
+                .child(scope_chip("effectType", tr("effects.allOfThisEffect")))
+                .child(scope_chip("preset", tr("effects.thisPreset")))
+                .child(scope_chip("keyword", tr("effects.keyword"))),
         );
 
     if s.layout_picker_scope == "keyword" {
@@ -3419,9 +3421,9 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 .fill(theme.input())
                 .border(1.0, theme.modal_border())
                 .child(
-                    text_input(&s.layout_picker_keyword, theme.ui_font(11.5, 400.0))
-                        .label("Match keyword")
-                        .placeholder("Match model/node name keyword…", theme.modal_text_muted())
+                    text_input(&s.layout_picker_keyword, theme.ui_font(11.5, 400.0)).single_line()
+                        .label(tr("effects.matchKeyword"))
+                        .placeholder(tr("effects.matchModelNodeNameKeyword"), theme.modal_text_muted())
                         .color(theme.modal_text())
                         .grow(1.0)
                         .min_w(0.0)
@@ -3429,7 +3431,7 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
                 ),
         );
         if !sugg_tokens.is_empty() {
-            let mut srow = row().w_full().gap(4.0).wrap();
+            let mut srow = row().w_full().gap(4.0).flex_wrap();
             for tok in sugg_tokens {
                 let tc = tok.clone();
                 srow = srow.child(skinned_button(&format!("lp/kw/{tok}"), theme, &s.assets, ButtonLook::Tool, None, Some(&tok), None, 20.0, 9.0, false, move |s| {
@@ -3445,7 +3447,7 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
     let matching_rules: Vec<_> = rules.iter().filter(|r| r.lookup_key == lookup_key).collect();
     if !matching_rules.is_empty() {
         let mut rcol = col().w_full().gap(3.0).pt(4.0).child(
-            text(format!("ACTIVE RULES ({})", matching_rules.len()))
+            text(tr_args("effects.activeRules", &[("count", &matching_rules.len())]))
                 .font(theme.ui_font(8.5, 700.0).tracking(0.8))
                 .color(theme.modal_text_muted()),
         );
@@ -3455,9 +3457,9 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
             let rkw = r.keyword.clone();
             let rpid = r.preset_id.clone();
             let desc = match r.scope.as_str() {
-                "preset" => format!("Preset → {}", r.layout_id),
-                "keyword" => format!("Keyword '{}' → {}", r.keyword, r.layout_id),
-                _ => format!("Default → {}", r.layout_id),
+                "preset" => tr_args("effects.preset", &[("layoutId", &r.layout_id)]),
+                "keyword" => tr_args("effects.keyword2", &[("keyword", &r.keyword), ("layoutId", &r.layout_id)]),
+                _ => tr_args("effects.default", &[("layoutId", &r.layout_id)]),
             };
             rcol = rcol.child(
                 row()
@@ -3471,10 +3473,10 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
                     .fill(theme.modal_bg_raised())
                     .child(text(desc).font(theme.ui_font(10.0, 500.0)).color(theme.modal_text_secondary()).grow(1.0).truncate())
                     .child(skinned_button(&format!("lp/rule-rm/{ri}"), theme, &s.assets, ButtonLook::Tool, Some("ui-close"), None, Some(18.0), 18.0, 9.0, false, move |s| {
-                        let mut cur = parse_preference_rules(s.client.ext.app_settings.get("ui.effectLayoutPreferences"));
+                        let mut cur = parse_preference_rules(s.client.ext.app_settings.get(app_config::UI_EFFECT_LAYOUT_PREFERENCES));
                         cur.retain(|x| !(x.lookup_key == rk && x.scope == rsc && x.keyword == rkw && x.preset_id == rpid));
                         let arr: Vec<serde_json::Value> = cur.iter().map(|x| x.to_json()).collect();
-                        s.proto.set_app_setting(&mut s.client, "ui.effectLayoutPreferences", json!(arr));
+                        s.proto.set_app_setting(&mut s.client, app_config::UI_EFFECT_LAYOUT_PREFERENCES, json!(arr));
                     })),
             );
         }
@@ -3483,17 +3485,17 @@ pub fn build_layout_picker_overlay(s: &AppState, theme: &Theme) -> El {
     if s.client.ext.feature_enabled("effectLayouts") {
         let et_des = node.node_type.clone();
         let bid_des = node.config.get("blendId").cloned().unwrap_or_default();
-        let nm_des = format!("{} Custom", s.client.node_display_name(node));
+        let nm_des = tr_args("effects.custom", &[("node", &s.client.node_display_name(node))]);
         card = card.child(
             row()
                 .w_full()
                 .pt(6.0)
                 .gap(6.0)
-                .child(skinned_button("lp/design", theme, &s.assets, ButtonLook::Primary, Some("ui-edit"), Some("Open Layout Designer…"), None, 26.0, 10.5, false, move |s| {
+                .child(skinned_button("lp/design", theme, &s.assets, ButtonLook::Primary, Some("ui-edit"), Some(tr("effects.openLayoutDesigner")), None, 26.0, 10.5, false, move |s| {
                     s.layout_picker_open = false;
                     crate::ui::designers::open_layout_designer_for(s, &et_des, &bid_des, "", &nm_des);
                 }))
-                .child(skinned_button("lp/import", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some("Import…"), None, 26.0, 10.5, false, |s| {
+                .child(skinned_button("lp/import", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some(tr("common.import")), None, 26.0, 10.5, false, |s| {
                     s.proto.import_effect_layout("import-layout");
                 })),
         );

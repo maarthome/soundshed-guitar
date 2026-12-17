@@ -52,7 +52,7 @@
 #include "uiclient/FxLibrary.h"
 #include "uiclient/FxMarks.h"
 #include "uiclient/InputLevelling.h"
-#include "uiclient/InputMode.h"
+#include "controller/InputModePresentation.h"
 #include "uiclient/LibraryManager.h"
 #include "uiclient/Instruments.h"
 #include "uiclient/LayoutMode.h"
@@ -1496,12 +1496,12 @@ void TestFeatureFlagsAndFxMarks()
     Expect(!IsFeatureEnabled(state, Feature::ToneSharing) && IsFeatureEnabled(state, Feature::PickupMatch),
            "set, it reads as set");
 
-    state.appSettings[kLegacyAdvancedOptionsSetting] = true;
+    state.appSettings[settings::kUiAdvancedOptionsEnabled] = true;
     Expect(IsFeatureEnabled(state, Feature::CompositeEffects) && !IsFeatureEnabled(state, Feature::ToneBuilder),
            "unset, a feature from the old advanced options reads as that switch, and a newer one as its default");
     state.appSettings["features.compositeEffects.enabled"] = false;
     Expect(!IsFeatureEnabled(state, Feature::CompositeEffects), "its own setting wins over the old switch");
-    state.appSettings.erase(kLegacyAdvancedOptionsSetting);
+    state.appSettings.erase(settings::kUiAdvancedOptionsEnabled);
 
     Expect(FxItemKey("amp_nam") == "amp_nam||", "a plain effect's key, as fxItemKey makes it");
     state.uiSettings["fxFavorites"] = nlohmann::json::array({"a||", 3, "a||", "", "b||"});
@@ -2701,9 +2701,9 @@ void TestLibraryManager()
     };
     state.resources["nam"][3].fileMissing = true;
 
-    Expect(lm::Origin(*lm::AllItems(state)[0].resource) == "Tone3000" &&
-               lm::Origin(state.resources["nam"][2]) == "Built-in" &&
-               lm::Origin(state.resources["nam"][3]) == "Local" && lm::Origin(state.resources["ir"][0]) == "Imported",
+    Expect(lm::Origin(*lm::AllItems(state)[0].resource) == "tone3000" &&
+               lm::Origin(state.resources["nam"][2]) == "built-in" &&
+               lm::Origin(state.resources["nam"][3]) == "local" && lm::Origin(state.resources["ir"][0]) == "imported",
            "an entry's origin is its provider, else its file's place");
 
     const auto all = lm::AllItems(state);
@@ -2752,7 +2752,7 @@ void TestLibraryManager()
 
 void TestInputModeChoices()
 {
-    using namespace guitarfx::uiclient::input_mode;
+    using namespace guitarfx::input_mode;
     InputCapabilities caps;
     caps.known = true;
     Expect(Listed(caps).size() == 5 && !UnavailableReason(Mode::DualMono, caps),

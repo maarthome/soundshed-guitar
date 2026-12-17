@@ -5,21 +5,23 @@ import { openTagsPopover } from "./tonesPanel/models/popovers.js";
 import { renderChips } from "./tonesPanel/models/view.js";
 import type { RiffEntry } from "./types.js";
 import { escapeHtml } from "./utils.js";
+import { uiIcon } from "./uiIcon.js";
+import { tr, trHtml } from "./i18n.js";
 
 export type RiffFilterMode = "all" | "favorites" | "unused";
 
 const ICON_STAR_OUTLINE =
-  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/></svg>";
+  uiIcon("ui-star", { size: 14 });
 const ICON_STAR_FILLED =
-  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/></svg>";
+  uiIcon("ui-star-filled", { size: 14, strokeWidth: 2 });
 const ICON_CHECK_CIRCLE =
-  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><polyline points=\"9 12 11 14 15 10\"/></svg>";
+  uiIcon("ui-check-circle", { size: 14 });
 const ICON_LOOP =
-  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18.5 12a6.5 6.5 0 1 1-2-4.7\"/><path d=\"M17 3.5v4h-4\"/></svg>";
+  uiIcon("ui-loop", { size: 14 });
 const ICON_EDIT =
-  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z\"/></svg>";
+  uiIcon("ui-edit", { size: 14 });
 const ICON_TRASH =
-  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"3 6 5 6 21 6\"/><path d=\"M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6\"/><path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2\"/></svg>";
+  uiIcon("ui-trash", { size: 14 });
 
 export function formatRiffDuration(seconds: number): string {
   if (!isFinite(seconds) || seconds <= 0) {
@@ -132,20 +134,20 @@ export function renderRiffCard(
   const playing = Boolean(take?.id) && take.id === activePreviewTakeId;
   const safeRiffId = escapeHtml(riff.id);
   const safeTakeId = escapeHtml(take?.id ?? "");
-  const barsLabel = take ? `${take.bars} ${take.bars === 1 ? "bar" : "bars"}` : "";
-  const bpmLabel = take ? `${Math.round(take.tempoBpm)} BPM` : "";
+  const barsLabel = take ? tr("looper.bars", { count: take.bars }) : "";
+  const bpmLabel = take ? tr("common.bpm", { tempo: Math.round(take.tempoBpm) }) : "";
   const meterLabel = take ? `${take.timeSigNum}/${take.timeSigDen}` : "";
   const durLabel = take ? formatRiffDuration(take.durationSec) : "";
   const metrics = take
     ? `<span class="riff-metric">${barsLabel}</span><span class="riff-metric-sep">·</span><span class="riff-metric">${bpmLabel}</span><span class="riff-metric-sep">·</span><span class="riff-metric">${meterLabel}</span><span class="riff-metric-sep">·</span><span class="riff-metric">${durLabel}</span>`
-    : "<span class=\"riff-metric\">No takes</span>";
+    : "<span class=\"riff-metric\">" + trHtml("riffs.noTakes") + "</span>";
 
   const badges: string[] = [];
   if (riff.takes.length > 1) {
-    badges.push(`<span class="riff-badge">${riff.takes.length} takes</span>`);
+    badges.push(`<span class="riff-badge">${trHtml("riffs.takes", { count: riff.takes.length })}</span>`);
   }
   if (riff.used) {
-    const usedLabel = riff.usedSongTitle ? `Used · ${escapeHtml(riff.usedSongTitle)}` : "Used";
+    const usedLabel = riff.usedSongTitle ? tr("riffs.used", { usedSongTitle: escapeHtml(riff.usedSongTitle) }) : tr("common.used");
     badges.push(`<span class="riff-badge riff-badge-used">${usedLabel}</span>`);
   }
   if (take?.presetName) {
@@ -156,7 +158,7 @@ export function renderRiffCard(
     const label = raw.trim();
     const active = activeTagKeys.has(label.toLowerCase());
     const safe = escapeHtml(label);
-    const tip = active ? `Remove "${label}" tag filter` : `Filter by "${label}"`;
+    const tip = active ? tr("riffs.removeTagFilter", { label }) : tr("common.filterBy", { tag: label });
     return (
       `<button type="button" class="riff-tag-chip${isCategory ? " riff-cat-chip" : ""}${active ? " is-active" : ""}"` +
       ` data-riff-tag="${safe}" title="${escapeHtml(tip)}" aria-pressed="${active ? "true" : "false"}">${safe}</button>`
@@ -174,10 +176,10 @@ export function renderRiffCard(
     : "";
 
   const favLabel = riff.favorite
-    ? "Remove from favourites (also removes from Demo Audio selector)"
-    : "Add to favourites (also makes it available in the Demo Audio selector)";
-  const usedTip = riff.used ? "Mark as unused" : "Mark as used";
-  const playTip = playing ? "Stop preview" : "Preview";
+    ? trHtml("riffs.removeFromFavouritesAlsoRemoves")
+    : trHtml("riffs.addToFavouritesAlsoMakes");
+  const usedTip = riff.used ? trHtml("riffs.markAsUnused") : trHtml("common.markAsUsed");
+  const playTip = playing ? trHtml("common.stopPreview") : trHtml("common.preview");
   const playBtn =
     `<button type="button" class="riff-play-btn riff-preview-btn${playing ? " is-playing" : ""}"` +
     ` data-take-id="${safeTakeId}"${take ? "" : " disabled"}` +
@@ -191,15 +193,15 @@ export function renderRiffCard(
     ` data-riff-id="${safeRiffId}" data-used="${riff.used ? "true" : "false"}"` +
     ` title="${usedTip}" aria-label="${usedTip}">${ICON_CHECK_CIRCLE}</button>`;
   const loopBtn = looperOn
-    ? `<button type="button" class="riff-action-btn riff-looper-btn" data-take-id="${safeTakeId}"${take ? "" : " disabled"} title="Add to Looper" aria-label="Add to Looper">${ICON_LOOP}</button>`
+    ? `<button type="button" class="riff-action-btn riff-looper-btn" data-take-id="${safeTakeId}"${take ? "" : " disabled"} title="${trHtml("riffs.addToLooper")}" aria-label="${trHtml("riffs.addToLooper")}">${ICON_LOOP}</button>`
     : "";
   const editBtn =
     `<button type="button" class="riff-action-btn riff-edit-btn"` +
     ` data-riff-id="${safeRiffId}" data-take-id="${safeTakeId}"` +
-    ` title="Edit riff" aria-label="Edit riff">${ICON_EDIT}</button>`;
+    ` title="${trHtml("riffs.editRiff")}" aria-label="${trHtml("riffs.editRiff")}">${ICON_EDIT}</button>`;
   const deleteBtn =
     `<button type="button" class="riff-action-btn riff-delete-btn"` +
-    ` data-riff-id="${safeRiffId}" title="Delete riff" aria-label="Delete riff">${ICON_TRASH}</button>`;
+    ` data-riff-id="${safeRiffId}" title="${trHtml("common.deleteRiff")}" aria-label="${trHtml("common.deleteRiff")}">${ICON_TRASH}</button>`;
 
   return (
     `<div class="riff-card${playing ? " is-playing" : ""}">` +
@@ -260,17 +262,17 @@ export function renderRiffLibraryListDom(options: {
     if (allRiffs.length === 0) {
       countEl.textContent = "";
     } else if (isFiltered) {
-      countEl.textContent = `${filtered.length} of ${allRiffs.length}`;
+      countEl.textContent = tr("common.of", { count: filtered.length, total: allRiffs.length });
     } else {
-      countEl.textContent = `${allRiffs.length} ${allRiffs.length === 1 ? "riff" : "riffs"}`;
+      countEl.textContent = tr("riffs.count", { count: allRiffs.length });
     }
   }
 
   if (!allRiffs.length) {
     list.innerHTML =
       "<div class=\"riff-empty-state\">" +
-      "<div class=\"riff-empty-title\">No riffs yet</div>" +
-      "<div class=\"riff-empty-hint\">Click New Riff to record, or import / drop a WAV, AIFF, or MP3 file.</div>" +
+      "<div class=\"riff-empty-title\">" + trHtml("riffs.noRiffsYet") + "</div>" +
+      "<div class=\"riff-empty-hint\">" + trHtml("riffs.clickNewRiffToRecord") + "</div>" +
       "</div>";
     return;
   }
@@ -278,8 +280,8 @@ export function renderRiffLibraryListDom(options: {
   if (!filtered.length) {
     list.innerHTML =
       "<div class=\"riff-empty-state\">" +
-      "<div class=\"riff-empty-title\">No matching riffs</div>" +
-      "<div class=\"riff-empty-hint\">Try clearing your search, tags, or switching the filter.</div>" +
+      "<div class=\"riff-empty-title\">" + trHtml("riffs.noMatchingRiffs") + "</div>" +
+      "<div class=\"riff-empty-hint\">" + trHtml("riffs.tryClearingYourSearchTags") + "</div>" +
       "</div>";
     return;
   }

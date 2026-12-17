@@ -2,6 +2,8 @@
 // (Tone3000.h's listing fields, creators and paths; TonesBrowse.h's Discover and tone page model),
 // as the web UI's tone3000Api.ts, tone3000DiscoverModel.ts and tone3000TonePageModel.ts.
 
+#include "config/AppConfig.generated.h"
+#include "i18n/Strings.h"
 #include "uiclient/Tone3000.h"
 #include "uiclient/ToneSharing.h"
 #include "uiclient/TonesBrowse.h"
@@ -77,12 +79,6 @@ std::string StripAt(std::string name)
     name = Trim(name);
     name.erase(0, name.find_first_not_of('@'));
     return Trim(name);
-}
-
-/// "1,234 models", "1 model".
-std::string Plural(std::int64_t count, const std::string& noun)
-{
-    return tone3000::FormatCount(count) + " " + noun + (count == 1 ? "" : "s");
 }
 
 std::string FormatOf(const tone3000::Tone& tone)
@@ -249,15 +245,15 @@ bool IsTone3000IrTone(const tone3000::Tone& tone)
 std::string DescribeTone3000Gear(const std::string& gear)
 {
     static const std::array<std::pair<const char*, const char*>, 9> kLabels{{
-        {"amp", "Amp"},
-        {"amp-cab", "Full rig"},
-        {"full-rig", "Full rig"},
-        {"pedal", "Pedal"},
-        {"outboard", "Preamp"},
-        {"cab", "Cab IR"},
-        {"space", "Room IR"},
-        {"ir", "IR"},
-        {"experimental", "Experimental"},
+        {"amp", Tr("common.amp")},
+        {"amp-cab", Tr("common.fullRig")},
+        {"full-rig", Tr("common.fullRig")},
+        {"pedal", Tr("common.pedal")},
+        {"outboard", Tr("tone3000.preamp")},
+        {"cab", Tr("common.cabIr")},
+        {"space", Tr("tone3000.roomIr")},
+        {"ir", Tr("common.ir")},
+        {"experimental", Tr("tone3000.experimental")},
     }};
     const auto key = Lower(gear);
 
@@ -271,7 +267,7 @@ std::string DescribeTone3000Gear(const std::string& gear)
 
     if (key.empty())
     {
-        return "Tone";
+        return Tr("common.tone");
     }
 
     auto label = key;
@@ -285,10 +281,10 @@ std::string DescribeTone3000Contents(const tone3000::Tone& tone)
 
     if (IsTone3000IrTone(tone))
     {
-        return Plural(tone.irsCount > 0 ? tone.irsCount : models, "IR");
+        return Tr("tone3000.irs", {{"count", tone3000::FormatCount(tone.irsCount > 0 ? tone.irsCount : models)}});
     }
 
-    auto text = Plural(models, "model");
+    auto text = Tr("library.modelCount", {{"count", tone3000::FormatCount(models)}});
 
     if (tone.a2ModelsCount > 0)
     {
@@ -336,19 +332,21 @@ std::string Tone3000BackLabel(const tone3000::Tone* previous, Tone3000Mode mode,
     if (previous)
     {
         const auto title = Trim(previous->title);
-        return "Back to " + (title.empty() ? std::string("the last tone") : title);
+        return Tr("common.backTo",
+                  {{"cleanCurrent", (title.empty() ? std::string(Tr("tone3000.theLastTone")) : title)}});
     }
 
     switch (mode)
     {
     case Tone3000Mode::Discover:
-        return "Back to Discover";
+        return Tr("tone3000.backToDiscover");
     case Tone3000Mode::Audio:
-        return "Back to audio matches";
+        return Tr("tone3000.backToAudioMatches");
     case Tone3000Mode::Favourites:
-        return "Back to favourites";
+        return Tr("tone3000.backToFavourites");
     default:
-        return creatorLabel.empty() ? std::string("Back to results") : "Back to " + creatorLabel;
+        return creatorLabel.empty() ? std::string(Tr("tone3000.backToResults"))
+                                    : Tr("common.backTo", {{"cleanCurrent", creatorLabel}});
     }
 }
 
@@ -497,7 +495,7 @@ std::string DescribeTone3000Licence(const std::string& licence)
 
     if (id == "t3k")
     {
-        return "Tone3000 licence";
+        return Tr("tone3000.tone3000Licence");
     }
 
     if (id == "cc0")
@@ -507,7 +505,7 @@ std::string DescribeTone3000Licence(const std::string& licence)
 
     if (id.rfind("cc-", 0) == 0)
     {
-        return "CC " + Upper(id.substr(3));
+        return Tr("tone3000.cc", {{"slice", Upper(id.substr(3))}});
     }
 
     return Upper(id);
@@ -515,22 +513,13 @@ std::string DescribeTone3000Licence(const std::string& licence)
 
 std::string Tone3000LicenceUrl(const std::string& licence)
 {
-    static const std::array<std::pair<const char*, const char*>, 7> kCreativeCommons{{
-        {"cc0", "https://creativecommons.org/publicdomain/zero/1.0/"},
-        {"cc-by", "https://creativecommons.org/licenses/by/4.0/"},
-        {"cc-by-sa", "https://creativecommons.org/licenses/by-sa/4.0/"},
-        {"cc-by-nd", "https://creativecommons.org/licenses/by-nd/4.0/"},
-        {"cc-by-nc", "https://creativecommons.org/licenses/by-nc/4.0/"},
-        {"cc-by-nc-sa", "https://creativecommons.org/licenses/by-nc-sa/4.0/"},
-        {"cc-by-nc-nd", "https://creativecommons.org/licenses/by-nc-nd/4.0/"},
-    }};
     const auto id = NormaliseTone3000Licence(licence);
 
-    for (const auto& [key, url] : kCreativeCommons)
+    for (const auto& known : licences::kCreativeCommons)
     {
-        if (id == key)
+        if (id == known.id)
         {
-            return url;
+            return known.url;
         }
     }
 
@@ -570,8 +559,10 @@ std::string DescribeTone3000Published(const tone3000::Tone& tone)
         return {};
     }
 
-    static const std::array<const char*, 12> kMonths{"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static const std::array<const char*, 12> kMonths{Tr("tone3000.jan"), Tr("tone3000.feb"), Tr("tone3000.mar"),
+                                                     Tr("tone3000.apr"), Tr("tone3000.may"), Tr("tone3000.jun"),
+                                                     Tr("tone3000.jul"), Tr("tone3000.aug"), Tr("tone3000.sep"),
+                                                     Tr("tone3000.oct"), Tr("tone3000.nov"), Tr("tone3000.dec")};
     return std::to_string(day) + " " + kMonths[static_cast<std::size_t>(month - 1)] + " " + std::to_string(year);
 }
 

@@ -1695,6 +1695,14 @@ void PluginProcessorAdapter::setEditorSwitchHandler(EditorSwitchHandler handler)
     mEditorSwitchHandler = std::move(handler);
 }
 
+void PluginProcessorAdapter::editorChoiceChanged()
+{
+    if (mEditorSwitchHandler)
+    {
+        mEditorSwitchHandler();
+    }
+}
+
 void PluginProcessorAdapter::NotifyStateChanged()
 {
     updateHostDisplay(juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged(true));
@@ -1830,14 +1838,14 @@ void PluginProcessorAdapter::handleWebMessage(const juce::String& message)
 {
     // Handle openUrl locally — open in the system default browser.
     const auto parsed = juce::JSON::parse(message);
-    bool editorChoiceChanged = false;
+    bool choseEditor = false;
 
     if (auto* obj = parsed.getDynamicObject(); obj != nullptr)
     {
         // Stored by the controller like any setting (below); the window, if it is ours, then
         // swaps the editor.
         const auto settingKey = obj->getProperty("key").toString();
-        editorChoiceChanged =
+        choseEditor =
             obj->getProperty("type").toString() == "setSetting" &&
             (settingKey == guitarfx::kNativeEditorSettingKey || settingKey == guitarfx::kRuneNativeEditorSettingKey);
 
@@ -1931,9 +1939,9 @@ void PluginProcessorAdapter::handleWebMessage(const juce::String& message)
 
     mController.HandleUIMessage(message.toStdString());
 
-    if (editorChoiceChanged && mEditorSwitchHandler)
+    if (choseEditor)
     {
-        mEditorSwitchHandler();
+        editorChoiceChanged();
     }
 }
 

@@ -14,6 +14,7 @@ import { filmstripBackground, filmstripFrame, filmstripFrameCount, knobFaceAngle
 import { effectiveTaper, taperPositionToValue, valueToTaperPosition, type ParamTaper } from "./paramTaper.js";
 import { clampValue, countStepDecimals, deriveRangeStep } from "./utils.js";
 import { isWheelAdjustEnabled } from "./wheelAdjust.js";
+import { tr } from "./i18n.js";
 import { isOnScreenKeyboardEnabled } from "./onScreenKeyboard.js";
 import { logUiDiagnostic, onTapOrClick } from "./touchTap.js";
 
@@ -442,7 +443,7 @@ export class GenericKnob {
     this.knobElement.style.setProperty("--knob-pct", pct.toString());
     const indicator = this.knobElement.querySelector(".knob-indicator") as HTMLElement | null;
     if (indicator) {
-      indicator.style.transform = `translateX(-50%) rotate(${rotation}deg)`;
+      indicator.style.transform = tr("app.translatex50RotateDeg", { rotation });
     }
     const customFace = this.knobElement.querySelector(".custom-knob-face") as HTMLElement | null;
     if (customFace) {

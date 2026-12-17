@@ -1,13 +1,15 @@
 #![allow(dead_code)]
 
+use crate::i18n::{tr, tr_args};
+use crate::app_config;
 use crate::model::*;
 use crate::model_ext::*;
 use crate::protocol::ProtocolClient;
 use serde_json::{Value, json};
 
-pub const TONE_SHARING_API: &str = "https://api-guitar.soundshed.com/v1";
-pub const TONE3000_API: &str = "https://api-guitar.soundshed.com/v1/resourcesearch";
-pub const TONE3000_OFFICIAL_API: &str = "https://www.tone3000.com/api/v1";
+pub const TONE_SHARING_API: &str = app_config::LINK_SOUNDSHED_API;
+pub const TONE3000_API: &str = app_config::LINK_SOUNDSHED_TONE3000_PROXY;
+pub const TONE3000_OFFICIAL_API: &str = app_config::LINK_TONE3000_API;
 pub const SCALE_GUIDE_PREVIEW_ID: &str = "scale-guide";
 
 /// Standard base64 (with padding), for file bytes the engine takes as a message's `data`.
@@ -65,7 +67,7 @@ fn parse_waveform_f32(v: &Value) -> Vec<f32> {
 
 fn parse_folder_node(f: &Value, parent_id: &str) -> Option<PresetFolder> {
     let id = f.get("id").and_then(|x| x.as_str())?.to_string();
-    let name = f.get("name").and_then(|x| x.as_str()).unwrap_or("Folder").to_string();
+    let name = f.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.folder")).to_string();
     let pid = f
         .get("parentId")
         .and_then(|x| x.as_str())
@@ -125,6 +127,11 @@ pub fn apply_extended_state(m: &Value, state: &mut ClientState) {
         if let Some(b) = env.get("nativeEditor").and_then(|x| x.as_bool()) { e.native_editor = b; }
         if let Some(b) = env.get("nativeEditorOnly").and_then(|x| x.as_bool()) { e.native_editor_only = b; }
         if let Some(b) = env.get("runeNativeEditor").and_then(|x| x.as_bool()) { e.rune_native_editor = b; }
+        if let Some(code) = env.get("language").and_then(|x| x.as_str()) { crate::i18n::set_language(code); }
+        if let Some(languages) = env.get("languages").and_then(|x| x.as_array()) {
+            let text = |l: &Value, part: &str| l[part].as_str().unwrap_or_default().to_string();
+            e.languages = languages.iter().map(|l| (text(l, "code"), text(l, "name"))).collect();
+        }
         if let Some(s) = env.get("version").and_then(|x| x.as_str()) {
             e.version = s.to_string();
             state.ext.app_info.version = s.to_string();
@@ -142,19 +149,19 @@ pub fn apply_extended_state(m: &Value, state: &mut ClientState) {
         for (k, v) in settings {
             state.ext.app_settings.insert(k.clone(), v.clone());
         }
-        if let Some(favs) = settings.get("resources.favorites").and_then(|v| v.as_array()) {
+        if let Some(favs) = settings.get(app_config::RESOURCES_FAVORITES).and_then(|v| v.as_array()) {
             state.ext.resource_favorites = favs
                 .iter()
                 .filter_map(|x| x.as_str().map(String::from))
                 .collect();
         }
-        if let Some(pfavs) = settings.get("plugins.hostFavorites").and_then(|v| v.as_array()) {
+        if let Some(pfavs) = settings.get(app_config::PLUGINS_HOST_FAVORITES).and_then(|v| v.as_array()) {
             state.ext.hosted_plugin_favorites = pfavs
                 .iter()
                 .filter_map(|x| x.as_str().map(String::from))
                 .collect();
         }
-        if let Some(roots) = settings.get("resources.folderBrowser.roots").and_then(|v| v.as_array()) {
+        if let Some(roots) = settings.get(app_config::RESOURCES_FOLDER_BROWSER_ROOTS).and_then(|v| v.as_array()) {
             let mut parsed_roots = Vec::new();
             let mut paths = Vec::new();
             for (idx, x) in roots.iter().enumerate() {
@@ -204,18 +211,17 @@ pub fn apply_extended_state(m: &Value, state: &mut ClientState) {
             state.ext.folder_roots = parsed_roots;
             state.ext.watch_folders = paths;
         }
-        if let Some(sel) = settings.get("demoAudio.selectedId").and_then(|v| v.as_str()) {
+        if let Some(sel) = settings.get(app_config::DEMO_AUDIO_SELECTED_ID).and_then(|v| v.as_str()) {
             if !sel.trim().is_empty() {
                 state.active_demo_clip_id = sel.to_string();
             }
         }
-        if let Some(sr) = settings.get("demoAudio.renderSampleRate").and_then(|v| v.as_i64()) {
+        if let Some(sr) = settings.get(app_config::DEMO_AUDIO_RENDER_SAMPLE_RATE).and_then(|v| v.as_i64()) {
             state.demo_render_sample_rate = sr as i32;
         }
         let bfavs_opt = settings
-            .get("jam.favorites")
-            .and_then(|v| v.as_array())
-            .or_else(|| settings.get("jam.youtubeFavorites").and_then(|v| v.as_array()));
+            .get(app_config::JAM_FAVORITES)
+            .and_then(|v| v.as_array());
         if let Some(bfavs) = bfavs_opt {
             state.ext.backing_favorites = bfavs
                 .iter()
@@ -223,7 +229,7 @@ pub fn apply_extended_state(m: &Value, state: &mut ClientState) {
                     let vid = it.get("videoId").or_else(|| it.get("id")).and_then(|x| x.as_str())?.to_string();
                     Some(BackingTrackVideo {
                         video_id: vid,
-                        title: it.get("title").and_then(|x| x.as_str()).unwrap_or("Backing Track").to_string(),
+                        title: it.get("title").and_then(|x| x.as_str()).unwrap_or(tr("common.backingTrack")).to_string(),
                         channel: it.get("channelTitle").or_else(|| it.get("channel")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
                         thumbnail_url: it.get("thumbnailUrl").or_else(|| it.get("thumbnail")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     })
@@ -317,6 +323,11 @@ pub fn apply_extended_state(m: &Value, state: &mut ClientState) {
 
 /// Handles all extended engine -> UI JSON messages (and `runeHttpResponse`).
 pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState) -> bool {
+    // An export or import whose file dialog was closed is not a failure to report.
+    if msg_type.ends_with("Failed") && m.get("canceled").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return true;
+    }
+
     match msg_type {
         // ── Presets metadata & folders ───────────────────────────────────
         "presetFolders" => {
@@ -361,7 +372,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             state.active_preset_dirty = false;
             state.active_preset_created = false;
             state.preset_saved_seq = state.preset_saved_seq.wrapping_add(1);
-            state.set_toast(if msg_type == "presetImported" { "Preset imported" } else { "Preset saved" });
+            state.set_toast(if msg_type == "presetImported" { tr("common.presetImported") } else { tr("common.presetSaved") });
             true
         }
         "outputMutedChanged" => {
@@ -462,12 +473,12 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         }
         "demoAudioRenderSaved" => {
             let path = m.get("path").and_then(|v| v.as_str()).unwrap_or("WAV");
-            state.set_toast(format!("Demo WAV saved: {path}"));
+            state.set_toast(tr_args("app.demoWavSaved", &[("path", &path)]));
             true
         }
         "demoAudioRenderFailed" => {
-            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or("Render failed");
-            state.set_toast(format!("Demo render failed: {msg}"));
+            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or(tr("app.renderFailed"));
+            state.set_toast(tr_args("app.demoRenderFailed", &[("msg", &msg)]));
             true
         }
         // ── Telemetry: Spectrum (`sldS`), Loudness (`sldL`), Analyzer (`sldA`), Spatial, DSP Perf ──
@@ -741,9 +752,9 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                 }
             }
             if !err.is_empty() {
-                state.set_toast(format!("IR match failed: {err}"));
+                state.set_toast(tr_args("app.irMatchFailed", &[("err", &err)]));
             } else {
-                state.set_toast(format!("Matched Simple Cab to IR (RMS error {rms:.1} dB)"));
+                state.set_toast(tr_args("app.matchedSimpleCabToIr", &[("rms", &format!("{:.1}", rms))]));
             }
             state.ext.simple_cab_match = Some(SimpleCabMatchResult {
                 resource_id: res_id,
@@ -901,7 +912,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                     .filter_map(|p| {
                         Some(InputLevellingProfile {
                             id: p.get("id").and_then(|x| x.as_str())?.to_string(),
-                            name: p.get("name").and_then(|x| x.as_str()).unwrap_or("Profile").to_string(),
+                            name: p.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.profile")).to_string(),
                             description: p.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                             trim_db: p
                                 .get("gainDb")
@@ -921,14 +932,14 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         "inputLevellingSaved" => {
             let ok = m.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
             if ok {
-                state.set_toast("Input levelling profile saved".to_string());
+                state.set_toast(tr("common.inputLevellingProfileSaved").to_string());
                 state.ext.input_levelling.training_active = false;
             } else {
                 let msg = m
                     .get("message")
                     .or_else(|| m.get("error"))
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Could not save input profile");
+                    .unwrap_or(tr("app.couldNotSaveInputProfile"));
                 state.set_toast(msg.to_string());
             }
             true
@@ -949,8 +960,23 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             im.effective_mode = m.get("effectiveMode").and_then(|v| v.as_str()).unwrap_or(&im.mode).to_string();
             im.host_controlled = m.get("hostControlled").and_then(|v| v.as_bool()).unwrap_or(false);
             im.input_channels = m.get("inputChannels").and_then(|v| v.as_i64()).unwrap_or(2) as i32;
-            im.output_channels = m.get("outputChannels").and_then(|v| v.as_i64()).unwrap_or(2) as i32;
             im.dual_mono_shared = m.get("dualMonoShared").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let text = |v: &Value, key: &str| v.get(key).and_then(|t| t.as_str()).unwrap_or("").to_string();
+            if let Some(options) = m.get("options").and_then(|v| v.as_array()) {
+                im.options = options
+                    .iter()
+                    .map(|o| crate::model_ext::InputModeOption {
+                        mode: text(o, "mode"),
+                        icon: format!("ui-im-{}", text(o, "icon")),
+                        name: text(o, "name"),
+                        description: text(o, "description"),
+                        unavailable: text(o, "unavailable"),
+                    })
+                    .collect();
+            }
+            im.shown_mode = text(m, "shownMode");
+            im.fallback = text(m, "fallback");
+            im.note = text(m, "note");
             if im.mode != prev_mode {
                 state.ext.other_input_hint.dismissed_pair = None;
             }
@@ -1037,10 +1063,10 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                 if !t.is_empty() {
                     l.project_title = t.to_string();
                 } else if l.project_id.is_empty() {
-                    l.project_title = "Untitled Loop".to_string();
+                    l.project_title = tr("common.untitledLoop").to_string();
                 }
             } else if l.project_id.is_empty() {
-                l.project_title = "Untitled Loop".to_string();
+                l.project_title = tr("common.untitledLoop").to_string();
             }
             l.dirty = m.get("dirty").and_then(|v| v.as_bool()).unwrap_or(false);
             l.recoverable = m.get("recoverable").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1048,12 +1074,12 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             let new_detail = m.get("noticeDetail").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let toast_notice = if !new_notice.is_empty() && (new_notice != l.notice || new_detail != l.notice_detail) {
                 let base = match new_notice.as_str() {
-                    "noTempo" => "Looper: set tempo or disable Bars mode".to_string(),
-                    "tooLong" => "Looper: reached maximum loop length".to_string(),
-                    "memory" => "Looper: memory limit reached".to_string(),
-                    "retoneFailed" => "Looper: re-amping failed".to_string(),
-                    "exported" => "Looper: layer exported".to_string(),
-                    other => format!("Looper: {other}"),
+                    "noTempo" => tr("app.looperSetTempoOrDisable").to_string(),
+                    "tooLong" => tr("app.looperReachedMaximumLoopLength").to_string(),
+                    "memory" => tr("app.looperMemoryLimitReached").to_string(),
+                    "retoneFailed" => tr("app.looperReAmpingFailed").to_string(),
+                    "exported" => tr("app.looperLayerExported").to_string(),
+                    other => tr_args("app.looper2", &[("other", &other)]),
                 };
                 Some(if new_detail.is_empty() { base } else { format!("{base} — {new_detail}") })
             } else {
@@ -1098,7 +1124,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                         Some(LooperLayer {
                             peaks: prev_peaks.get(&id).cloned().unwrap_or_default(),
                             id,
-                            title: lv.get("title").and_then(|x| x.as_str()).unwrap_or("Layer").to_string(),
+                            title: lv.get("title").and_then(|x| x.as_str()).unwrap_or(tr("app.layer")).to_string(),
                             level: lv.get("level").and_then(|x| x.as_f64()).unwrap_or(1.0),
                             balance: lv.get("balance").and_then(|x| x.as_f64()).unwrap_or(0.0),
                             muted: lv.get("muted").and_then(|x| x.as_bool()).unwrap_or(false),
@@ -1153,9 +1179,9 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             true
         }
         "looperProjectSaved" => {
-            let title = m.get("title").and_then(|v| v.as_str()).unwrap_or("Loop project");
+            let title = m.get("title").and_then(|v| v.as_str()).unwrap_or(tr("app.loopProject"));
             state.ext.looper.dirty = false;
-            state.set_toast(format!("Saved loop: {title}"));
+            state.set_toast(tr_args("app.savedLoop", &[("title", &title)]));
             true
         }
         "looperProjects" => {
@@ -1165,7 +1191,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                     .filter_map(|p| {
                         Some(LooperProjectSummary {
                             id: p.get("id").and_then(|x| x.as_str())?.to_string(),
-                            title: p.get("title").and_then(|x| x.as_str()).unwrap_or("Loop").to_string(),
+                            title: p.get("title").and_then(|x| x.as_str()).unwrap_or(tr("common.loop")).to_string(),
                             layer_count: p.get("layerCount").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
                             length_sec: p.get("lengthSec").and_then(|x| x.as_f64()).unwrap_or(0.0),
                         })
@@ -1178,7 +1204,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         "practiceToolFileLoaded" => {
             let p = &mut state.ext.practice;
             p.file_path = m.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            p.title = m.get("title").and_then(|v| v.as_str()).unwrap_or("Audio Track").to_string();
+            p.title = m.get("title").and_then(|v| v.as_str()).unwrap_or(tr("app.audioTrack")).to_string();
             p.duration_sec = m.get("durationSec").and_then(|v| v.as_f64()).unwrap_or(0.0);
             p.position_sec = 0.0;
             if let Some(wl) = m
@@ -1207,12 +1233,12 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             if let Some(arr) = state
                 .ext
                 .app_settings
-                .get("practiceTool.loops")
+                .get(app_config::PRACTICE_TOOL_LOOPS)
                 .and_then(|v| v.get(&loop_key))
                 .and_then(|v| v.as_array())
             {
                 for lv in arr {
-                    let name = lv.get("name").and_then(|x| x.as_str()).unwrap_or("Loop").to_string();
+                    let name = lv.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.loop")).to_string();
                     let start = lv.get("startSec").and_then(|x| x.as_f64()).unwrap_or(0.0);
                     let end = lv.get("endSec").and_then(|x| x.as_f64()).unwrap_or(0.0);
                     if end > start {
@@ -1303,17 +1329,17 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         "practiceToolTabLoaded" => {
             let p = &mut state.ext.practice;
             p.tab_id = m.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            p.tab_file_name = m.get("fileName").and_then(|v| v.as_str()).unwrap_or("Tab").to_string();
+            p.tab_file_name = m.get("fileName").and_then(|v| v.as_str()).unwrap_or(tr("common.tab")).to_string();
             p.tab_data_len = m.get("data").and_then(|v| v.as_str()).map(|s| (s.len() * 3) / 4).unwrap_or(0);
             p.tab_error.clear();
-            let msg = format!("Loaded tablature: {}", p.tab_file_name);
+            let msg = tr_args("app.loadedTablature", &[("tabFileName", &p.tab_file_name)]);
             state.set_toast(msg);
             true
         }
         "practiceToolTabFailed" => {
-            let err = m.get("error").and_then(|v| v.as_str()).unwrap_or("Failed to load tablature");
+            let err = m.get("error").and_then(|v| v.as_str()).unwrap_or(tr("app.failedToLoadTablature"));
             state.ext.practice.tab_error = err.to_string();
-            state.set_toast(format!("Tab error: {err}"));
+            state.set_toast(tr_args("app.tabError", &[("err", &err)]));
             true
         }
         // ── Riff Library & Capture ───────────────────────────────────────
@@ -1541,8 +1567,8 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                             .iter()
                             .enumerate()
                             .map(|(i, sh)| match sh.get("caged").and_then(|v| v.as_str()).filter(|c| !c.is_empty()) {
-                                Some(c) => format!("{c} shape"),
-                                None => format!("Shape {}", i + 1),
+                                Some(c) => tr_args("common.shape3", &[("caged", &c)]),
+                                None => tr_args("common.shape2", &[("value", &(i + 1))]),
                             })
                             .collect()
                     } else if mode == "arpeggio" {
@@ -1553,10 +1579,10 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                                 runs.iter()
                                     .enumerate()
                                     .map(|(i, r)| {
-                                        let name = r.get("name").and_then(|v| v.as_str()).unwrap_or("Run");
+                                        let name = r.get("name").and_then(|v| v.as_str()).unwrap_or(tr("app.run"));
                                         match r.get("fretFrom").and_then(|v| v.as_i64()) {
-                                            Some(f) => format!("{name}, fret {f}"),
-                                            None => format!("Run {}", i + 1),
+                                            Some(f) => tr_args("app.fret2", &[("name", &name), ("value", &f)]),
+                                            None => tr_args("app.run2", &[("value", &(i + 1))]),
                                         }
                                     })
                                     .collect()
@@ -1567,8 +1593,8 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                             .iter()
                             .enumerate()
                             .map(|(i, p)| match (p.get("fretFrom").and_then(|v| v.as_i64()), p.get("fretTo").and_then(|v| v.as_i64())) {
-                                (Some(a), Some(b)) => format!("Position {}, frets {a}-{b}", i + 1),
-                                _ => format!("Position {}", i + 1),
+                                (Some(a), Some(b)) => tr_args("app.positionFrets", &[("value", &(i + 1)), ("value2", &a), ("value3", &b)]),
+                                _ => tr_args("app.position", &[("value", &(i + 1))]),
                             })
                             .collect()
                     };
@@ -1633,7 +1659,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                     .iter()
                     .filter_map(|b| {
                         let id = b.get("id").and_then(|x| x.as_str())?.to_string();
-                        let name = b.get("name").and_then(|x| x.as_str()).unwrap_or("Bank").to_string();
+                        let name = b.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.bank2")).to_string();
                         let bank_number = b.get("bank").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
                         let slots = b
                             .get("slots")
@@ -1683,7 +1709,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             let ch_disp = if let Some(lbl) = m.get("channelLabel").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                 lbl.to_string()
             } else if raw_ch < 0 {
-                "Any".to_string()
+                tr("common.any").to_string()
             } else {
                 format!("{}", raw_ch + 1)
             };
@@ -1699,7 +1725,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                 _ => "CC",
             };
             let cc = m.get("controller").or_else(|| m.get("data1")).and_then(|v| v.as_i64()).unwrap_or(0);
-            state.set_toast(format!("MIDI Learned: Ch {ch_disp} {ev_type} {cc}"));
+            state.set_toast(tr_args("app.midiLearnedCh", &[("chDisp", &ch_disp), ("evType", &ev_type), ("value", &cc)]));
             true
         }
         "midiLog" => {
@@ -1739,7 +1765,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                     } else {
                         state.ext.app_settings.insert(k.to_string(), val.clone());
                     }
-                    if k == "resources.favorites" {
+                    if k == app_config::RESOURCES_FAVORITES {
                         if let Some(arr) = val.as_array() {
                             state.ext.resource_favorites = arr
                                 .iter()
@@ -1765,14 +1791,14 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                 ai.update_available_version = m.get("latestVersion").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 ai.update_url = m.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 ai.update_notes = m.get("releaseNotes").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let msg = format!("Update available: v{}", ai.update_available_version);
+                let msg = tr_args("app.updateAvailableV", &[("version", &ai.update_available_version)]);
                 state.set_toast(msg);
             } else if force {
                 if !ai.update_error.is_empty() {
-                    let msg = format!("Update check failed: {}", ai.update_error);
+                    let msg = tr_args("app.updateCheckFailed", &[("updateError", &ai.update_error)]);
                     state.set_toast(msg);
                 } else {
-                    state.set_toast("You are running the latest version.".to_string());
+                    state.set_toast(tr("app.youAreRunningTheLatest").to_string());
                 }
             }
             true
@@ -1792,7 +1818,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                     } else {
                         state.ext.composites.push(def);
                     }
-                    state.set_toast("Composite effect saved".to_string());
+                    state.set_toast(tr("app.compositeEffectSaved").to_string());
                 }
             }
             true
@@ -1800,7 +1826,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         "compositeDefinitionRemoved" => {
             if let Some(id) = m.get("id").and_then(|v| v.as_str()) {
                 state.ext.composites.retain(|c| c.id != id);
-                state.set_toast("Composite effect deleted".to_string());
+                state.set_toast(tr("app.compositeEffectDeleted").to_string());
             }
             true
         }
@@ -1811,8 +1837,8 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             true
         }
         "customEffectSaved" => {
-            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("Custom Effect");
-            state.set_toast(format!("Saved custom effect: {name}"));
+            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or(tr("common.customEffect"));
+            state.set_toast(tr_args("app.savedCustomEffect", &[("name", &name)]));
             true
         }
         "layoutImagesLoaded" => {
@@ -1849,23 +1875,23 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                 if !state.ext.layout_images.iter().any(|x| x.id == img.id) {
                     state.ext.layout_images.push(img);
                 }
-                state.set_toast(format!("Added layout image: {id}"));
+                state.set_toast(tr_args("app.addedLayoutImage", &[("value", &id)]));
             }
             true
         }
         "layoutSaved" => {
             let lid = m.get("layoutId").and_then(|v| v.as_str()).unwrap_or("").to_string();
             state.ext.layout_save_status = Some(Ok(lid));
-            state.set_toast("Custom layout saved".to_string());
+            state.set_toast(tr("common.layoutSaved").to_string());
             true
         }
         "generatedCustomEffectBundleExported" => {
             let p = m.get("path").and_then(|v| v.as_str()).unwrap_or("bundle");
-            state.set_toast(format!("Exported custom effect bundle: {p}"));
+            state.set_toast(tr_args("app.exportedCustomEffectBundle", &[("value", &p)]));
             true
         }
         "layoutSaveFailed" | "layoutImportFailed" | "layoutExportFailed" | "blendExportFailed" | "generatedCustomEffectBundleExportFailed" | "resourceImportFailed" | "toneSharingPackDeleteFailed" | "riffExportFailed" | "resourceDeleteFailed" => {
-            let msg = m.get("detail").or_else(|| m.get("message")).or_else(|| m.get("error")).and_then(|v| v.as_str()).unwrap_or("Operation failed");
+            let msg = m.get("detail").or_else(|| m.get("message")).or_else(|| m.get("error")).and_then(|v| v.as_str()).unwrap_or(tr("app.operationFailed"));
             if msg_type == "layoutSaveFailed" {
                 state.ext.layout_save_status = Some(Err(msg.to_string()));
             }
@@ -1873,7 +1899,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             true
         }
         "presetArchivePreviewFailed" => {
-            let msg = m.get("detail").or_else(|| m.get("message")).and_then(|v| v.as_str()).unwrap_or("Preview failed");
+            let msg = m.get("detail").or_else(|| m.get("message")).and_then(|v| v.as_str()).unwrap_or(tr("common.previewFailed"));
             state.ext.previewing_community_title.clear();
             state.ext.prior_preset_before_preview.clear();
             state.set_toast(msg);
@@ -1881,21 +1907,21 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         }
         "riffExported" => {
             let p = m.get("path").and_then(|v| v.as_str()).unwrap_or("WAV");
-            state.set_toast(format!("Exported riff: {p}"));
+            state.set_toast(tr_args("app.exportedRiff", &[("value", &p)]));
             true
         }
         "uiBackgroundImageSelected" => {
             if let Some(url) = m.get("url").or_else(|| m.get("path")).and_then(|v| v.as_str()) {
                 state.ext.visualizer_bg_image = url.to_string();
-                state.ext.app_settings.insert("ui.visualizerBackground.image".to_string(), json!(url));
-                state.set_toast("Effect panel background updated");
+                state.ext.app_settings.insert(app_config::UI_VISUALIZER_BACKGROUND_IMAGE.to_string(), json!(url));
+                state.set_toast(tr("app.effectPanelBackgroundUpdated"));
             }
             true
         }
         "compositeEditState" => {
             state.ext.composite_edit.active = m.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
             state.ext.composite_edit.composite_id = m.get("compositeId").or_else(|| m.get("id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-            state.ext.composite_edit.name = m.get("name").and_then(|v| v.as_str()).unwrap_or("Composite Effect").to_string();
+            state.ext.composite_edit.name = m.get("name").and_then(|v| v.as_str()).unwrap_or(tr("common.compositeEffect2")).to_string();
             state.ext.composite_edit.dirty = m.get("dirty").and_then(|v| v.as_bool()).unwrap_or(false);
             true
         }
@@ -1929,7 +1955,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                 for list in state.resources.values_mut() {
                     list.retain(|r| r.id != rid);
                 }
-                state.set_toast("Resource removed");
+                state.set_toast(tr("app.resourceRemoved"));
             }
             true
         }
@@ -1939,12 +1965,12 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             let removed = m.get("removed").and_then(|v| v.as_u64()).unwrap_or(0);
             let used = m.get("skippedUsed").and_then(|v| v.as_u64()).unwrap_or(0);
             let mut msg = if removed == 0 {
-                "Nothing was removed".to_string()
+                tr("app.nothingWasRemoved").to_string()
             } else {
-                format!("Removed {removed} unused model(s) and IR(s)")
+                tr_args("app.removedUnusedModelSAnd", &[("removed", &removed)])
             };
             if used > 0 {
-                msg.push_str(&format!("; kept {used} in use"));
+                msg.push_str(&tr_args("app.keptInUse", &[("used", &used)]));
             }
             state.ext.resource_cleanup_summary = msg.clone();
             state.set_toast(msg);
@@ -1968,7 +1994,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                 .unwrap_or_default();
             state.ext.resource_usage_id = m.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
             state.ext.resource_usage_text = if uses.is_empty() {
-                "Not used by any saved preset or blend".to_string()
+                tr("app.notUsedByAnySaved").to_string()
             } else {
                 let names: Vec<String> = uses
                     .iter()
@@ -1978,8 +2004,8 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                         if kind.is_empty() || kind == "preset" { n.to_string() } else { format!("{n} ({kind})") }
                     })
                     .collect();
-                let more = if uses.len() > 6 { format!(" and {} more", uses.len() - 6) } else { String::new() };
-                format!("Used by {}: {}{more}", uses.len(), names.join(", "))
+                let more = if uses.len() > 6 { tr_args("app.andMore", &[("count", &(uses.len() - 6))]) } else { String::new() };
+                tr_args("app.usedBy", &[("count", &uses.len()), ("names", &names.join(", ")), ("more", &more)])
             };
             true
         }
@@ -2043,7 +2069,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                     .to_string();
                 state.ext.pending_imported_layout = Some((et, lid, lv.clone()));
             }
-            state.set_toast("Custom layout imported");
+            state.set_toast(tr("common.layoutImported"));
             true
         }
         "presetValidationResult" => {
@@ -2076,8 +2102,8 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             true
         }
         "presetDuplicated" => {
-            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("Preset");
-            state.set_toast(format!("Duplicated: {name}"));
+            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or(tr("common.preset"));
+            state.set_toast(tr_args("app.duplicated", &[("name", &name)]));
             true
         }
         "resourceTagFacets" => {
@@ -2126,7 +2152,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             if skipped > 0 {
                 state.set_toast(format!("Deleted {del} unused resource(s); {skipped} in use kept"));
             } else {
-                state.set_toast(format!("Deleted {del} unused resource(s)"));
+                state.set_toast(tr_args("app.deletedUnusedResourceS", &[("del", &del)]));
             }
             true
         }
@@ -2189,7 +2215,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                     }
                     "acceptConsent" => {
                         state.ext.community_consent_accepted = Some(true);
-                        state.set_toast("Community sharing terms accepted");
+                        state.set_toast(tr("app.communitySharingTermsAccepted"));
                     }
                     "fetchItemDetail" => {
                         if let Some(p) = m.get("preset").filter(|v| v.is_object()) {
@@ -2219,15 +2245,15 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             true
         }
         "layoutExportSaved" | "blendExportSaved" | "debugSnapshotWritten" => {
-            let p = m.get("path").and_then(|v| v.as_str()).unwrap_or("Saved");
-            state.set_toast(format!("Saved: {p}"));
+            let p = m.get("path").and_then(|v| v.as_str()).unwrap_or(tr("common.saved"));
+            state.set_toast(tr_args("app.saved", &[("value", &p)]));
             true
         }
         "installedPresetArchiveDeleted" => {
             if let Some(id) = m.get("packId").or_else(|| m.get("id")).and_then(|v| v.as_str()) {
                 state.ext.community_items.retain(|c| c.id != id);
             }
-            state.set_toast("Uninstalled community preset/pack");
+            state.set_toast(tr("app.uninstalledCommunityPresetPack"));
             true
         }
         "toneSharingPresetArchives" => {
@@ -2331,7 +2357,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         }
         "hostedPluginResourceLoadFailed" => {
             let nid = m.get("nodeId").and_then(|v| v.as_str()).unwrap_or("");
-            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or("Failed to load plugin");
+            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or(tr("app.failedToLoadPlugin"));
             if state.ext.hosted_plugin_loading_node == nid {
                 state.ext.hosted_plugin_loading_node.clear();
             }
@@ -2400,7 +2426,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
                             path: path.to_string(),
                         });
                         state.ext.local_index.last_query_sig.clear();
-                        state.set_toast(format!("Added folder: {path}"));
+                        state.set_toast(tr_args("app.addedFolder", &[("path", &path)]));
                     }
                 }
             }
@@ -2533,17 +2559,17 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             apply_preset_archive_session(m, state);
             if msg_type == "presetArchiveSessionStarted" && state.ext.preset_archive_session.active {
                 let name = state.ext.preset_archive_session.archive_name.clone();
-                state.set_toast(format!("Previewing preset archive: {name}"));
+                state.set_toast(tr_args("app.previewingPresetArchive", &[("name", &name)]));
             }
             true
         }
         "presetArchiveSessionEnded" => {
             state.ext.preset_archive_session = PresetArchiveSessionState::default();
-            state.set_toast("Exited preset archive session".to_string());
+            state.set_toast(tr("app.exitedPresetArchiveSession").to_string());
             true
         }
         "presetArchiveSessionFailed" => {
-            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or("Archive session failed");
+            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or(tr("app.archiveSessionFailed"));
             state.set_toast(msg.to_string());
             true
         }
@@ -2563,16 +2589,16 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
         "presetLevelMeasureFailed" => {
             let pl = &mut state.ext.preset_level;
             pl.loading = false;
-            pl.error = m.get("message").and_then(|v| v.as_str()).unwrap_or("Level measurement failed").to_string();
+            pl.error = m.get("message").and_then(|v| v.as_str()).unwrap_or(tr("app.levelMeasurementFailed")).to_string();
             true
         }
         "presetExportSaved" | "libraryExportSaved" => {
-            let path = m.get("path").and_then(|v| v.as_str()).unwrap_or("Archive");
-            state.set_toast(format!("Exported: {path}"));
+            let path = m.get("path").and_then(|v| v.as_str()).unwrap_or(tr("common.archive"));
+            state.set_toast(tr_args("app.exported", &[("path", &path)]));
             true
         }
         "presetExportFailed" | "libraryExportFailed" | "presetArchivesInstallFailed" => {
-            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or("Operation failed");
+            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or(tr("app.operationFailed"));
             state.set_toast(msg.to_string());
             true
         }
@@ -2598,9 +2624,9 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             let out_db = if out_rms > 0.0 { 20.0 * out_rms.log10() } else { -120.0 };
             state.ext.signal_test_passed = passed;
             state.ext.signal_test_result = if passed {
-                format!("Signal path test passed: output {out_db:.1} dBFS RMS ({elapsed_s:.1} s)")
+                tr_args("app.signalPathTestPassedOutput", &[("outDb", &format!("{:.1}", out_db)), ("seconds", &format!("{:.1}", elapsed_s))])
             } else {
-                format!("Signal path test failed: no signal reached the output ({out_db:.1} dBFS RMS)")
+                tr_args("app.signalPathTestFailedNo", &[("outDb", &format!("{:.1}", out_db))])
             };
             let msg = state.ext.signal_test_result.clone();
             state.set_toast(msg);
@@ -2641,19 +2667,19 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             true
         }
         "presetArchivePreviewed" => {
-            let title = m.get("title").and_then(|v| v.as_str()).unwrap_or("Community Preset");
+            let title = m.get("title").and_then(|v| v.as_str()).unwrap_or(tr("common.communityPreset"));
             state.ext.previewing_community_title = title.to_string();
-            state.set_toast(format!("Previewing: {title}"));
+            state.set_toast(tr_args("common.previewing3", &[("title", &title)]));
             true
         }
         "presetArchivesInstalled" => {
             let n = m.get("presetIds").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(1);
-            state.set_toast(format!("Installed {n} preset(s)"));
+            state.set_toast(tr_args("app.installedPresetS", &[("value", &n)]));
             true
         }
         "resourceImported" => {
-            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("Resource");
-            state.set_toast(format!("Imported {name}"));
+            let name = m.get("name").and_then(|v| v.as_str()).unwrap_or(tr("common.resource"));
+            state.set_toast(tr_args("app.imported", &[("name", &name)]));
             // A missing model back in the library: rebuild the preset's slots so they pick it up.
             let rid = m.get("resourceId").or_else(|| m.get("id")).and_then(|v| v.as_str()).unwrap_or("");
             let req_id = m.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
@@ -2698,7 +2724,7 @@ pub fn apply_extended_message(msg_type: &str, m: &Value, state: &mut ClientState
             // Shown as "message: detail", as the WebView's onError does. Any error used to stop
             // the demo display too, though the engine reports the demo's own state separately
             // (previewStopped / previewComplete), so that is left to those.
-            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or("An error occurred");
+            let msg = m.get("message").and_then(|v| v.as_str()).unwrap_or(tr("app.anErrorOccurred"));
             let detail = m.get("detail").and_then(|v| v.as_str()).unwrap_or("");
             state.set_toast(if detail.is_empty() { msg.to_string() } else { format!("{msg}: {detail}") });
             true
@@ -2896,7 +2922,7 @@ fn apply_riff_library_obj(lib: &serde_json::Map<String, Value>, out: &mut RiffLi
                     take_id,
                     preferred_take_id,
                     takes,
-                    title: rv.get("title").and_then(|x| x.as_str()).unwrap_or("Untitled Riff").to_string(),
+                    title: rv.get("title").and_then(|x| x.as_str()).unwrap_or(tr("app.untitledRiff")).to_string(),
                     favorite: rv.get("favorite").and_then(|x| x.as_bool()).unwrap_or(false),
                     used: rv.get("used").and_then(|x| x.as_bool()).unwrap_or(false),
                     song_title: rv
@@ -2979,8 +3005,8 @@ fn apply_automation_obj(obj: &serde_json::Map<String, Value>, out: &mut Automati
                             }
                             _ => "CC",
                         };
-                        let ch_disp = if midi_ch < 0 { "Any".to_string() } else { format!("{}", midi_ch + 1) };
-                        format!("Ch {ch_disp} {ev} {midi_cc}")
+                        let ch_disp = if midi_ch < 0 { tr("common.any").to_string() } else { format!("{}", midi_ch + 1) };
+                        tr_args("app.ch", &[("chDisp", &ch_disp), ("value", &ev), ("midiCc", &midi_cc)])
                     })
                     .unwrap_or_default();
                 let key_map_keys: Vec<String> = sv
@@ -3007,8 +3033,8 @@ fn apply_automation_obj(obj: &serde_json::Map<String, Value>, out: &mut Automati
                                 let disp = if raw == " " { "Space" } else { raw };
                                 let mode = k.get("mode").and_then(|x| x.as_i64()).unwrap_or(0);
                                 let tag = match mode {
-                                    1 => format!("{disp} (trig)"),
-                                    2 => format!("{disp} (tog)"),
+                                    1 => tr_args("app.trig", &[("disp", &disp)]),
+                                    2 => tr_args("app.tog", &[("disp", &disp)]),
                                     3 => {
                                         let v = k.get("targetValue").and_then(|x| x.as_f64()).unwrap_or(0.0);
                                         format!("{disp}={v:.2}")
@@ -3023,7 +3049,7 @@ fn apply_automation_obj(obj: &serde_json::Map<String, Value>, out: &mut Automati
                     .unwrap_or_default();
                 Some(AutomationSlot {
                     slot_id,
-                    label: sv.get("label").and_then(|x| x.as_str()).unwrap_or("Slot").to_string(),
+                    label: sv.get("label").and_then(|x| x.as_str()).unwrap_or(tr("common.slot")).to_string(),
                     address: sv.get("address").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     preset_id: sv.get("presetId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     node_selector: sv.get("nodeSelector").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -3051,7 +3077,7 @@ fn resolve_tone_sharing_url(raw: &str) -> String {
         return trimmed.to_string();
     }
     if trimmed.starts_with("/v1/") {
-        return format!("https://api-guitar.soundshed.com{trimmed}");
+        return format!("{}{trimmed}", app_config::LINK_SOUNDSHED_API_ORIGIN);
     }
     if trimmed.starts_with('/') {
         return format!("{TONE_SHARING_API}{trimmed}");
@@ -3078,7 +3104,7 @@ fn parse_tone3000_model(mv: &Value) -> Option<Tone3000Model> {
         .unwrap_or_default();
     Some(Tone3000Model {
         id: mid,
-        name: mv.get("name").and_then(|x| x.as_str()).unwrap_or("Model").to_string(),
+        name: mv.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.model")).to_string(),
         download_url: mv
             .get("model_url")
             .or_else(|| mv.get("url"))
@@ -3215,7 +3241,7 @@ fn parse_tone3000_tone(it: &Value) -> Option<Tone3000Tone> {
         .and_then(|x| x.as_str())
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| format!("https://www.tone3000.com/tones/{id}"));
+        .unwrap_or_else(|| format!("{}{id}", app_config::LINK_TONE3000_TONES));
     let published_at = it
         .get("created_at")
         .or_else(|| it.get("published_at"))
@@ -3228,7 +3254,7 @@ fn parse_tone3000_tone(it: &Value) -> Option<Tone3000Tone> {
             .get("title")
             .or_else(|| it.get("name"))
             .and_then(|x| x.as_str())
-            .unwrap_or("Tone")
+            .unwrap_or(tr("common.tone"))
             .to_string(),
         creator: creator_username,
         creator_name,
@@ -3289,7 +3315,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
             state.ext.community_error = if !err.is_empty() {
                 err.to_string()
             } else {
-                format!("HTTP {status}")
+                tr_args("common.http", &[("status", &status)])
             };
             return true;
         }
@@ -3340,14 +3366,14 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
                             id: id.clone(),
                             kind: kind.to_string(),
                             item_type,
-                            title: it.get("title").or_else(|| it.get("name")).and_then(|x| x.as_str()).unwrap_or("Untitled").to_string(),
+                            title: it.get("title").or_else(|| it.get("name")).and_then(|x| x.as_str()).unwrap_or(tr("common.untitled")).to_string(),
                             description: it.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                             creator_name: it
                                 .get("creatorDisplayName")
                                 .or_else(|| it.get("creatorName"))
                                 .or_else(|| it.get("author"))
                                 .and_then(|x| x.as_str())
-                                .unwrap_or("Community")
+                                .unwrap_or(tr("app.community"))
                                 .to_string(),
                             creator_handle: it
                                 .get("creatorProfileHandle")
@@ -3398,7 +3424,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
     if req_id == "t3k-discover:trending" {
         state.ext.t3k_discover_loading = false;
         if status < 200 || status >= 300 {
-            state.ext.t3k_discover_error = if !err.is_empty() { err.to_string() } else { format!("HTTP {status}") };
+            state.ext.t3k_discover_error = if !err.is_empty() { err.to_string() } else { tr_args("common.http", &[("status", &status)]) };
             return true;
         }
         state.ext.t3k_discover_error.clear();
@@ -3509,13 +3535,13 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
         state.ext.t3k_audio_loading = false;
         if status < 200 || status >= 300 {
             state.ext.t3k_audio_error = if status == 404 {
-                "This model does not have a Tone2Vec embedding yet (only indexed A2 NAM captures are supported).".to_string()
+                tr("common.thisModelDoesNotHave").to_string()
             } else if status == 429 {
-                "Too many similarity searches right now — please wait a minute and try again.".to_string()
+                tr("common.tooManySimilaritySearchesRight").to_string()
             } else if !err.is_empty() {
                 err.to_string()
             } else {
-                format!("Similar model search failed (HTTP {status})")
+                tr_args("common.similarModelSearchFailed", &[("status", &status)])
             };
             state.ext.t3k_audio_status.clear();
             return true;
@@ -3549,7 +3575,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
                         })
                     })
                     .collect();
-                state.ext.t3k_audio_status = format!("Found {} matching A2 captures", state.ext.t3k_audio_results.len());
+                state.ext.t3k_audio_status = tr_args("tone3000.foundSimilarA2Captures", &[("count", &state.ext.t3k_audio_results.len())]);
             }
         }
         return true;
@@ -3559,13 +3585,13 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
         if status >= 200 && status < 300 {
             if state.ext.t3k_favorites_ids.contains(tid) {
                 state.ext.t3k_favorites_ids.remove(tid);
-                state.set_toast("Removed from Tone3000 favourites".to_string());
+                state.set_toast(tr("app.removedFromTone3000Favourites").to_string());
             } else {
                 state.ext.t3k_favorites_ids.insert(tid.to_string());
-                state.set_toast("Added to Tone3000 favourites".to_string());
+                state.set_toast(tr("app.addedToTone3000Favourites").to_string());
             }
         } else {
-            state.set_toast(format!("Could not update Tone3000 favourite (HTTP {status})"));
+            state.set_toast(tr_args("app.couldNotUpdateTone3000Favourite", &[("status", &status)]));
         }
         return true;
     }
@@ -3623,7 +3649,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
                 let lost: Vec<String> = state.ext.missing_downloads.iter().filter(|m| m.tone_id == tone_id_s).map(|m| m.name.clone()).collect();
                 state.ext.missing_downloads.retain(|m| m.tone_id != tone_id_s);
                 if !lost.is_empty() {
-                    state.set_toast(format!("Could not download: {}", lost.join(", ")));
+                    state.set_toast(tr_args("app.couldNotDownload", &[("lost", &lost.join(", "))]));
                 }
             }
         }
@@ -3636,7 +3662,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
             state.ext.t3k_error = if !err.is_empty() {
                 err.to_string()
             } else {
-                format!("HTTP {status}")
+                tr_args("common.http", &[("status", &status)])
             };
             return true;
         }
@@ -3679,7 +3705,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
                 if !err.is_empty() {
                     err.to_string()
                 } else {
-                    format!("HTTP {status}")
+                    tr_args("common.http", &[("status", &status)])
                 }
             });
             return true;
@@ -3692,7 +3718,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
                     .filter_map(|it| {
                         let vid = it.get("id").and_then(|i| i.get("videoId").or(Some(i))).and_then(|x| x.as_str())?.to_string();
                         let snip = it.get("snippet");
-                        let raw_title = snip.and_then(|s| s.get("title")).or_else(|| it.get("title")).and_then(|x| x.as_str()).unwrap_or("Backing Track");
+                        let raw_title = snip.and_then(|s| s.get("title")).or_else(|| it.get("title")).and_then(|x| x.as_str()).unwrap_or(tr("common.backingTrack"));
                         let raw_chan = snip.and_then(|s| s.get("channelTitle")).or_else(|| it.get("channel")).and_then(|x| x.as_str()).unwrap_or("");
                         let thumbs = snip.and_then(|s| s.get("thumbnails"));
                         let thumb = thumbs
@@ -3738,7 +3764,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
             if let Ok(val) = serde_json::from_str::<Value>(body_text) {
                 let user_v = val.get("data").and_then(|d| d.get("user")).or_else(|| val.get("user"));
                 if let Some(u) = user_v.and_then(|v| v.as_object()) {
-                    let dn = u.get("displayName").or_else(|| u.get("handle")).or_else(|| u.get("email")).and_then(|x| x.as_str()).unwrap_or("Creator").to_string();
+                    let dn = u.get("displayName").or_else(|| u.get("handle")).or_else(|| u.get("email")).and_then(|x| x.as_str()).unwrap_or(tr("common.creator")).to_string();
                     state.ext.community_account_name = dn.clone();
                     state.ext.community_user = Some(ToneSharingUser {
                         id: u.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -3761,12 +3787,12 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
         if status >= 200 && status < 300 {
             state.ext.community_auth_step = "code".to_string();
             state.ext.community_auth_error.clear();
-            state.set_toast("Verification code sent to your email".to_string());
+            state.set_toast(tr("app.verificationCodeSentToYour").to_string());
         } else {
             let api_err = serde_json::from_str::<Value>(body_text)
                 .ok()
                 .and_then(|v| v.get("error").and_then(|e| e.get("message")).and_then(|s| s.as_str()).map(String::from))
-                .unwrap_or_else(|| if !err.is_empty() { err.to_string() } else { format!("HTTP {status}") });
+                .unwrap_or_else(|| if !err.is_empty() { err.to_string() } else { tr_args("common.http", &[("status", &status)]) });
             state.ext.community_auth_error = api_err;
         }
         return true;
@@ -3778,7 +3804,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
             if let Ok(val) = serde_json::from_str::<Value>(body_text) {
                 let d = val.get("data").unwrap_or(&val);
                 if let Some(u) = d.get("user").and_then(|v| v.as_object()) {
-                    let dn = u.get("displayName").or_else(|| u.get("handle")).or_else(|| u.get("email")).and_then(|x| x.as_str()).unwrap_or("Creator").to_string();
+                    let dn = u.get("displayName").or_else(|| u.get("handle")).or_else(|| u.get("email")).and_then(|x| x.as_str()).unwrap_or(tr("common.creator")).to_string();
                     state.ext.community_account_name = dn.clone();
                     state.ext.community_user = Some(ToneSharingUser {
                         id: u.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -3791,12 +3817,12 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
             }
             state.ext.community_auth_step = "done".to_string();
             state.ext.community_auth_error.clear();
-            state.set_toast("Signed in to Tone Sharing".to_string());
+            state.set_toast(tr("app.signedInToToneSharing").to_string());
         } else {
             let api_err = serde_json::from_str::<Value>(body_text)
                 .ok()
                 .and_then(|v| v.get("error").and_then(|e| e.get("message")).and_then(|s| s.as_str()).map(String::from))
-                .unwrap_or_else(|| if !err.is_empty() { err.to_string() } else { format!("HTTP {status}") });
+                .unwrap_or_else(|| if !err.is_empty() { err.to_string() } else { tr_args("common.http", &[("status", &status)]) });
             state.ext.community_auth_error = api_err;
         }
         return true;
@@ -3828,7 +3854,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
                                     let iid = it.get("itemId").or_else(|| it.get("id")).and_then(|x| x.as_str())?.to_string();
                                     Some(CommunityPackItem {
                                         item_id: iid,
-                                        title: it.get("title").and_then(|x| x.as_str()).unwrap_or("Preset").to_string(),
+                                        title: it.get("title").and_then(|x| x.as_str()).unwrap_or(tr("common.preset")).to_string(),
                                         kind: it.get("type").and_then(|x| x.as_str()).unwrap_or("preset").to_string(),
                                         sort_order: it.get("sortOrder").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
                                         description: it.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -3840,7 +3866,7 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
                         }
                     }
                 } else {
-                    pd.error = if !err.is_empty() { err.to_string() } else { format!("HTTP {status}") };
+                    pd.error = if !err.is_empty() { err.to_string() } else { tr_args("common.http", &[("status", &status)]) };
                 }
             }
         }
@@ -3849,9 +3875,9 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
 
     if req_id == "t3k-health" {
         if status >= 200 && status < 300 {
-            state.ext.t3k_health_status = format!("Proxy healthy (HTTP {status})");
+            state.ext.t3k_health_status = tr_args("app.proxyHealthyHttp", &[("status", &status)]);
         } else {
-            state.ext.t3k_health_status = format!("Proxy error: {}", if !err.is_empty() { err.to_string() } else { format!("HTTP {status}") });
+            state.ext.t3k_health_status = tr_args("app.proxyError", &[("err", &(if !err.is_empty() { err.to_string() } else { tr_args("common.http", &[("status", &status)]) }))]);
         }
         state.set_toast(state.ext.t3k_health_status.clone());
         return true;
@@ -3862,9 +3888,9 @@ fn handle_http_response(m: &Value, state: &mut ClientState) -> bool {
             if let Some(id) = req_id.strip_prefix("ts-del-item:") {
                 state.ext.community_items.retain(|i| i.id != id);
             }
-            state.set_toast("Deleted shared preset".to_string());
+            state.set_toast(tr("app.deletedSharedPreset").to_string());
         } else {
-            state.set_toast(format!("Delete failed (HTTP {status})"));
+            state.set_toast(tr_args("app.deleteFailedHttp", &[("status", &status)]));
         }
         return true;
     }
@@ -4111,7 +4137,7 @@ impl ProtocolClient {
 
     pub fn clear_ui_background_image(&self, state: &mut ClientState) {
         state.ext.visualizer_bg_image.clear();
-        state.ext.app_settings.remove("ui.visualizerBackground.image");
+        state.ext.app_settings.remove(app_config::UI_VISUALIZER_BACKGROUND_IMAGE);
         self.send("clearUiBackgroundImage", json!({}));
     }
 
@@ -4271,7 +4297,7 @@ impl ProtocolClient {
             state.ext.hosted_plugin_favorites.insert(plugin_id.to_string());
         }
         let arr: Vec<String> = state.ext.hosted_plugin_favorites.iter().cloned().collect();
-        self.set_app_setting(state, "plugins.hostFavorites", json!(arr));
+        self.set_app_setting(state, app_config::PLUGINS_HOST_FAVORITES, json!(arr));
     }
 
     /// Adds or removes tags on many rows at once, as the WebView's editRowsTags: library entries by
@@ -4342,7 +4368,7 @@ impl ProtocolClient {
             .iter()
             .map(|r| json!({ "id": r.id, "label": r.label, "path": r.path }))
             .collect();
-        self.set_app_setting(state, "resources.folderBrowser.roots", Value::Array(arr));
+        self.set_app_setting(state, app_config::RESOURCES_FOLDER_BROWSER_ROOTS, Value::Array(arr));
     }
 
     pub fn export_effect_as_ir(&self, effect_type: &str, params: Value, name: &str) {
@@ -4606,7 +4632,7 @@ impl ProtocolClient {
             "arpeggioSlides": sg.arpeggio_slides,
             "playVolume": (sg.play_volume * 100.0).round() as i32,
         });
-        self.set_app_setting(state, "scaleGuide.view", payload);
+        self.set_app_setting(state, app_config::SCALE_GUIDE_VIEW, payload);
     }
 
     pub fn refresh_tone3000_oauth(&self) {
@@ -4648,7 +4674,7 @@ impl ProtocolClient {
         let mut map = state
             .ext
             .app_settings
-            .get("practiceTool.loops")
+            .get(app_config::PRACTICE_TOOL_LOOPS)
             .and_then(|v| v.as_object())
             .cloned()
             .unwrap_or_default();
@@ -4669,7 +4695,7 @@ impl ProtocolClient {
             })
             .collect();
         map.insert(loop_key, Value::Array(arr));
-        self.set_app_setting(state, "practiceTool.loops", Value::Object(map));
+        self.set_app_setting(state, app_config::PRACTICE_TOOL_LOOPS, Value::Object(map));
     }
 
     // ── Setlist Pad Count & Effects Mode Persistence ─────────────────────
@@ -4679,14 +4705,14 @@ impl ProtocolClient {
             _ => 8,
         };
         state.ext.setlists.pad_count = c;
-        self.set_app_setting(state, "performancePads.padCount", json!(c));
+        self.set_app_setting(state, app_config::PERFORMANCE_PADS_PAD_COUNT, json!(c));
     }
 
     pub fn set_pad_mode(&self, state: &mut ClientState, effects_mode: bool) {
         state.ext.setlists.effects_mode = effects_mode;
         self.set_app_setting(
             state,
-            "performancePads.mode",
+            app_config::PERFORMANCE_PADS_MODE,
             json!(if effects_mode { "effects" } else { "setlist" }),
         );
     }
@@ -4709,7 +4735,7 @@ impl ProtocolClient {
                 .collect();
             obj.insert(pid.clone(), Value::Array(arr));
         }
-        self.set_app_setting(state, "performancePads.assignments", Value::Object(obj));
+        self.set_app_setting(state, app_config::PERFORMANCE_PADS_ASSIGNMENTS, Value::Object(obj));
     }
 
     // ── Preset Details, Tone Sharing Auth/Publish/Pack & Tone3000 ────────
@@ -4734,7 +4760,7 @@ impl ProtocolClient {
     }
 
     fn ts_headers(state: &ClientState, json_ct: bool) -> String {
-        let sid = state.ext.setting_str("toneSharing.sessionId", "");
+        let sid = state.ext.setting_str(app_config::TONE_SHARING_SESSION_ID, "");
         let mut m = serde_json::Map::new();
         if !sid.is_empty() {
             m.insert("x-session-id".into(), json!(sid));
@@ -4746,7 +4772,7 @@ impl ProtocolClient {
     }
 
     pub fn ts_auth_me(&self, state: &mut ClientState) {
-        let sid = state.ext.setting_str("toneSharing.sessionId", "");
+        let sid = state.ext.setting_str(app_config::TONE_SHARING_SESSION_ID, "");
         if sid.is_empty() {
             state.ext.community_user = None;
             state.ext.community_account_name.clear();
@@ -4776,10 +4802,10 @@ impl ProtocolClient {
     pub fn ts_auth_logout(&self, state: &mut ClientState) {
         let hdrs = Self::ts_headers(state, false);
         self.http_request("ts-auth:logout", "POST", &format!("{TONE_SHARING_API}/auth/logout"), &hdrs, &[], false);
-        self.set_app_setting(state, "toneSharing.sessionId", Value::Null);
+        self.set_app_setting(state, app_config::TONE_SHARING_SESSION_ID, Value::Null);
         state.ext.community_user = None;
         state.ext.community_account_name.clear();
-        state.set_toast("Signed out of Tone Sharing".to_string());
+        state.set_toast(tr("app.signedOutOfToneSharing").to_string());
     }
 
     pub fn ts_fetch_pack_detail(&self, state: &mut ClientState, item: &CommunityItem) {
@@ -4837,7 +4863,7 @@ impl ProtocolClient {
         let pub_bytes = decode_base64_bytes(&state.ext.community_publish.public_b64);
         if pub_bytes.is_empty() {
             state.ext.community_publish.step = "error".to_string();
-            state.ext.community_publish.error = "Empty archive generated".to_string();
+            state.ext.community_publish.error = tr("app.emptyArchiveGenerated").to_string();
             return;
         }
         let body = json!({
@@ -4864,7 +4890,7 @@ impl ProtocolClient {
                     .or_else(|| val.get("sessionId"))
                     .and_then(|s| s.as_str());
                 if let Some(s) = sid.filter(|s| !s.is_empty()) {
-                    self.set_app_setting(state, "toneSharing.sessionId", json!(s));
+                    self.set_app_setting(state, app_config::TONE_SHARING_SESSION_ID, json!(s));
                 }
             }
             return;
@@ -4877,7 +4903,7 @@ impl ProtocolClient {
             let api_err = serde_json::from_str::<Value>(body_text)
                 .ok()
                 .and_then(|v| v.get("error").and_then(|e| e.get("message")).and_then(|s| s.as_str()).map(String::from))
-                .unwrap_or_else(|| format!("Publish failed at {req_id} (HTTP {status})"));
+                .unwrap_or_else(|| tr_args("app.publishFailedAtHttp", &[("reqId", &req_id), ("status", &status)]));
             state.ext.community_publish.step = "error".to_string();
             state.ext.community_publish.error = api_err;
             return;
@@ -4891,7 +4917,7 @@ impl ProtocolClient {
                 if let Some(uid) = d.get("uploadId").and_then(|x| x.as_str()) {
                     let bytes = decode_base64_bytes(&state.ext.community_publish.public_b64);
                     let mut hm = serde_json::Map::new();
-                    let sid = state.ext.setting_str("toneSharing.sessionId", "");
+                    let sid = state.ext.setting_str(app_config::TONE_SHARING_SESSION_ID, "");
                     if !sid.is_empty() { hm.insert("x-session-id".into(), json!(sid)); }
                     hm.insert("Content-Type".into(), json!("application/zip"));
                     self.http_request(&format!("ts-pub:put-pub:{uid}"), "PUT", &format!("{TONE_SHARING_API}/uploads/{uid}"), &Value::Object(hm).to_string(), &bytes, false);
@@ -4920,7 +4946,7 @@ impl ProtocolClient {
                 if let Some(uid) = d.get("uploadId").and_then(|x| x.as_str()) {
                     let bytes = decode_base64_bytes(&state.ext.community_publish.private_b64);
                     let mut hm = serde_json::Map::new();
-                    let sid = state.ext.setting_str("toneSharing.sessionId", "");
+                    let sid = state.ext.setting_str(app_config::TONE_SHARING_SESSION_ID, "");
                     if !sid.is_empty() { hm.insert("x-session-id".into(), json!(sid)); }
                     hm.insert("Content-Type".into(), json!("application/zip"));
                     self.http_request(&format!("ts-pub:put-priv:{uid}"), "PUT", &format!("{TONE_SHARING_API}/uploads/{uid}"), &Value::Object(hm).to_string(), &bytes, false);
@@ -4947,7 +4973,7 @@ impl ProtocolClient {
             "ts-pub:publish" => {
                 state.ext.community_publish.step = "done".to_string();
                 state.ext.community_publish.error.clear();
-                state.set_toast(format!("Published '{}' to Tone Sharing!", state.ext.community_publish.title));
+                state.set_toast(tr_args("app.publishedToToneSharing", &[("title", &state.ext.community_publish.title)]));
             }
             _ => {}
         }
@@ -5076,14 +5102,6 @@ impl ProtocolClient {
 
     pub fn get_resource_tag_facets(&self, resource_type: &str) {
         self.send("getResourceTagFacets", json!({ "resourceType": resource_type }));
-    }
-
-    pub fn save_resource_filter(&self, filter: Value) {
-        self.send("saveResourceFilter", json!({ "filter": filter }));
-    }
-
-    pub fn delete_resource_filter(&self, id: &str) {
-        self.send("deleteResourceFilter", json!({ "id": id }));
     }
 
     pub fn move_preset_folder(&self, folder_id: &str, new_parent_id: &str) {
@@ -5408,16 +5426,16 @@ impl ProtocolClient {
             state.ext.community_loading = false;
             state.ext.community_error.clear();
             let mut items = Vec::new();
-            if let Some(arr) = state.ext.app_settings.get("toneSharing.installedPacks").and_then(|v| v.as_array()) {
+            if let Some(arr) = state.ext.app_settings.get(app_config::TONE_SHARING_INSTALLED_PACKS).and_then(|v| v.as_array()) {
                 for it in arr {
                     if let Some(id) = it.get("id").and_then(|x| x.as_str()) {
                         items.push(CommunityItem {
                             id: id.to_string(),
                             kind: it.get("kind").and_then(|x| x.as_str()).unwrap_or("pack").to_string(),
                             item_type: it.get("kind").and_then(|x| x.as_str()).unwrap_or("pack").to_string(),
-                            title: it.get("title").and_then(|x| x.as_str()).unwrap_or("Installed Pack").to_string(),
+                            title: it.get("title").and_then(|x| x.as_str()).unwrap_or(tr("app.installedPack")).to_string(),
                             description: it.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            creator_name: it.get("creatorDisplayName").or_else(|| it.get("creatorName")).and_then(|x| x.as_str()).unwrap_or("Installed").to_string(),
+                            creator_name: it.get("creatorDisplayName").or_else(|| it.get("creatorName")).and_then(|x| x.as_str()).unwrap_or(tr("common.installed")).to_string(),
                             creator_handle: String::new(),
                             creator_avatar_url: String::new(),
                             downloads: 0,
@@ -5441,7 +5459,7 @@ impl ProtocolClient {
         state.ext.community_error.clear();
         let page = state.ext.community_page.max(1);
         let (path, hdrs) = if section == "mine" {
-            let sid = state.ext.setting_str("toneSharing.sessionId", "");
+            let sid = state.ext.setting_str(app_config::TONE_SHARING_SESSION_ID, "");
             let h = if sid.is_empty() {
                 "{}".to_string()
             } else {
@@ -5512,10 +5530,10 @@ impl ProtocolClient {
         state.ext.t3k_loading = true;
         state.ext.t3k_error.clear();
         if mode == "favorites" {
-            let token = state.ext.setting_str("tone3000.oauthAccessToken", "");
+            let token = state.ext.setting_str(app_config::TONE3000_OAUTH_ACCESS_TOKEN, "");
             if token.is_empty() {
                 state.ext.t3k_loading = false;
-                state.ext.t3k_error = "Sign in with Tone3000 in Settings -> General to view favourites.".to_string();
+                state.ext.t3k_error = tr("common.signInWithTone3000To").to_string();
                 return;
             }
             let url = format!("{TONE3000_OFFICIAL_API}/tones/favorited?page={page}&page_size=25");
@@ -5603,7 +5621,7 @@ impl ProtocolClient {
         state.ext.t3k_audio_results.clear();
         state.ext.t3k_audio_seed_model = Some((tone.clone(), model.clone()));
         state.ext.t3k_audio_source_label = format!("{} — {}", tone.title, model.name);
-        state.ext.t3k_audio_status = "Searching Tone2Vec for similar A2 captures…".to_string();
+        state.ext.t3k_audio_status = tr("app.searchingTone2vecForSimilarA2").to_string();
 
         let mut payload = json!({
             "model_id": model.id.parse::<i64>().map(Value::from).unwrap_or_else(|_| Value::String(model.id.clone())),
@@ -5622,7 +5640,7 @@ impl ProtocolClient {
             payload["verified_only"] = json!(true);
         }
         let body = payload.to_string();
-        let token = state.ext.setting_str("tone3000.oauthAccessToken", "");
+        let token = state.ext.setting_str(app_config::TONE3000_OAUTH_ACCESS_TOKEN, "");
         let (url, hdrs) = if !token.is_empty() {
             (
                 format!("{TONE3000_OFFICIAL_API}/models/similar"),
@@ -5638,9 +5656,9 @@ impl ProtocolClient {
     }
 
     pub fn toggle_tone3000_favorite(&self, state: &mut ClientState, tone_id: &str) {
-        let token = state.ext.setting_str("tone3000.oauthAccessToken", "");
+        let token = state.ext.setting_str(app_config::TONE3000_OAUTH_ACCESS_TOKEN, "");
         if token.is_empty() {
-            state.set_toast("Sign in with Tone3000 in Settings -> General to favourite tones".to_string());
+            state.set_toast(tr("app.signInWithTone3000In").to_string());
             return;
         }
         let currently_fav = state.ext.t3k_favorites_ids.contains(tone_id);
@@ -5658,10 +5676,10 @@ impl ProtocolClient {
     }
 
     pub fn fetch_backing_tracks(&self, state: &mut ClientState, query: &str) {
-        let api_key = state.ext.setting_str("jam.youtubeApiKey", "");
+        let api_key = state.ext.setting_str(app_config::JAM_YOUTUBE_API_KEY, "");
         if api_key.trim().is_empty() {
             state.ext.backing_loading = false;
-            state.ext.backing_error = "Set your YouTube Data API v3 key below (saved to jam.youtubeApiKey) to search backing tracks.".to_string();
+            state.ext.backing_error = tr("app.setYourYoutubeDataApi").to_string();
             return;
         }
         state.ext.backing_loading = true;
@@ -5672,10 +5690,11 @@ impl ProtocolClient {
         } else if trimmed.to_lowercase().contains("backing track") {
             trimmed.to_string()
         } else {
-            format!("{trimmed} backing track")
+            tr_args("common.backingTrack2", &[("trimmed", &trimmed)])
         };
         let url = format!(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&maxResults=16&q={}&key={}",
+            "{}?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&maxResults=16&q={}&key={}",
+            app_config::LINK_YOUTUBE_SEARCH_API,
             url_encode(&normalized),
             url_encode(api_key.trim())
         );
@@ -5729,15 +5748,15 @@ pub fn decode_html_entities(raw: &str) -> String {
 }
 
 fn sync_settings_to_ext(settings: &serde_json::Map<String, Value>, state: &mut ClientState) {
-    if let Some(pc) = settings.get("performancePads.padCount").and_then(|v| v.as_u64()) {
+    if let Some(pc) = settings.get(app_config::PERFORMANCE_PADS_PAD_COUNT).and_then(|v| v.as_u64()) {
         if matches!(pc, 4 | 6 | 8) {
             state.ext.setlists.pad_count = pc as usize;
         }
     }
-    if let Some(pm) = settings.get("performancePads.mode").and_then(|v| v.as_str()) {
+    if let Some(pm) = settings.get(app_config::PERFORMANCE_PADS_MODE).and_then(|v| v.as_str()) {
         state.ext.setlists.effects_mode = pm == "effects" && state.ext.feature_enabled("effectsPerformancePads");
     }
-    if let Some(assign) = settings.get("performancePads.assignments").and_then(|v| v.as_object()) {
+    if let Some(assign) = settings.get(app_config::PERFORMANCE_PADS_ASSIGNMENTS).and_then(|v| v.as_object()) {
         let mut parsed = std::collections::HashMap::new();
         for (pid, arr_v) in assign {
             if let Some(arr) = arr_v.as_array() {
@@ -5758,22 +5777,22 @@ fn sync_settings_to_ext(settings: &serde_json::Map<String, Value>, state: &mut C
         }
         state.ext.setlists.effect_assignments = parsed;
     }
-    if let Some(b) = settings.get("riffLibrary.usePresetOnPlayback").and_then(|v| v.as_bool()) {
+    if let Some(b) = settings.get(app_config::RIFF_LIBRARY_USE_PRESET_ON_PLAYBACK).and_then(|v| v.as_bool()) {
         state.ext.riffs.use_preset_on_playback = b;
     }
-    if let Some(st) = settings.get("practiceTool.tabStaves").and_then(|v| v.as_str()) {
+    if let Some(st) = settings.get(app_config::PRACTICE_TOOL_TAB_STAVES).and_then(|v| v.as_str()) {
         if !st.is_empty() {
             state.ext.practice.tab_staves = st.to_string();
         }
     }
-    if let Some(bg) = settings.get("ui.visualizerBackground.image").and_then(|v| v.as_str()) {
+    if let Some(bg) = settings.get(app_config::UI_VISUALIZER_BACKGROUND_IMAGE).and_then(|v| v.as_str()) {
         if bg.is_empty() || is_valid_ui_background_url(bg) {
             state.ext.visualizer_bg_image = bg.to_string();
         }
-    } else if settings.get("ui.visualizerBackground.image").is_some_and(|v| v.is_null()) {
+    } else if settings.get(app_config::UI_VISUALIZER_BACKGROUND_IMAGE).is_some_and(|v| v.is_null()) {
         state.ext.visualizer_bg_image.clear();
     }
-    if let Some(tok) = settings.get("tone3000.oauthAccessToken").and_then(|v| v.as_str()) {
+    if let Some(tok) = settings.get(app_config::TONE3000_OAUTH_ACCESS_TOKEN).and_then(|v| v.as_str()) {
         if !tok.is_empty() && (state.ext.t3k_oauth.status.is_empty() || state.ext.t3k_oauth.status == "disconnected") {
             state.ext.t3k_oauth.status = "connected".to_string();
         } else if tok.is_empty() && state.ext.t3k_oauth.status == "connected" {
@@ -5781,12 +5800,12 @@ fn sync_settings_to_ext(settings: &serde_json::Map<String, Value>, state: &mut C
             state.ext.t3k_oauth.username.clear();
         }
     }
-    if let Some(u) = settings.get("tone3000.oauthUsername").and_then(|v| v.as_str()) {
+    if let Some(u) = settings.get(app_config::TONE3000_OAUTH_USERNAME).and_then(|v| v.as_str()) {
         if !u.is_empty() {
             state.ext.t3k_oauth.username = u.to_string();
         }
     }
-    if let Some(arr) = settings.get("scaleGuide.progressions").and_then(|v| v.as_array()) {
+    if let Some(arr) = settings.get(app_config::SCALE_GUIDE_PROGRESSIONS).and_then(|v| v.as_array()) {
         state.ext.scale_guide.user_progressions = arr
             .iter()
             .filter_map(|entry| {
@@ -5799,7 +5818,7 @@ fn sync_settings_to_ext(settings: &serde_json::Map<String, Value>, state: &mut C
                     .and_then(|x| x.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("My progression")
+                    .unwrap_or(tr("common.myProgression"))
                     .to_string();
                 let chords: Vec<String> = entry
                     .get("chords")
@@ -5818,13 +5837,13 @@ fn sync_settings_to_ext(settings: &serde_json::Map<String, Value>, state: &mut C
             })
             .collect();
     }
-    if let Some(fade) = settings.get("ui.visualizerBackground.fade").and_then(|v| v.as_f64()) {
+    if let Some(fade) = settings.get(app_config::UI_VISUALIZER_BACKGROUND_FADE).and_then(|v| v.as_f64()) {
         // Stored as a whole percent 0-90, as the WebView and Nano Q keep it (visualizerBackground.ts).
         // Older Rune builds stored a fraction; one that is not whole still reads as that.
         let pct = if fade > 0.9 || fade.fract() == 0.0 { fade } else { fade * 100.0 };
         state.ext.visualizer_bg_fade = (pct.round().clamp(0.0, 90.0)) / 100.0;
     }
-    if let Some(sgv) = settings.get("scaleGuide.view").and_then(|v| v.as_object()) {
+    if let Some(sgv) = settings.get(app_config::SCALE_GUIDE_VIEW).and_then(|v| v.as_object()) {
         let sg = &mut state.ext.scale_guide;
         if let Some(m) = sgv.get("mode").and_then(|v| v.as_str()) { sg.mode = m.to_string(); }
         // A pitch class 0-11, as the WebView and the engine use it; older Rune builds stored a name.
@@ -5868,7 +5887,8 @@ fn parse_blend_library(
                 .and_then(|x| x.as_array())
                 .map(|ma| {
                     ma.iter()
-                        .map(|mv| {
+                        .enumerate()
+                        .map(|(index, mv)| {
                             let mut params = std::collections::BTreeMap::new();
                             if let Some(po) = mv.get("parameters").and_then(|x| x.as_object()) {
                                 for (k, pv) in po {
@@ -5893,12 +5913,20 @@ fn parse_blend_library(
                                         list.iter().find(|r| r.id == rid).map(|r| r.name.clone())
                                     })
                                 })
-                                .unwrap_or_else(|| if rid.is_empty() { "Model".to_string() } else { rid.clone() });
+                                .unwrap_or_else(|| if rid.is_empty() { tr("common.model").to_string() } else { rid.clone() });
+                            let parameter_id = mv.get("parameterId").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            let parameter_value = crate::blend_mix::sweep_position(
+                                mv.get("parameterValue").and_then(|x| x.as_f64()),
+                                &parameter_id,
+                                &params,
+                                index,
+                                ma.len(),
+                            );
                             BlendModelMapping {
                                 resource_id: rid,
                                 name,
-                                parameter_id: mv.get("parameterId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                                parameter_value: mv.get("parameterValue").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                                parameter_id,
+                                parameter_value,
                                 parameters: params,
                                 level_trim_db: mv.get("levelTrimDb").and_then(|x| x.as_f64()).unwrap_or(0.0),
                             }
@@ -5918,7 +5946,7 @@ fn parse_blend_library(
                 .unwrap_or_default();
             Some(BlendDefinition {
                 id,
-                name: bv.get("name").and_then(|x| x.as_str()).unwrap_or("Blend").to_string(),
+                name: bv.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.blend")).to_string(),
                 category: bv.get("category").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 mode: bv
                     .get("blendMode")
@@ -5949,7 +5977,7 @@ fn parse_composite_library(arr: &[Value]) -> Vec<CompositeDefinition> {
                     pa.iter()
                         .map(|pv| CompositeExposedParam {
                             param_id: pv.get("paramId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            display_name: pv.get("displayName").and_then(|x| x.as_str()).unwrap_or("Param").to_string(),
+                            display_name: pv.get("displayName").and_then(|x| x.as_str()).unwrap_or(tr("app.param")).to_string(),
                             node_id: pv.get("nodeId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                             node_param_key: pv.get("nodeParamKey").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                             min_value: pv.get("minValue").and_then(|x| x.as_f64()),
@@ -5968,7 +5996,7 @@ fn parse_composite_library(arr: &[Value]) -> Vec<CompositeDefinition> {
                     ra.iter()
                         .map(|rv| CompositeExposedResource {
                             resource_id: rv.get("resourceId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            display_name: rv.get("displayName").and_then(|x| x.as_str()).unwrap_or("Resource").to_string(),
+                            display_name: rv.get("displayName").and_then(|x| x.as_str()).unwrap_or(tr("common.resource")).to_string(),
                             node_id: rv.get("nodeId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                             resource_type: rv.get("resourceType").and_then(|x| x.as_str()).unwrap_or("nam").to_string(),
                             resource_index: rv.get("resourceIndex").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
@@ -5994,7 +6022,7 @@ fn parse_composite_library(arr: &[Value]) -> Vec<CompositeDefinition> {
                 .unwrap_or_default();
             Some(CompositeDefinition {
                 id,
-                name: cv.get("name").and_then(|x| x.as_str()).unwrap_or("Composite").to_string(),
+                name: cv.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.composite3")).to_string(),
                 category: cv.get("category").and_then(|x| x.as_str()).unwrap_or("channel").to_string(),
                 description: cv.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 author: cv.get("author").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -6014,7 +6042,7 @@ fn parse_custom_effect_library(arr: &[Value]) -> Vec<CustomEffectEntry> {
             let id = ev.get("id").and_then(|x| x.as_str())?.to_string();
             Some(CustomEffectEntry {
                 id,
-                name: ev.get("name").and_then(|x| x.as_str()).unwrap_or("Custom Effect").to_string(),
+                name: ev.get("name").and_then(|x| x.as_str()).unwrap_or(tr("common.customEffect")).to_string(),
                 category: ev.get("category").and_then(|x| x.as_str()).unwrap_or("utility").to_string(),
                 description: ev.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 origin: ev.get("origin").and_then(|x| x.as_str()).unwrap_or("local").to_string(),
@@ -6076,7 +6104,7 @@ fn apply_preset_archive_session(v: &Value, state: &mut ClientState) {
         archive_name: v
             .get("archiveName")
             .and_then(|x| x.as_str())
-            .unwrap_or("Archive Session")
+            .unwrap_or(tr("app.archiveSession"))
             .to_string(),
         archive_key: v
             .get("archiveKey")

@@ -11,7 +11,7 @@ Implemented across `nano-rune/` and `nano-rune/bridge/` with WebView UI (`core/u
 - **Control Bar & Overlays**: Collapsible wide control bar with Input/Output level meters (LED ladder or Studio 1973 analog VU needle gauges), **Input Levelling** flyout + **Train Input Level** modal, **Input Mode** selector (`Auto`, `Mono L`, `Mono R`, `Stereo`, `Sum`), **Gate Settings + Noise Floor Learn** flyout, full WebView **Preset Toolbar** (`New ▾`, `Edit`, `Save`, `Save As`, `Random`, `Back`, `Fwd`, `Publish`, `⋯`), **Save Preset** & **Preset Details** modals, **Output Quick Mute & DSP Status** flyout, compact top bar, Controls sheet, and Global 4-Band EQ modal.
 - **Footer & Popovers**: Chain Undo/Redo/A-B/Copy, Demo Audio player & loop, Tools (`Setlists`, `Tuner`, `MIDI`, `Rec`, `Loop`), Tempo (`BPM` popover, `TAP`, Metronome modal, quick click toggle), 4×2 Theme Flyout with live thumbnails + UI Zoom + Layout density selector, and full **Preset Library Popover** (`Presets` / `Multi-Rig` tabs, Folder Tree, 5-star ratings, `+Mix`, Details).
 - **Global Modals & Docked Looper**: **Chromatic Tuner** modal (+ guided **Intonation Check** mode, A4 calibration, mute, cents/Hz toggle), **Metronome** modal (Volume/Pan knobs, BPM ±1/±5 + Tap Tempo, Time Signatures, Sounds, Subdivisions, clickable **Beat Accent Grid** `H/M/L/S`), **MIDI & Automation** modal (`Mappings`, `Keyboard`, `MIDI Log` + right-click MIDI Learn context menu), and docked **Looper Strip** (+ expandable **Layers** panel with volume, mute, reverse, delete, re-amp).
-- **Signal Chain & Multi-Rig Mixer**: Scene bar with double-click inline rename, **Multi-Rig Mixer** tab strip & inline per-rig Mix/Pan/Mute/Solo strips, wrapped multi-row chain with return cables, 36 px cables with arrowheads and `+` insert dots (right-click to split parallel), skinned node cards (plain, equipment artwork overhang, compact 42×42 icon tiles), parallel split/join rails, telemetry LEDs, hover bypass/remove buttons, right-click context menu, and searchable 3-column FX Library picker.
+- **Signal Chain & Multi-Rig Mixer**: Scene bar with double-click inline rename, **Multi-Rig Mixer** tab strip & inline per-rig Mix/Pan/Mute/Solo strips, chain wrapped onto lines that share a left edge and are joined by one return cable each, cables that light up with running pulses while signal passes, `+` insert buttons on them (right-click to split parallel), skinned node cards (plain, equipment artwork overhang, compact 42×42 icon tiles), parallel split/join rails, telemetry LEDs, hover bypass/remove buttons, right-click context menu, and searchable 3-column FX Library picker.
 - **Effect Shell & Specialized Effect Panels**: Skinned effect shell (including Studio 1973 walnut side cheeks and Studio 2003 corner screws), inline Rename pencil, center live **Peak Meter Rail** + inline **DSP Status Drawer**, optional **Channels** selector (`Follow` / `Mono` / `Mono L` / `Mono R`), Effect Presets flyout with Save/Delete, plus dedicated WebView-parity custom panels for:
   - **IR Cabinet**: Side-by-side IR A / Center Blend (`L/R`, Gain, Phase) / IR B cards + **Dual-IR Alignment** (Cross-Correlation / Peak modes, Auto-Align, Delay ms)
   - **Graphic EQ**: Interactive vertical fader rack with center 0 dB fill + double-click reset + Reset Flat
@@ -45,16 +45,20 @@ nano-rune/
     ├── model.rs             # ClientState, SignalGraph, EffectCatalog, ParamFormat parity
     ├── model_ext.rs         # Extended models (Tuner, Metronome, Looper, Tones, Jam, Setlist, DSP)
     ├── chain_layout.rs      # Serial + nested parallel split/join DAG layout
+    ├── signal_flow.rs       # Which nodes pass signal, lighting the chain's cables
     ├── protocol.rs          # Core JSON engine protocol client
     ├── protocol_ext.rs      # Extended protocol handlers + async bridge HTTP (T3K/Sharing/Jam)
     ├── app_state.rs         # UI state, responsive breakpoints, popovers/modals, undo/redo/A/B
-    ├── main.rs              # Rune AppSpec entry point + 19 headless verification scenes
+    ├── main.rs              # Rune AppSpec entry point + headless verification scenes
     └── ui/
         ├── widgets.rs       # Icons, dressed backdrops, skinned buttons, toggles, knobs, meters/VU
+        ├── fit_row.rs       # A button row that drops labels to icons, then wraps, when short of room
+        ├── side_menu.rs     # A page's menu as a strip of tabs over it in the compact layout
         ├── shell.rs         # Full & Compact frames, split handle, docked looper, overlay router
         ├── control_bar.rs   # Wide/Compact control bars, 9 flyouts/modals, Controls sheet, Global EQ
         ├── footer.rs        # Wide/Compact footers, BPM popover, Theme Flyout, Preset Library popover
         ├── chain.rs         # Signal chain, Multi-Rig Mixer, inline scene rename, NodeCards, FX Library
+        ├── chain_strip.rs   # The chain's lines, cables, return cables and parallel blocks
         ├── effect_panel.rs  # Effect shell, peak meter rail, DSP drawer, resource slots, pickers
         ├── custom_effects.rs# 8 specialized effect panels (IR Cab A/B, GEQ, MB, Analyzer, 3D, Mixer...)
         ├── plots.rs         # Parametric/Graphic EQ curve + handles, Cab/IR curve, Dynamics plot
@@ -67,19 +71,22 @@ nano-rune/
 
 ## Running Inside JUCE (`Soundshed Guitar.exe` — Experimental Toggle)
 
-When enabled via the experimental setting **`ui.runeNativeEditor`** (**Settings → User Interface → Use Rust Rune for Nano UI**), selecting **Native (Nano)** UI launches the Rust Rune UI embedded directly inside the JUCE window via `juce/source/RuneUiEditor.{h,cpp}` and `soundshed_nano_rune_ui.dll` (`rune::embed::LayerHost::from_window_handle_app`).
+When enabled via the experimental setting **`ui.runeNativeEditor`** (**Settings → User Interface → Use Rust Rune for Nano UI**), selecting **Native (Nano)** UI launches the Rust Rune UI embedded directly inside the JUCE window via `juce/source/RuneUiEditor.{h,cpp}` and the Rune UI library (`rune::embed::LayerHost`). `build_windows.bat`, `build_macos.sh` and `build_linux.sh` build that library and ship it: see [BUILD.md](../BUILD.md#rune-ui).
+
+- **Windows**: draws into a child HWND with Direct3D 12 and takes its own input.
+- **macOS and Linux**: draws into a surface over the editor (`juce/source/RuneUiSurface*`: a Metal layer, or an X11 window drawn with Vulkan or OpenGL). The surface lets input through to JUCE, which `RuneUiEditor` passes on. YouTube backing tracks open in the browser: only Windows has a web view for them. The macOS side has not been built or run yet (2026-12-17).
 
 - **100% of audio stays in JUCE**: ASIO/WASAPI audio devices, MIDI I/O, DAW plugin hosting (`processBlock`), demo audio playback, tuner, metronome, looper, and hosted VST3/AU plugins all run through `PluginProcessorAdapter` untouched.
 - **Live 3-way editor switching**: You can toggle seamlessly between WebView, C++ Nano Q, and Rust Rune at runtime without interrupting audio.
-- **DLL discovery**: `RuneUiEditor` automatically locates `soundshed_nano_rune_ui.dll` from `$env:SOUNDSHED_RUNE_UI_DLL`, next to `Soundshed Guitar.exe`, or from `nano-rune\target\release\`. If the DLL is missing, JUCE falls back cleanly to the C++ Nano Q editor.
+- **Finding the library**: `RuneUiEditor` takes the file `SOUNDSHED_RUNE_UI_DLL` names, one beside the app or plugin binary, `nano-rune/target/release` (only for a build run from this repository), or the installed copy, in that order. If there is none, or Rune can't start (no usable GPU, say), the C++ Nano Q editor is used.
 
 ```powershell
-# 1. Build soundshed_nano_rune_ui.dll (and standalone soundshed-nano-rune.exe)
+# 1. Build soundshed_nano_rune_ui.dll
 $env:CARGO_HOME = 'C:\Users\chris\.cargo'
 $env:RUSTUP_HOME = 'D:\Rust\rustup'
 $env:PATH = "D:\Rust\rustup\toolchains\stable-x86_64-pc-windows-msvc\bin;$env:PATH"
 cd c:\Work\GIT\soundshed-guitar\nano-rune
-cargo build --release
+cargo build --release --lib
 
 # 2. Build JUCE Standalone (includes RuneUiEditor + toggle in WebView and Nano Q)
 cmake --build c:\Work\GIT\soundshed-guitar\juce\Builds --config Release --target SoundshedGuitar_Standalone -- /m
@@ -121,6 +128,8 @@ $exe = 'c:\Work\GIT\soundshed-guitar\nano-rune\target\release\soundshed-nano-run
 & $exe --scene light          --size 1280x820 --snap D:\t\light.png
 & $exe --scene theme-flyout   --size 1280x820 --snap D:\t\theme-flyout.png
 & $exe --scene fx-picker      --size 1280x820 --snap D:\t\fx-picker.png
+& $exe --scene chain-split    --size 1000x760 --snap D:\t\chain-split.png
+& $exe --scene chain-split-playing --size 1280x820 --realtime --at 1 --snap D:\t\chain-playing.png
 & $exe --scene eq-view        --size 1280x820 --snap D:\t\eq-view.png
 & $exe --scene preset-chooser --size 1280x820 --snap D:\t\preset-chooser.png
 & $exe --scene ir-cab         --size 1280x820 --snap D:\t\ir-cab.png
@@ -134,6 +143,10 @@ $exe = 'c:\Work\GIT\soundshed-guitar\nano-rune\target\release\soundshed-nano-run
 & $exe --scene setlist        --size 1280x820 --snap D:\t\setlist.png
 & $exe --scene settings-dsp   --size 1280x820 --snap D:\t\settings-dsp.png
 ```
+
+`chain-split` is a chain long enough to wrap, with a split in it. `chain-split-playing` plays the demo clip through it, so the cables are lit.
+
+Scenes pick the layout from the window size, as the app does (`dark-wide` is always full). Each dialog that no other scene opens has its own `dialog-*` scene, such as `dialog-save-preset` or `dialog-blend-editor`; `--list-scenes` names them all. Check a dialog at 390x844 and 320x640 as well as at desktop size.
 
 Scenes that wait on the network (Community feed, TONE3000, Backing Tracks) need `--realtime`: without it a headless run advances simulated time, and `--at 8` passes long before the HTTP reply lands. Drive taps with `--script file.json` (a JSON array of `{"t": secs, "type": "tap", "key": "<element key>"}`) and dump element keys with `--tree out.json`:
 

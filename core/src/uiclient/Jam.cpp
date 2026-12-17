@@ -1,5 +1,6 @@
 #include "uiclient/Jam.h"
 
+#include "i18n/Strings.h"
 #include "uiclient/ToneSharing.h"
 
 #include <algorithm>
@@ -137,7 +138,7 @@ std::string NormalizeQuery(const std::string& rawQuery)
         }
     }
 
-    return collapsed + " backing track";
+    return Tr("common.backingTrack2", {{"trimmed", collapsed}});
 }
 
 std::string DecodeYouTubeText(const std::string& value)
@@ -211,7 +212,8 @@ std::string DecodeYouTubeText(const std::string& value)
 
 std::string SearchUrl(const std::string& normalizedQuery, const std::string& apiKey)
 {
-    return "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&maxResults=" +
+    return std::string(links::kYoutubeSearchApi) +
+           "?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&maxResults=" +
            std::to_string(kSearchMaxResults) + "&q=" + tones::EncodeQueryValue(normalizedQuery) +
            "&key=" + tones::EncodeQueryValue(apiKey);
 }
@@ -254,7 +256,7 @@ std::vector<Video> ParseSearchResults(const nlohmann::json& payload)
         const auto channel = snippet->find("channelTitle");
         video.channelTitle = channel != snippet->end() && channel->is_string()
                                  ? DecodeYouTubeText(channel->get<std::string>())
-                                 : std::string("Unknown channel");
+                                 : std::string(Tr("jam.unknownChannel"));
 
         if (const auto thumbs = snippet->find("thumbnails"); thumbs != snippet->end() && thumbs->is_object())
         {
@@ -291,7 +293,7 @@ std::string DescribeError(const nlohmann::json& payload)
         }
     }
 
-    return "Request failed.";
+    return Tr("common.requestFailed2");
 }
 
 std::string ApiKey(const nlohmann::json& appSettings)
@@ -424,12 +426,12 @@ nlohmann::json SearchCacheJson(const std::string& query, const std::vector<Video
 
 std::string EmbedUrl(const std::string& videoId)
 {
-    return "https://api-guitar.soundshed.com/v1/embed/youtube?v=" + tones::EncodeQueryValue(videoId);
+    return std::string(links::kYoutubeEmbed) + "?v=" + tones::EncodeQueryValue(videoId);
 }
 
 std::string WatchUrl(const std::string& videoId)
 {
-    return "https://www.youtube.com/watch?v=" + tones::EncodeQueryValue(videoId);
+    return std::string(links::kYoutubeWatch) + "?v=" + tones::EncodeQueryValue(videoId);
 }
 
 bool StaysInWebView(const std::string& url)
@@ -439,7 +441,7 @@ bool StaysInWebView(const std::string& url)
 
     // The player's wrapper page (juce/source/PluginEditor.cpp keeps it in the web view for the
     // same reason).
-    if (starts("https://api-guitar.soundshed.com/") && lower.find("/embed/") != std::string::npos)
+    if (starts((std::string(links::kSoundshedApiOrigin) + "/").c_str()) && lower.find("/embed/") != std::string::npos)
     {
         return true;
     }

@@ -7,6 +7,8 @@
  */
 import { inputModeIcon } from "./inputModeIcons.js";
 import { getUiZoom } from "./pointerDrag.js";
+import { uiIcon } from "./uiIcon.js";
+import { tr } from "./i18n.js";
 
 export type SuggestedMonoMode = "mono1" | "mono2";
 
@@ -29,8 +31,7 @@ const VIEWPORT_MARGIN = 8;
 const POPOVER_GAP = 6;
 
 const CLOSE_ICON =
-  '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5" ' +
-  'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+  uiIcon("ui-close");
 
 let popoverEl: HTMLDivElement | null = null;
 let dismissTimer: ReturnType<typeof setTimeout> | null = null;
@@ -273,19 +274,19 @@ export function showOtherInputHint(
 
   const title = document.createElement("div");
   title.className = "input-mode-switch-hint-title";
-  title.textContent = `Signal on Input ${activeInputNum}`;
+  title.textContent = tr("common.signalOnInput", { activeInputNum });
 
   const subtitle = document.createElement("div");
   subtitle.className = "input-mode-switch-hint-subtitle";
-  subtitle.textContent = `Input ${currentInputNum} is currently selected.`;
+  subtitle.textContent = tr("common.inputIsCurrentlySelected", { inputNum: currentInputNum });
 
   copy.append(title, subtitle);
 
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "input-mode-switch-hint-close";
-  closeBtn.setAttribute("aria-label", "Dismiss input switch suggestion");
-  closeBtn.title = "Dismiss";
+  closeBtn.setAttribute("aria-label", tr("audio.dismissInputSwitchSuggestion"));
+  closeBtn.title = tr("common.dismiss");
   closeBtn.innerHTML = CLOSE_ICON;
   closeBtn.addEventListener("click", () => {
     dismissOtherInputHint();
@@ -299,7 +300,7 @@ export function showOtherInputHint(
   const switchBtn = document.createElement("button");
   switchBtn.type = "button";
   switchBtn.className = "input-mode-switch-hint-switch";
-  switchBtn.textContent = `Switch to Input ${activeInputNum}`;
+  switchBtn.textContent = tr("common.switchToInput", { activeInputNum });
   switchBtn.addEventListener("click", () => {
     // Close first before switching so outside-click handlers never see a detached target.
     hideOtherInputHint();

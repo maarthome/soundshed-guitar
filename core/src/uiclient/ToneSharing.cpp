@@ -1,6 +1,7 @@
 #include "uiclient/ToneSharing.h"
 
 #include "dsp/EffectGuids.h"
+#include "i18n/Strings.h"
 #include "presets/PresetTypes.h"
 #include "uiclient/ClientState.h"
 #include "uiclient/NodeLabels.h"
@@ -210,8 +211,8 @@ Response ParseResponse(int status, const std::string& body, const std::string& s
 
     if (!response.ok && response.error.empty())
     {
-        response.error = status == 0 ? "Could not reach Soundshed. Check your connection."
-                                     : "Request failed (" + std::to_string(status) + ")";
+        response.error = status == 0 ? Tr("toneSharing.couldNotReachSoundshedCheck")
+                                     : Tr("common.requestFailed", {{"status", status}});
     }
 
     // Sign-in hands the session out in the body; the header takes precedence if both do.
@@ -785,8 +786,9 @@ std::string ModerationLabel(const std::string& status)
 std::string NoMatchText(const std::string& query, const std::string& tag)
 {
     const auto q = Trimmed(query);
-    return "No community presets match" + (q.empty() ? std::string() : " \"" + q + "\"") +
-           (tag.empty() ? std::string() : " with the tag \"" + tag + "\"") + ".";
+    return Tr("toneSharing.noCommunityPresetsMatch",
+              {{"searchQuery", (q.empty() ? std::string() : " \"" + q + "\"")},
+               {"tagFilter", (tag.empty() ? std::string() : Tr("toneSharing.withTheTag", {{"tagFilter", tag}}))}});
 }
 
 std::string LoadedText(std::size_t loaded, bool more)
@@ -808,12 +810,11 @@ std::string MissingModelsNotice(std::size_t presetCount, const std::vector<std::
         names += (names.empty() ? "" : ", ") + name;
     }
 
-    const bool one = missing.size() == 1;
-    return (presetCount == 1 ? std::string("The preset was imported")
-                             : std::to_string(presetCount) + " presets imported") +
-           ", but " + (one ? "this model" : "these models") + " could not be downloaded and " +
-           (one ? "its slot is" : "their slots are") + " left empty: " + names +
-           ". A model goes missing when its creator removes, replaces or hides it.";
+    return Tr("presets.butTheseModelsCouldNot",
+              {{"importedSummary", (presetCount == 1 ? std::string(Tr("toneSharing.thePresetWasImported"))
+                                                     : Tr("common.presetsImported", {{"count", presetCount}}))},
+               {"count", missing.size()},
+               {"names", names}});
 }
 
 namespace
@@ -1077,7 +1078,7 @@ std::string DescribeGainStage(const GraphNode& node, const ClientState& state)
 {
     if (node.type == EffectGuids::kAmpBuiltin)
     {
-        return "an amp";
+        return Tr("effects.anAmp");
     }
 
     if (IsNamEffectType(node.type))
@@ -1086,23 +1087,23 @@ std::string DescribeGainStage(const GraphNode& node, const ClientState& state)
 
         if (std::find(classes.begin(), classes.end(), "pedal") != classes.end())
         {
-            return "a pedal model";
+            return Tr("effects.aPedalModel");
         }
 
         if (std::find(classes.begin(), classes.end(), "full-rig") != classes.end())
         {
-            return "a full-rig model";
+            return Tr("effects.aFullRigModel");
         }
 
-        return "an amp model";
+        return Tr("effects.anAmpModel");
     }
 
-    return "a drive";
+    return Tr("effects.aDrive");
 }
 
 std::string DescribeCabStage(const GraphNode& node)
 {
-    return IsNamEffectType(node.type) ? "the full-rig model" : "the cab";
+    return IsNamEffectType(node.type) ? Tr("effects.theFullRigModel") : Tr("effects.theCab");
 }
 
 std::vector<SignalChainIssue> FindIssuesInGraph(const SignalGraph& graph, const ClientState& state,
@@ -1169,7 +1170,8 @@ std::vector<SignalChainIssue> FindIssuesInGraph(const SignalGraph& graph, const 
                 reported.insert(node.id);
                 const std::string nodeName = NodeDisplayName(state, node);
                 const std::string cabNodeName = NodeDisplayName(state, cab);
-                const std::string where = sceneTitle.empty() ? std::string{} : (" in scene \"" + sceneTitle + "\"");
+                const std::string where =
+                    sceneTitle.empty() ? std::string{} : (Tr("common.inScene", {{"sceneTitle", sceneTitle}}));
 
                 SignalChainIssue issue;
                 issue.nodeId = node.id;
@@ -1177,9 +1179,11 @@ std::vector<SignalChainIssue> FindIssuesInGraph(const SignalGraph& graph, const 
                 issue.cabNodeId = cab.id;
                 issue.cabNodeName = cabNodeName;
                 issue.sceneTitle = sceneTitle;
-                issue.message = "\"" + nodeName + "\" is " + DescribeGainStage(node, state) + " after " +
-                                DescribeCabStage(cab) + " \"" + cabNodeName + "\"" + where +
-                                ". Drives and amps belong before the cab or full-rig model.";
+                issue.message = Tr("effects.isAfterDrivesAndAmps", {{"nodeName", nodeName},
+                                                                    {"node", DescribeGainStage(node, state)},
+                                                                    {"cab", DescribeCabStage(cab)},
+                                                                    {"cabNodeName", cabNodeName},
+                                                                    {"where", where}});
                 issues.push_back(std::move(issue));
             }
         }
@@ -1323,8 +1327,7 @@ std::string SummarizeSignalChainIssues(const std::vector<SignalChainIssue>& issu
     }
 
     const std::size_t extra = issues.size() - 1;
-    return issues[0].message + " (" + std::to_string(extra) + " more chain " + (extra == 1 ? "problem" : "problems") +
-           ")";
+    return Tr("toneSharing.moreChainProblems", {{"message", issues[0].message}, {"count", extra}});
 }
 
 std::optional<LocalPublishConsent> ReadLocalPublishConsent(const nlohmann::json& appSettings)

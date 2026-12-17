@@ -704,6 +704,8 @@ set(GUITARFX_CORE_SOURCES
     src/controller/PluginControllerSetlists.cpp
     src/controller/PluginControllerMixer.cpp
     src/controller/PluginControllerDemo.cpp
+    src/controller/InputModePresentation.h
+    src/controller/InputModePresentation.cpp
     src/controller/internal/BlendSupport.h
     src/controller/internal/BlendSupport.cpp
     src/controller/internal/ControllerUtils.h
@@ -946,6 +948,9 @@ set(GUITARFX_CORE_SOURCES
     src/dsp/BeatGridAnalyzer.cpp
     src/dsp/StemSeparator.h
     src/dsp/StemSeparator.cpp
+    src/i18n/Strings.h
+    src/i18n/Strings.cpp
+    src/i18n/Strings.generated.cpp
     src/net/Http.h
     src/net/Http.cpp
     src/net/Tone3000OAuth.h

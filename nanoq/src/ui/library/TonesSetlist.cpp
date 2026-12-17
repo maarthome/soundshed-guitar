@@ -13,9 +13,11 @@
 //
 // The toolbar's Setlist button shows and hides it (tones.local.setlistPanel, shared with the web).
 
+#include "config/AppConfig.generated.h"
 #include "ui/dialogs/DialogChrome.h"
 #include "ui/shell/Shell.h"
 
+#include "ui/UiText.h"
 #include "uiclient/PresetBrowse.h"
 
 #include <algorithm>
@@ -26,7 +28,7 @@ using namespace guitarfx::uiclient;
 
 namespace
 {
-constexpr const char* kSetlistPanelSetting = "tones.local.setlistPanel";
+constexpr const char* kSetlistPanelSetting = guitarfx::settings::kTonesLocalSetlistPanel;
 } // namespace
 
 bool Shell::TonesSetlistShown() const
@@ -78,9 +80,10 @@ Ptr Shell::BuildTonesSetlist(float width)
     const int padCount = PerformancePadCount(mState);
 
     // ── The heading: SETLIST and Add bank; under it the bank to jump to and the pad count ──
-    auto title = std::make_shared<Text>(mTheme, "Setlist", 13.0f, Weight::SemiBold);
+    auto title = std::make_shared<Text>(mTheme, Tr("common.setlist"), 13.0f, Weight::SemiBold);
     title->AccessHeading(2);
-    auto add = std::make_shared<Button>(mTheme, "Add bank", [this] { AddSetlistBank(); }, Button::Style::Plain);
+    auto add =
+        std::make_shared<Button>(mTheme, Tr("setlist.addBank"), [this] { AddSetlistBank(); }, Button::Style::Plain);
     add->TextSize(11.0f).MinWidth(76);
 
     std::vector<Ptr> controls;
@@ -88,7 +91,7 @@ Ptr Shell::BuildTonesSetlist(float width)
     if (mState.setlists.size() > 1 && setlist != nullptr)
     {
         auto bank = std::make_shared<PickerField>(mTheme, mIcons);
-        bank->AccessName("Bank");
+        bank->AccessName(Tr("common.bank2"));
         bank->Set(SetlistBankLabel(setlist) + " \xC2\xB7 " + setlist->name);
         bank->onClick = [this, weak = std::weak_ptr<PickerField>(bank)] {
             const auto field = weak.lock();
@@ -121,12 +124,12 @@ Ptr Shell::BuildTonesSetlist(float width)
         controls.push_back(Stretch());
     }
 
-    auto padsLabel = std::make_shared<Text>(mTheme, "PADS", 10.0f, Weight::SemiBold);
+    auto padsLabel = std::make_shared<Text>(mTheme, TrUpper("setlist.pads"), 10.0f, Weight::SemiBold);
     padsLabel->Colour(mTheme.TextSecondary());
     controls.push_back(FixedWidth(30, Middle(padsLabel)));
     controls.push_back(HGap(6));
     auto count = std::make_shared<PickerField>(mTheme, mIcons);
-    count->AccessName("Pads per bank");
+    count->AccessName(Tr("setlist.padsPerBank"));
     count->Set(std::to_string(padCount));
     count->onClick = [this, padCount, weak = std::weak_ptr<PickerField>(count)] {
         const auto field = weak.lock();
@@ -156,9 +159,7 @@ Ptr Shell::BuildTonesSetlist(float width)
     auto pads = BuildSetlistPadGrid(true, 2);
 
     // The help line (.tones-setlist-hint, the web's SETLIST_BUILDER_HINT).
-    auto hint = std::make_shared<Paragraph>(mTheme,
-                                            "Drag presets from the list onto the numbered pads to set the setlist's "
-                                            "order. Drag a pad onto another to move it; \xC3\x97 empties it.",
+    auto hint = std::make_shared<Paragraph>(mTheme, Tr("setlist.dragPresetsFromTheList"),
                                             std::max(120.0f, width - 6.0f), 11.0f);
     hint->Colour(mTheme.TextSecondary());
 

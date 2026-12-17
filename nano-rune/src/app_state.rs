@@ -1,9 +1,12 @@
 #![allow(dead_code)]
 
+use crate::i18n::{tr, tr_args};
+use crate::app_config;
 use crate::assets::{Assets, resolve_ui_asset_root};
 use crate::bridge::{EmbeddedHostLink, EngineBridge, EngineTransport};
 use crate::model::*;
 use crate::protocol::ProtocolClient;
+use crate::saved_filters::{self, LibraryFilter, SavedFilter};
 use crate::theme::Theme;
 use crate::text_field::TextEdit;
 use std::collections::{BTreeMap, HashSet};
@@ -73,6 +76,10 @@ pub enum ConfirmAction {
     DeleteRiff(String),
     DeletePracticeProject(String),
     DeleteFolder(String),
+    /// Take a model/IR folder (by path) off the library's list; its files stay on disk.
+    RemoveLibraryFolder(String),
+    /// A saved library filter, by name.
+    DeleteSavedFilter(String),
     DeleteLibraryResource(String, String), // (resource_type, resource_id)
     /// Several library entries at once (the bulk bar), as (resource_type, resource_id).
     DeleteLibraryResources(Vec<(String, String)>),
@@ -95,6 +102,21 @@ pub enum ConfirmAction {
     Noop,
     RenamePresetFolder(String),
     DeleteMultiRigPreset(String),
+}
+
+impl ConfirmAction {
+    /// Whether it takes something away for good; its button is drawn as a warning.
+    pub fn is_destructive(&self) -> bool {
+        !matches!(
+            self,
+            Self::DownloadMissingModels(..)
+                | Self::OverwriteSetlistPad(..)
+                | Self::OverwriteEffectPreset(..)
+                | Self::LoadLooperProject(..)
+                | Self::RenamePresetFolder(..)
+                | Self::Noop
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -253,6 +275,8 @@ pub struct AppState {
     pub assets: Assets,
     /// Meters and signal lights that repaint without a view build.
     pub live_levels: crate::live_levels::LiveLevels,
+    /// Which nodes pass signal, lighting the chain's cables; also without a view build.
+    pub signal_flow: crate::signal_flow::SignalFlow,
     /// Lays out the pages not opened yet while the app is still.
     pub rehearsal: crate::rehearsal::Rehearsal,
     /// When the preset list was opened, while it shows.
@@ -276,6 +300,12 @@ pub struct AppState {
     pub chain_wrap: bool,
     pub chain_icons_mode: bool,
     pub chain_area_height: f32,
+    /// Whether the user picked cards or tiles for a compact window, which otherwise picks itself.
+    pub chain_size_chosen: bool,
+    /// Whether the chain was last drawn as tiles, and its stage's height.
+    pub chain_shown: std::cell::Cell<(bool, f32)>,
+    /// The window's width less the chain stage's, as last laid out.
+    pub chain_stage_inset: f32,
 
     // Popovers, sheets & modals
     pub preset_chooser_open: bool,
@@ -385,6 +415,8 @@ pub struct AppState {
     pub tones_local_search: TextEdit,
     pub tones_local_filter: PresetFilter,
     pub tones_local_sort_rating: bool,
+    /// The list of places to look in Models & IRs, opened from its toolbar in the compact layout.
+    pub tones_lib_places_open: bool,
     pub tones_local_setlist_open: bool,
     pub tones_t3k_mode: usize, // 0=Discover, 1=Search, 2=Favourites
     pub tones_t3k_search: TextEdit,
@@ -467,6 +499,10 @@ pub struct AppState {
     // Performance: throttle telemetry-only repaints
     pub last_telemetry_paint: Instant,
     pub last_input_mode_rect: Option<[f32; 4]>,
+    /// The widths of the wide control bar's left and right groups, as last laid out.
+    pub control_bar_sides: [f32; 2],
+    /// The window's width less the compact top bar's, as last laid out.
+    pub compact_strip_inset: f32,
 
     // Last node for which we requested a frequency response / IR alignment
     pub last_response_node_id: String,
@@ -584,6 +620,8 @@ pub struct AppState {
     pub tones_local_hover_folder: Option<String>,
     pub tones_local_rename_edit: TextEdit,
     pub tones_lib_tag_filter: String,
+    /// What an applied saved filter asks for that the toolbar has no control for, shown as a chip.
+    pub tones_lib_extra_filter: LibraryFilter,
     pub tones_lib_expanded_id: Option<String>,
     /// Library packs the user opened (or closed, when the pack starts open): pack key → open.
     pub tones_lib_pack_open: std::collections::HashMap<String, bool>,
@@ -746,6 +784,7 @@ impl AppState {
             proto,
             assets,
             live_levels: Default::default(),
+            signal_flow: Default::default(),
             rehearsal: Default::default(),
             preset_list_opened: None,
             preset_rows_ahead: false,
@@ -761,6 +800,9 @@ impl AppState {
             chain_wrap: true,
             chain_icons_mode: false,
             chain_area_height: 150.0,
+            chain_size_chosen: false,
+            chain_shown: std::cell::Cell::new((false, 150.0)),
+            chain_stage_inset: 0.0,
             preset_chooser_open: false,
             preset_chooser_tab: 0,
             preset_chooser_folder: String::new(),
@@ -817,7 +859,7 @@ impl AppState {
             looper_layers_open: false,
             looper_projects_open: false,
             looper_options_open: false,
-            looper_title_edit: TextEdit::new("Untitled Loop"),
+            looper_title_edit: TextEdit::new(tr("common.untitledLoop")),
             last_looper_project_sig: String::new(),
             watching_audio_levels: false,
             effect_presets_menu_open: false,
@@ -863,6 +905,7 @@ impl AppState {
             tones_local_search: TextEdit::new(""),
             tones_local_filter: PresetFilter::All,
             tones_local_sort_rating: false,
+            tones_lib_places_open: false,
             tones_local_setlist_open: false,
             tones_t3k_mode: 0,
             tones_t3k_search: TextEdit::new(""),
@@ -904,7 +947,7 @@ impl AppState {
             jam_riff_search: TextEdit::new(""),
             jam_riff_filter: 0,
             jam_riff_capture_open: false,
-            jam_riff_save_title: TextEdit::new("New Riff"),
+            jam_riff_save_title: TextEdit::new(tr("common.newRiff")),
             setlist_editing_bank: false,
             setlist_bank_name_edit: TextEdit::new(""),
             settings_tab: 0,
@@ -925,6 +968,8 @@ impl AppState {
             eq_drag_state: None,
             last_telemetry_paint: Instant::now(),
             last_input_mode_rect: None,
+            control_bar_sides: [322.0, 300.0],
+            compact_strip_inset: 0.0,
             last_response_node_id: String::new(),
             last_response_sig: 0,
             missing_check_due: true,
@@ -951,13 +996,13 @@ impl AppState {
             sg_custom_prog_name: TextEdit::new(""),
             sg_custom_prog_chords: TextEdit::new(""),
             practice_eq_modal_open: false,
-            practice_loop_name: TextEdit::new("Verse 1"),
+            practice_loop_name: TextEdit::new(tr("app.verse1")),
             riff_save_tags: TextEdit::new(""),
             riff_save_tag_list: Vec::new(),
             riff_save_notes: TextEdit::new(""),
             blend_editor_open: false,
             blend_editor_draft: crate::model_ext::BlendDefinition::default(),
-            blend_editor_name: TextEdit::new("My NAM Blend"),
+            blend_editor_name: TextEdit::new(tr("app.myNamBlend")),
             blend_editor_search: TextEdit::new(""),
             blend_editor_columns: vec!["gain".to_string()],
             blend_editor_pack_filter: String::new(),
@@ -965,7 +1010,7 @@ impl AppState {
             blend_editor_try_values: std::collections::BTreeMap::new(),
             composite_editor_open: false,
             composite_editor_id: String::new(),
-            composite_editor_name: TextEdit::new("My Composite Effect"),
+            composite_editor_name: TextEdit::new(tr("app.myCompositeEffect")),
             composite_editor_category: "channel".to_string(),
             composite_editor_desc: TextEdit::new(""),
             composite_editor_author: TextEdit::new(""),
@@ -979,7 +1024,7 @@ impl AppState {
             layout_designer_effect_type: String::new(),
             layout_designer_blend_id: String::new(),
             layout_designer_id: String::new(),
-            layout_designer_name: TextEdit::new("Custom Layout"),
+            layout_designer_name: TextEdit::new(tr("common.customLayout")),
             layout_designer_w: 560.0,
             layout_designer_h: 320.0,
             layout_designer_bg_hex: TextEdit::new("#181B22"),
@@ -1003,7 +1048,7 @@ impl AppState {
             layout_designer_label_text_edit: TextEdit::new(""),
             wasm_designer_open: false,
             wasm_designer_node_id: String::new(),
-            wasm_designer_name: TextEdit::new("Custom WASM Effect"),
+            wasm_designer_name: TextEdit::new(tr("app.customWasmEffect")),
             wasm_designer_category: "utility".to_string(),
             wasm_designer_desc: TextEdit::new(""),
             wasm_designer_tags: TextEdit::new(""),
@@ -1031,6 +1076,7 @@ impl AppState {
             tones_local_hover_folder: None,
             tones_local_rename_edit: TextEdit::new(""),
             tones_lib_tag_filter: String::new(),
+            tones_lib_extra_filter: LibraryFilter::default(),
             tones_lib_expanded_id: None,
             tones_lib_pack_open: std::collections::HashMap::new(),
             tones_lib_editing_id: None,
@@ -1092,7 +1138,7 @@ impl AppState {
             knob_edit_dummy: TextEdit::new(""),
             gate_learn_preset_id: String::new(),
             last_spectrum_watch_key: String::new(),
-            multi_rig_save_name: TextEdit::new("Multi-Rig Mix"),
+            multi_rig_save_name: TextEdit::new(tr("app.multiRigMix")),
             blend_new_param_key: "drive".to_string(),
             layout_designer_undo: Vec::new(),
             layout_designer_redo: Vec::new(),
@@ -1172,6 +1218,31 @@ impl AppState {
     /// Short compact height (`compactMode.ts`: `height <= 500`).
     pub fn is_compact_short(&self) -> bool {
         !self.is_wide() && self.viewport[1] <= 500.0
+    }
+
+    /// A phone held upright, or a window as narrow: the WebView's `max-width: 600px` in compact.
+    pub fn is_narrow(&self) -> bool {
+        !self.is_wide() && self.viewport[0] <= 600.0
+    }
+
+    /// How wide a dialog of width `w` is in this window: all but a margin of a smaller one.
+    pub fn fit_w(&self, w: f32) -> f32 {
+        w.min(self.viewport[0] - 16.0)
+    }
+
+    /// How high a dialog of height `h` is in this window: all but a margin of a smaller one.
+    pub fn fit_h(&self, h: f32) -> f32 {
+        h.min(self.viewport[1] - 16.0)
+    }
+
+    /// The most height a dialog may take; past it the dialog scrolls.
+    pub fn dialog_room(&self) -> f32 {
+        self.fit_h(f32::INFINITY)
+    }
+
+    /// The width of the compact top bar and footer.
+    pub fn compact_strip_width(&self) -> f32 {
+        self.viewport[0] - self.compact_strip_inset
     }
 
     /// Compact split view: shows chain over effect editor simultaneously.
@@ -1324,23 +1395,17 @@ impl AppState {
         let (fetchable, unfetchable): (Vec<_>, Vec<_>) = missing.into_iter().partition(|m| t3k_on && m.fetchable());
         if !unfetchable.is_empty() {
             let names: Vec<_> = unfetchable.iter().map(|m| m.name.clone()).collect();
-            let title = if names.len() == 1 { "A model is missing".to_string() } else { format!("{} models are missing", names.len()) };
+            let title = if names.len() == 1 { tr("common.aModelIsMissing").to_string() } else { tr_args("common.modelsAreMissing", &[("count", &names.len())]) };
             self.client.set_toast(format!("{title}: {}", names.join(", ")));
         }
         if !fetchable.is_empty() {
             let n = fetchable.len();
             let mut list: Vec<String> = fetchable.iter().take(6).map(|m| format!("• {}", m.name)).collect();
             if n > 6 {
-                list.push(format!("• and {} more", n - 6));
+                list.push(tr_args("common.andMore", &[("count", &(n - 6))]));
             }
-            let msg = format!(
-                "{} that {} no longer in your library:\n\n{}\n\nDownload {} again from Tone3000?",
-                if n == 1 { "This tone uses a Tone3000 model".to_string() } else { format!("This tone uses {n} Tone3000 models") },
-                if n == 1 { "is" } else { "are" },
-                list.join("\n"),
-                if n == 1 { "it" } else { "them" },
-            );
-            self.ask_confirm("Missing Tone3000 models", msg, "Download", ConfirmAction::DownloadMissingModels(fetchable));
+            let msg = tr_args("library.thatAreNoLongerIn", &[("total", &(if n == 1 { tr("library.thisToneUsesATone3000").to_string() } else { tr_args("library.thisToneUsesTone3000Models", &[("count", &n)]) })), ("names", &list.join("\n")), ("count", &n)]);
+            self.ask_confirm(tr("common.missingTone3000Models"), msg, tr("common.download"), ConfirmAction::DownloadMissingModels(fetchable));
         }
         true
     }
@@ -1368,18 +1433,16 @@ impl AppState {
             PresetFilter::Factory => "factory",
             _ => "all",
         };
-        self.proto.set_app_setting(&mut self.client, "presets.sourceFilter", serde_json::json!(v));
+        self.proto.set_app_setting(&mut self.client, app_config::PRESETS_SOURCE_FILTER, serde_json::json!(v));
         PresetFilter::All
     }
 
     pub fn ask_confirm(&mut self, title: impl Into<String>, message: impl Into<String>, confirm_label: impl Into<String>, action: ConfirmAction) {
-        let lbl = confirm_label.into();
-        let lower = lbl.to_ascii_lowercase();
-        let danger = lower.contains("delete") || lower.contains("remove") || lower.contains("clear");
+        let danger = action.is_destructive();
         self.confirm_modal = Some(ConfirmModalState {
             title: title.into(),
             message: message.into(),
-            confirm_label: lbl,
+            confirm_label: confirm_label.into(),
             action,
             danger,
             alert_only: false,
@@ -1391,7 +1454,7 @@ impl AppState {
         self.confirm_modal = Some(ConfirmModalState {
             title: title.into(),
             message: message.into(),
-            confirm_label: "OK".to_string(),
+            confirm_label: tr("common.ok").to_string(),
             action: ConfirmAction::Noop,
             danger: false,
             alert_only: true,
@@ -1434,22 +1497,54 @@ impl AppState {
             }
         }
         if items.is_empty() {
-            self.client.set_toast("Nothing to remove: the app stores no models or IRs of its own.");
+            self.client.set_toast(tr("app.nothingToRemoveTheApp"));
             return;
         }
         let size = if bytes > 0 {
-            format!(" (up to {:.1} MB)", bytes as f64 / (1024.0 * 1024.0))
+            tr_args("app.upToMb", &[("bytes", &format!("{:.1}", bytes as f64 / (1024.0 * 1024.0)))])
         } else {
             String::new()
         };
         self.ask_confirm(
-            "Remove unused models and IRs?",
-            format!(
-                "Remove the models and IRs stored by the app that no preset or blend uses{size}?\n\nAnything in use, the built-in ones and files in your own folders are never removed."
-            ),
-            "Remove",
+            tr("app.removeUnusedModelsAndIrs"),
+            tr_args("app.removeTheModelsAndIrs", &[("size", &size)]),
+            tr("common.remove"),
             ConfirmAction::CleanupUnusedResources(items),
         );
+    }
+
+    pub fn saved_library_filters(&self) -> Vec<SavedFilter> {
+        saved_filters::parse(self.client.ext.app_settings.get(app_config::RESOURCES_SAVED_FILTERS))
+    }
+
+    /// The library's filters as they are set now, as a saved filter keeps them.
+    pub fn library_filter(&self) -> LibraryFilter {
+        let first_tag = Some(self.tones_lib_tag_filter.trim().to_string()).filter(|t| !t.is_empty());
+        LibraryFilter {
+            query: self.tones_lib_search.text.trim().to_string(),
+            kind: self.tones_lib_kind.clone(),
+            architecture: if self.tones_lib_arch == "any" { "all".to_string() } else { self.tones_lib_arch.clone() },
+            sort: if self.tones_lib_sort == "modified" { "recent".to_string() } else { self.tones_lib_sort.clone() },
+            favorites_only: self.tones_lib_source == "favorites",
+            tags: first_tag.into_iter().chain(self.tones_lib_extra_filter.tags.iter().cloned()).collect(),
+            ..self.tones_lib_extra_filter.clone()
+        }
+    }
+
+    /// Shows the library through a saved filter, in place of the filters set now.
+    pub fn apply_library_filter(&mut self, filter: &LibraryFilter) {
+        let one_of = |value: &str, allowed: &[&str], fallback: &str| {
+            if allowed.contains(&value) { value.to_string() } else { fallback.to_string() }
+        };
+        self.tones_lib_source = if filter.favorites_only { "favorites" } else { "library" }.to_string();
+        self.tones_lib_search = TextEdit::new(&filter.query);
+        self.tones_lib_kind = one_of(&filter.kind, &["nam", "ir"], "all");
+        self.tones_lib_arch = one_of(&filter.architecture, &["A1", "A2"], "any");
+        self.tones_lib_sort = if filter.sort == "recent" { "modified".to_string() } else { one_of(&filter.sort, &["size"], "name") };
+        self.tones_lib_tag_filter = filter.tags.first().cloned().unwrap_or_default();
+        self.tones_lib_extra_filter = filter.without_toolbar_fields();
+        self.tones_lib_places_open = false;
+        self.tones_lib_page = 0;
     }
 
     pub fn execute_confirm_action(&mut self, action: ConfirmAction) {
@@ -1475,6 +1570,21 @@ impl AppState {
                     self.tones_local_folder.clear();
                 }
             }
+            ConfirmAction::RemoveLibraryFolder(path) => {
+                self.client.ext.folder_roots.retain(|r| !r.path.eq_ignore_ascii_case(&path));
+                self.client.ext.watch_folders.retain(|p| !p.eq_ignore_ascii_case(&path));
+                if self.tones_lib_source == format!("folder:{path}") {
+                    self.tones_lib_source = "all".to_string();
+                }
+                self.proto.persist_folder_roots(&mut self.client);
+                self.proto.send("reindexLocalFolders", serde_json::json!({}));
+                self.client.ext.local_index.last_query_sig.clear();
+            }
+            ConfirmAction::DeleteSavedFilter(name) => {
+                let mut filters = self.saved_library_filters();
+                filters.retain(|f| f.name != name);
+                self.proto.set_app_setting(&mut self.client, app_config::RESOURCES_SAVED_FILTERS, saved_filters::to_setting(&filters));
+            }
             ConfirmAction::DeleteLibraryResource(rtype, id) => {
                 self.proto.delete_library_resource(&rtype, &id);
                 // Selection keys are `lib:<id>` for library rows (see the Models & IRs rows).
@@ -1489,7 +1599,7 @@ impl AppState {
             }
             ConfirmAction::CleanupUnusedResources(items) => {
                 self.proto.cleanup_resource_library(&items);
-                self.client.set_toast("Removing unused models and IRs…");
+                self.client.set_toast(tr("app.removingUnusedModelsAndIrs"));
             }
             ConfirmAction::DeleteSetlistBank(id) => {
                 self.proto.delete_setlist(&id);
@@ -1505,7 +1615,7 @@ impl AppState {
                     }
                     bank.slots[slot_idx] = preset_id;
                 }
-                self.client.set_toast(format!("{preset_name} on Pad {}", slot_idx + 1));
+                self.client.set_toast(tr_args("common.onPad", &[("presetName", &preset_name), ("slotIdx", &(slot_idx + 1))]));
             }
             ConfirmAction::ClearLooper => {
                 self.proto.looper_cmd("clear");
@@ -1559,7 +1669,7 @@ impl AppState {
                     self.client.ext.missing_replies.remove(t);
                     self.proto.fetch_tone3000_models(t);
                 }
-                self.client.set_toast("Downloading missing models…");
+                self.client.set_toast(tr("app.downloadingMissingModels"));
             }
             ConfirmAction::DeleteMultiRigPreset(id) => {
                 self.proto.send("removeCompositePreset", serde_json::json!({ "id": id }));
@@ -1889,7 +1999,7 @@ impl AppState {
             || lower.ends_with(".zip")
         {
             self.proto.send("importPresetArchiveFile", serde_json::json!({ "path": path }));
-            self.client.set_toast("Importing preset archive...");
+            self.client.set_toast(tr("app.importingPresetArchive"));
         } else if lower.ends_with(".namz") {
             self.import_blend_archive_path(path);
         } else if lower.ends_with(".gp")
@@ -1919,10 +2029,10 @@ impl AppState {
                             "data": crate::protocol_ext::encode_base64(&bytes)
                         }),
                     );
-                    self.client.set_toast("Loading tablature...");
+                    self.client.set_toast(tr("app.loadingTablature"));
                 }
-                Ok(_) => self.client.set_toast("The file is larger than 16 MB, which is more than any score needs."),
-                Err(e) => self.client.set_toast(format!("The file could not be read: {e}")),
+                Ok(_) => self.client.set_toast(tr("app.theFileIsLargerThan")),
+                Err(e) => self.client.set_toast(tr_args("app.theFileCouldNotBe", &[("value", &e)])),
             }
         } else if lower.ends_with(".nam") {
             let target_nid = self.client.active_preset.as_ref().and_then(|p| {
@@ -1938,10 +2048,10 @@ impl AppState {
             });
             if let Some(nid) = target_nid {
                 self.proto.set_node_resource_with_path(&mut self.client, &nid, "nam", "", path, 0);
-                self.client.set_toast("Loaded dropped NAM model");
+                self.client.set_toast(tr("app.loadedDroppedNamModel"));
             } else {
                 self.proto.save_local_library_resource(path, "nam", "", false);
-                self.client.set_toast("Imported NAM model into Library");
+                self.client.set_toast(tr("app.importedNamModelIntoLibrary"));
             }
         } else if lower.ends_with(".ir") {
             let target_nid = self.client.active_preset.as_ref().and_then(|p| {
@@ -1957,10 +2067,10 @@ impl AppState {
             });
             if let Some(nid) = target_nid {
                 self.proto.set_node_resource_with_path(&mut self.client, &nid, "ir", "", path, 0);
-                self.client.set_toast("Loaded dropped IR");
+                self.client.set_toast(tr("app.loadedDroppedIr"));
             } else {
                 self.proto.save_local_library_resource(path, "ir", "", false);
-                self.client.set_toast("Imported IR into Library");
+                self.client.set_toast(tr("app.importedIrIntoLibrary"));
             }
         } else if lower.ends_with(".wav")
             || lower.ends_with(".aif")
@@ -1972,7 +2082,7 @@ impl AppState {
         {
             if self.page == Page::Jam && self.jam_section == 4 {
                 self.proto.send("loadPracticeToolFile", serde_json::json!({ "path": path }));
-                self.client.set_toast("Loading audio into Practice Tool...");
+                self.client.set_toast(tr("app.loadingAudioIntoPracticeTool"));
             } else if self.page == Page::Jam && self.jam_section == 3 {
                 self.import_dropped_riff_audio(path, &file_name);
             } else if lower.ends_with(".wav")
@@ -1993,10 +2103,10 @@ impl AppState {
                 });
                 if let Some(nid) = target_nid {
                     self.proto.set_node_resource_with_path(&mut self.client, &nid, "ir", "", path, 0);
-                    self.client.set_toast("Loaded dropped IR");
+                    self.client.set_toast(tr("app.loadedDroppedIr"));
                 } else if self.page == Page::Tones && self.tones_tab == 3 {
                     self.proto.save_local_library_resource(path, "ir", "", false);
-                    self.client.set_toast("Imported IR into Library");
+                    self.client.set_toast(tr("app.importedIrIntoLibrary"));
                 } else {
                     self.import_dropped_riff_audio(path, &file_name);
                 }
@@ -2009,7 +2119,7 @@ impl AppState {
                 .extension()
                 .map(|e| format!(".{}", e.to_string_lossy()))
                 .unwrap_or_else(|| file_name.clone());
-            self.client.set_toast(format!("Unsupported file type: {ext}"));
+            self.client.set_toast(tr_args("app.unsupportedFileType", &[("value", &ext)]));
         }
     }
 
@@ -2026,23 +2136,23 @@ impl AppState {
                     "patternType": "click",
                 });
                 self.proto.send("importRiffWav", payload);
-                self.client.set_toast(format!("Importing '{file_name}' into Riff Library..."));
+                self.client.set_toast(tr_args("app.importingIntoRiffLibrary", &[("fileName", &file_name)]));
             }
-            Err(e) => self.client.set_toast(format!("The audio file could not be read: {e}")),
+            Err(e) => self.client.set_toast(tr_args("app.theAudioFileCouldNot", &[("value", &e)])),
         }
     }
 
     pub fn import_blend_archive_path(&mut self, path: &str) {
         let Ok(bytes) = std::fs::read(path) else {
-            self.client.set_toast("Could not read .namz blend archive");
+            self.client.set_toast(tr("app.couldNotReadNamzBlend"));
             return;
         };
         let Some((blend_json, resources)) = crate::protocol_ext::read_namz_archive(&bytes) else {
-            self.client.set_toast("Invalid or unsupported .namz blend archive");
+            self.client.set_toast(tr("app.invalidOrUnsupportedNamzBlend"));
             return;
         };
         let Some(mut blend_val) = blend_json.get("blend").cloned() else {
-            self.client.set_toast("Blend archive is missing blend.json");
+            self.client.set_toast(tr("app.blendArchiveIsMissingBlend"));
             return;
         };
         let mut id_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -2104,7 +2214,7 @@ impl AppState {
             let bname = obj
                 .get("name")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Imported Blend")
+                .unwrap_or(tr("app.importedBlend"))
                 .to_string();
             let new_blend_id = format!(
                 "blend-{}",
@@ -2133,7 +2243,7 @@ impl AppState {
                 }
             }
             self.proto.send("saveBlendDefinition", serde_json::json!({ "blend": blend_val }));
-            self.client.set_toast(format!("Imported blend '{bname}'"));
+            self.client.set_toast(tr_args("app.importedBlend2", &[("bname", &bname)]));
         }
     }
 
@@ -2179,7 +2289,7 @@ impl AppState {
             return;
         }
         self.update_check_done = true;
-        let enabled = match self.client.ext.app_settings.get("app.updateCheckEnabled") {
+        let enabled = match self.client.ext.app_settings.get(app_config::APP_UPDATE_CHECK_ENABLED) {
             None => true,
             Some(v) => v.as_bool().unwrap_or_else(|| v.as_str() == Some("true")),
         };
@@ -2234,13 +2344,26 @@ impl AppState {
     pub fn poll_interval(&self) -> std::time::Duration {
         let sg = &self.client.ext.scale_guide;
         // The Scale Guide lights notes as they sound; the rest is timers of half a second and up.
-        std::time::Duration::from_millis(if sg.playing && !sg.play_notes.is_empty() { 33 } else { 250 })
+        let ms = if sg.playing && !sg.play_notes.is_empty() {
+            33
+        } else if self.signal_flow.releasing() {
+            100
+        } else {
+            250
+        };
+        std::time::Duration::from_millis(ms)
     }
 
     pub fn poll_engine(&mut self) -> bool {
         let drain = self.proto.drain_with_kind(&mut self.client);
         let mut should_repaint = drain.state_changed;
         self.missing_check_due |= drain.other_messages;
+        if drain.state_changed {
+            let saved = self.client.ext.app_settings.get(app_config::RESOURCES_SAVED_FILTERS);
+            if let Some(upgraded) = saved_filters::upgraded(saved) {
+                self.proto.set_app_setting(&mut self.client, app_config::RESOURCES_SAVED_FILTERS, upgraded);
+            }
+        }
         if self.update_preset_rows_ahead(Instant::now()) {
             should_repaint = true;
         }
@@ -2281,7 +2404,7 @@ impl AppState {
             self.tones_tab = 0;
             self.client.ext.community_deep_link_filter = deep_link.clone();
             self.tones_community_search = TextEdit::new(&deep_link);
-            self.client.set_toast(format!("Opening shared tone: {deep_link}"));
+            self.client.set_toast(tr_args("app.openingSharedTone", &[("deepLink", &deep_link)]));
             self.proto.fetch_community(&mut self.client, "presets", &deep_link);
             should_repaint = true;
         }
@@ -2337,19 +2460,19 @@ impl AppState {
                     self.blend_editor_name = TextEdit::new(&draft.name);
                     self.blend_editor_draft = draft;
                     self.blend_editor_open = true;
-                    self.client.set_toast(format!("Blend '{}' ready to arrange & save!", pbi.title));
+                    self.client.set_toast(tr_args("app.blendReadyToArrangeSave", &[("title", &pbi.title)]));
                     should_repaint = true;
                 }
             }
         }
         if !self.layout_prefs_hydrated && !self.client.ext.app_settings.is_empty() {
             self.layout_prefs_hydrated = true;
-            self.controls_collapsed = self.client.ext.setting_bool("ui.controlsCollapsed", false);
-            self.chain_collapsed = self.client.ext.setting_bool("ui.chainCollapsed", false);
-            if let Some(h) = self.client.ext.app_settings.get("ui.signalPathHeight").and_then(|v| v.as_f64()) {
+            self.controls_collapsed = self.client.ext.setting_bool(app_config::UI_CONTROLS_COLLAPSED, app_config::UI_CONTROLS_COLLAPSED_DEFAULT);
+            self.chain_collapsed = self.client.ext.setting_bool(app_config::UI_CHAIN_COLLAPSED, app_config::UI_CHAIN_COLLAPSED_DEFAULT);
+            if let Some(h) = self.client.ext.app_settings.get(app_config::UI_SIGNAL_PATH_HEIGHT).and_then(|v| v.as_f64()) {
                 self.chain_area_height = (h as f32).clamp(110.0, 420.0);
             }
-            if let Some(pui) = self.client.ext.app_settings.get("jam.playerUi").and_then(|v| v.as_object()) {
+            if let Some(pui) = self.client.ext.app_settings.get(app_config::JAM_PLAYER_UI).and_then(|v| v.as_object()) {
                 if let (Some(x), Some(y)) = (
                     pui.get("x").and_then(|v| v.as_f64()),
                     pui.get("y").and_then(|v| v.as_f64()),
@@ -2360,7 +2483,7 @@ impl AppState {
                     self.backing_player_minimized = m;
                 }
             }
-            if let Some(sc) = self.client.ext.app_settings.get("jam.searchCache").and_then(|v| v.as_object()) {
+            if let Some(sc) = self.client.ext.app_settings.get(app_config::JAM_SEARCH_CACHE).and_then(|v| v.as_object()) {
                 if let Some(q) = sc.get("query").and_then(|v| v.as_str()) {
                     if self.jam_backing_search.text.is_empty() && !q.is_empty() {
                         self.jam_backing_search = TextEdit::new(q);
@@ -2374,7 +2497,7 @@ impl AppState {
                                 let vid = it.get("videoId").and_then(|v| v.as_str())?.to_string();
                                 Some(crate::model_ext::BackingTrackVideo {
                                     video_id: vid,
-                                    title: it.get("title").and_then(|v| v.as_str()).unwrap_or("Backing Track").to_string(),
+                                    title: it.get("title").and_then(|v| v.as_str()).unwrap_or(tr("common.backingTrack")).to_string(),
                                     channel: it.get("channel").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                                     thumbnail_url: it.get("thumbnailUrl").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                                 })
@@ -2386,7 +2509,7 @@ impl AppState {
             self.proto.send_window_chrome_for_theme(&self.client.theme);
         }
         if let Some(cache_val) = self.client.ext.backing_search_cache_pending.take() {
-            self.proto.set_app_setting(&mut self.client, "jam.searchCache", cache_val);
+            self.proto.set_app_setting(&mut self.client, app_config::JAM_SEARCH_CACHE, cache_val);
         }
         if self.layout_designer_saving {
             if let Some(res) = self.client.ext.layout_save_status.take() {
@@ -2413,7 +2536,7 @@ impl AppState {
             self.last_looper_project_sig = lp_sig;
             if !self.looper_title_edit.focused {
                 let title = if self.client.ext.looper.project_title.trim().is_empty() {
-                    "Untitled Loop"
+                    tr("common.untitledLoop")
                 } else {
                     self.client.ext.looper.project_title.as_str()
                 };
@@ -2437,8 +2560,8 @@ impl AppState {
         }
         if !self.tones_local_setlist_synced && self.client.have_state {
             self.tones_local_setlist_synced = true;
-            self.tones_local_setlist_open = self.client.ext.setting_bool("tones.local.setlistPanel", true);
-            self.tones_community_list_view = self.client.ext.setting_str("toneSharing.feedLayout", "grid") == "list";
+            self.tones_local_setlist_open = self.client.ext.setting_bool(app_config::TONES_LOCAL_SETLIST_PANEL, app_config::TONES_LOCAL_SETLIST_PANEL_DEFAULT);
+            self.tones_community_list_view = self.client.ext.setting_str(app_config::TONE_SHARING_FEED_LAYOUT, app_config::TONE_SHARING_FEED_LAYOUT_DEFAULT) == "list";
             should_repaint = true;
         }
         if !self.pt_last_project_restored && self.client.have_state {
@@ -2530,7 +2653,7 @@ impl AppState {
         }
 
         // Validate persisted Tone Sharing session on startup / session change
-        let sid = self.client.ext.setting_str("toneSharing.sessionId", "");
+        let sid = self.client.ext.setting_str(app_config::TONE_SHARING_SESSION_ID, "");
         if !sid.is_empty() && sid != self.ts_auth_checked_sid && self.client.ext.community_user.is_none() {
             self.ts_auth_checked_sid = sid;
             self.proto.ts_auth_me(&mut self.client);
@@ -2580,6 +2703,7 @@ impl AppState {
         if drain.levels_changed {
             self.live_levels.update(&self.client.telemetry);
         }
+        self.signal_flow.update(&self.client, Instant::now());
         let view_shows_change = drain.telemetry_changed || (drain.levels_changed && self.live_levels.read_by_view());
         if view_shows_change && !should_repaint {
             let needs_live_telem = self.tuner_modal_open
@@ -2822,7 +2946,7 @@ impl AppState {
         }
         self.backing_autoloaded = true;
         if self.client.ext.backing_tracks.is_empty() && !self.client.ext.backing_loading {
-            let api_key = self.client.ext.setting_str("jam.youtubeApiKey", "");
+            let api_key = self.client.ext.setting_str(app_config::JAM_YOUTUBE_API_KEY, "");
             if !api_key.trim().is_empty() {
                 let q = self.jam_backing_search.text.clone();
                 self.proto.fetch_backing_tracks(&mut self.client, &q);
@@ -2832,6 +2956,17 @@ impl AppState {
 
     /// Synchronises the native WebView2 child window for the floating Jam YouTube player.
     fn sync_youtube_player(&mut self) {
+        // Only Windows has a web view to play it in here: the browser does elsewhere.
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            if std::mem::take(&mut self.backing_player_open) {
+                if let Some(track) = self.client.ext.active_backing_track.take() {
+                    let id = track.video_id.trim();
+                    self.proto.open_url(&format!("{}?v={id}", app_config::LINK_YOUTUBE_WATCH));
+                }
+            }
+            return;
+        }
+
         let overlay_occluded = self.is_heavy_modal_open()
             || self.dropdown.is_some()
             || self.preset_chooser_open
@@ -2848,7 +2983,8 @@ impl AppState {
         let (url, rect, visible) = if self.backing_player_open {
             if let Some(vid) = &self.client.ext.active_backing_track {
                 let embed_url = format!(
-                    "https://api-guitar.soundshed.com/v1/embed/youtube?v={}",
+                    "{}?v={}",
+                    app_config::LINK_YOUTUBE_EMBED,
                     vid.video_id.trim()
                 );
                 let r = self.backing_player_viewport.unwrap_or([
@@ -3003,19 +3139,19 @@ fn seed_fallback_state(client: &mut ClientState) {
     client.preset_list = vec![
         PresetSummary {
             id: "demo-black-album".to_string(),
-            name: "Black Album (Full Rig)".to_string(),
+            name: tr("app.blackAlbumFullRig").to_string(),
             category: "Metal".to_string(),
             source: "factory".to_string(),
-            description: "High-gain scooped thrash tone".to_string(),
+            description: tr("app.highGainScoopedThrashTone").to_string(),
             tags: vec!["metal".to_string(), "high-gain".to_string()],
             ..Default::default()
         },
         PresetSummary {
             id: "demo-clean".to_string(),
-            name: "Warm Studio Clean".to_string(),
+            name: tr("app.warmStudioClean").to_string(),
             category: "Clean".to_string(),
             source: "factory".to_string(),
-            description: "Sparkling clean with room ambience".to_string(),
+            description: tr("app.sparklingCleanWithRoomAmbience").to_string(),
             tags: vec!["clean".to_string()],
             ..Default::default()
         },
@@ -3026,7 +3162,7 @@ fn seed_fallback_state(client: &mut ClientState) {
             GraphNode {
                 id: "gate1".to_string(),
                 node_type: "noise-gate".to_string(),
-                title: "Noise Gate".to_string(),
+                title: tr("common.noiseGate").to_string(),
                 enabled: true,
                 params: BTreeMap::from([("threshold".to_string(), -52.0), ("release".to_string(), 65.0)]),
                 ..Default::default()
@@ -3034,7 +3170,7 @@ fn seed_fallback_state(client: &mut ClientState) {
             GraphNode {
                 id: "amp1".to_string(),
                 node_type: GUID_NAM_AMP.to_string(),
-                title: "Metal Guitar (Mix Ready)".to_string(),
+                title: tr("app.metalGuitarMixReady").to_string(),
                 enabled: true,
                 params: BTreeMap::from([
                     ("input".to_string(), 7.68),
@@ -3049,7 +3185,7 @@ fn seed_fallback_state(client: &mut ClientState) {
             GraphNode {
                 id: "eq1".to_string(),
                 node_type: GUID_PARAMETRIC_EQ.to_string(),
-                title: "Parametric EQ".to_string(),
+                title: tr("app.parametricEq").to_string(),
                 enabled: true,
                 params: BTreeMap::from([
                     ("lowFreq".to_string(), 110.0),
@@ -3074,15 +3210,15 @@ fn seed_fallback_state(client: &mut ClientState) {
     };
     client.active_preset = Some(Preset {
         id: "demo-black-album".to_string(),
-        name: "Black Album (Full Rig)".to_string(),
+        name: tr("app.blackAlbumFullRig").to_string(),
         category: "Metal".to_string(),
-        description: "Demo preset".to_string(),
+        description: tr("app.demoPreset").to_string(),
         tags: Vec::new(),
         designed_peak_input_dbfs: None,
         graph: graph.clone(),
         scenes: vec![
-            PresetScene { id: "rhythm".to_string(), title: "Rhythm".to_string(), graph: graph.clone() },
-            PresetScene { id: "solo".to_string(), title: "Solo".to_string(), graph },
+            PresetScene { id: "rhythm".to_string(), title: tr("common.rhythm").to_string(), graph: graph.clone() },
+            PresetScene { id: "solo".to_string(), title: tr("common.solo").to_string(), graph },
         ],
         active_scene_id: "solo".to_string(),
         raw: None,
@@ -3090,43 +3226,43 @@ fn seed_fallback_state(client: &mut ClientState) {
     client.catalog = vec![
         EffectTypeInfo {
             effect_type: GUID_NAM_AMP.to_string(),
-            name: "Neural Amp (NAM)".to_string(),
+            name: tr("app.neuralAmpNam").to_string(),
             category: "amp".to_string(),
             requires_resource: true,
             resource_type: "nam".to_string(),
             parameters: vec![
-                EffectParamInfo { key: "input".into(), name: "Input".into(), unit: "dB".into(), group: "Level".into(), min_value: -24.0, max_value: 24.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "output".into(), name: "Output".into(), unit: "dB".into(), group: "Level".into(), min_value: -24.0, max_value: 24.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "bass".into(), name: "Bass".into(), unit: "dB".into(), group: "Tone".into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "mid".into(), name: "Mid".into(), unit: "dB".into(), group: "Tone".into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "treble".into(), name: "Treble".into(), unit: "dB".into(), group: "Tone".into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "presence".into(), name: "Presence".into(), unit: "dB".into(), group: "Tone".into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "input".into(), name: tr("common.input").into(), unit: "dB".into(), group: tr("common.level").into(), min_value: -24.0, max_value: 24.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "output".into(), name: tr("common.output").into(), unit: "dB".into(), group: tr("common.level").into(), min_value: -24.0, max_value: 24.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "bass".into(), name: tr("common.bass").into(), unit: "dB".into(), group: tr("common.tone").into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "mid".into(), name: tr("app.mid").into(), unit: "dB".into(), group: tr("common.tone").into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "treble".into(), name: tr("app.treble").into(), unit: "dB".into(), group: tr("common.tone").into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "presence".into(), name: tr("app.presence").into(), unit: "dB".into(), group: tr("common.tone").into(), min_value: -12.0, max_value: 12.0, default_value: 0.0, ..Default::default() },
             ],
             ..Default::default()
         },
         EffectTypeInfo {
             effect_type: GUID_PARAMETRIC_EQ.to_string(),
-            name: "Parametric EQ".to_string(),
+            name: tr("app.parametricEq").to_string(),
             category: "eq".to_string(),
             parameters: vec![
-                EffectParamInfo { key: "lowFreq".into(), name: "Low Freq".into(), unit: "Hz".into(), group: "Low".into(), min_value: 20.0, max_value: 500.0, default_value: 100.0, log_taper: true, ..Default::default() },
-                EffectParamInfo { key: "lowGain".into(), name: "Low Gain".into(), unit: "dB".into(), group: "Low".into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "lowMidFreq".into(), name: "Low-Mid Freq".into(), unit: "Hz".into(), group: "Low Mid".into(), min_value: 100.0, max_value: 2000.0, default_value: 400.0, log_taper: true, ..Default::default() },
-                EffectParamInfo { key: "lowMidGain".into(), name: "Low-Mid Gain".into(), unit: "dB".into(), group: "Low Mid".into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "highMidFreq".into(), name: "High-Mid Freq".into(), unit: "Hz".into(), group: "High Mid".into(), min_value: 500.0, max_value: 8000.0, default_value: 2000.0, log_taper: true, ..Default::default() },
-                EffectParamInfo { key: "highMidGain".into(), name: "High-Mid Gain".into(), unit: "dB".into(), group: "High Mid".into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
-                EffectParamInfo { key: "highFreq".into(), name: "High Freq".into(), unit: "Hz".into(), group: "High".into(), min_value: 1500.0, max_value: 18000.0, default_value: 6000.0, log_taper: true, ..Default::default() },
-                EffectParamInfo { key: "highGain".into(), name: "High Gain".into(), unit: "dB".into(), group: "High".into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "lowFreq".into(), name: tr("app.lowFreq").into(), unit: "Hz".into(), group: tr("common.low").into(), min_value: 20.0, max_value: 500.0, default_value: 100.0, log_taper: true, ..Default::default() },
+                EffectParamInfo { key: "lowGain".into(), name: tr("app.lowGain").into(), unit: "dB".into(), group: tr("common.low").into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "lowMidFreq".into(), name: tr("app.lowMidFreq").into(), unit: "Hz".into(), group: tr("common.lowMid").into(), min_value: 100.0, max_value: 2000.0, default_value: 400.0, log_taper: true, ..Default::default() },
+                EffectParamInfo { key: "lowMidGain".into(), name: tr("app.lowMidGain").into(), unit: "dB".into(), group: tr("common.lowMid").into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "highMidFreq".into(), name: tr("app.highMidFreq").into(), unit: "Hz".into(), group: tr("common.highMid").into(), min_value: 500.0, max_value: 8000.0, default_value: 2000.0, log_taper: true, ..Default::default() },
+                EffectParamInfo { key: "highMidGain".into(), name: tr("app.highMidGain").into(), unit: "dB".into(), group: tr("common.highMid").into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
+                EffectParamInfo { key: "highFreq".into(), name: tr("app.highFreq").into(), unit: "Hz".into(), group: tr("common.high").into(), min_value: 1500.0, max_value: 18000.0, default_value: 6000.0, log_taper: true, ..Default::default() },
+                EffectParamInfo { key: "highGain".into(), name: tr("app.highGain").into(), unit: "dB".into(), group: tr("common.high").into(), min_value: -18.0, max_value: 18.0, default_value: 0.0, ..Default::default() },
             ],
             ..Default::default()
         },
         EffectTypeInfo {
             effect_type: "noise-gate".to_string(),
-            name: "Noise Gate".to_string(),
+            name: tr("common.noiseGate").to_string(),
             category: "dynamics".to_string(),
             parameters: vec![
-                EffectParamInfo { key: "threshold".into(), name: "Threshold".into(), unit: "dB".into(), group: "Gate".into(), min_value: -90.0, max_value: -10.0, default_value: -60.0, ..Default::default() },
-                EffectParamInfo { key: "release".into(), name: "Release".into(), unit: "ms".into(), group: "Gate".into(), min_value: 5.0, max_value: 500.0, default_value: 60.0, ..Default::default() },
+                EffectParamInfo { key: "threshold".into(), name: tr("app.threshold2").into(), unit: "dB".into(), group: tr("common.gate2").into(), min_value: -90.0, max_value: -10.0, default_value: -60.0, ..Default::default() },
+                EffectParamInfo { key: "release".into(), name: tr("app.release").into(), unit: "ms".into(), group: tr("common.gate2").into(), min_value: 5.0, max_value: 500.0, default_value: 60.0, ..Default::default() },
             ],
             ..Default::default()
         },

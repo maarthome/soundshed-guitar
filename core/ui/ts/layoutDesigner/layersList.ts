@@ -9,6 +9,7 @@ import type { ParameterDef } from "../presetV2.js";
 import type { EffectLayout } from "../layoutTypes.js";
 import { escapeHtml } from "../utils.js";
 import type { LayoutResourceCandidate, SelectedElement } from "./types.js";
+import { tr } from "../i18n.js";
 
 export interface LayersListHost {
   getLayout(): EffectLayout | null;
@@ -24,15 +25,15 @@ interface LayerItem {
   kind: string;
 }
 
-const CONTROL_KINDS: Record<string, string> = { knob: "Knob", slider: "Slider", toggle: "Toggle", dropdown: "Selector" };
-const BACKGROUND_KINDS: Record<string, string> = { image: "Image", color: "Colour", gradient: "Gradient" };
+const CONTROL_KINDS: Record<string, string> = { knob: tr("common.knob"), slider: tr("common.slider"), toggle: tr("common.toggle"), dropdown: "Selector" };
+const BACKGROUND_KINDS: Record<string, string> = { image: tr("common.image"), color: tr("layouts.colour"), gradient: tr("common.gradient") };
 
 function layerGroups(host: LayersListHost, layout: EffectLayout): { title: string; items: LayerItem[] }[] {
   const paramDefs = host.getParamDefs();
   const resources = host.getResourceCandidates();
   // The default controls are placed by the layout's own settings, so they pick the layout.
   const controls: LayerItem[] = layout.useDefaultControls
-    ? [{ element: null, name: "Default controls", kind: "Layout" }]
+    ? [{ element: null, name: tr("layouts.defaultControls2"), kind: tr("common.layout") }]
     : layout.controls.map((control) => ({
       element: { type: "control" as const, paramKey: control.paramKey },
       name: control.labelOverride
@@ -43,25 +44,25 @@ function layerGroups(host: LayersListHost, layout: EffectLayout): { title: strin
     })).reverse();
   const labels = layout.textLabels.map((label) => ({
     element: { type: "label" as const, id: label.id },
-    name: label.text.trim() || "Label",
-    kind: "Text",
+    name: label.text.trim() || tr("common.label"),
+    kind: tr("layouts.text"),
   })).reverse();
   const rectangles = (layout.overlays ?? []).map((overlay, index) => ({
     element: { type: "overlay" as const, id: overlay.id },
-    name: `Rectangle ${index + 1}`,
-    kind: overlay.style?.toggleBypassOnClick ? "Power" : overlay.style?.imageId ? "Image" : "Shape",
+    name: tr("layouts.rectangle", { index: index + 1 }),
+    kind: overlay.style?.toggleBypassOnClick ? tr("layouts.power") : overlay.style?.imageId ? tr("common.image") : tr("common.shape"),
   })).reverse();
   const backgrounds = [...layout.backgrounds].sort((a, b) => b.layerIndex - a.layerIndex).map((bg) => ({
     element: { type: "background" as const, layerIndex: bg.layerIndex },
-    name: `Background ${bg.layerIndex + 1}`,
+    name: tr("layouts.background2", { layerIndex: bg.layerIndex + 1 }),
     kind: BACKGROUND_KINDS[bg.type] ?? bg.type,
   }));
   return [
-    { title: "", items: [{ element: null, name: "Layout", kind: "Size, text, fit" }] },
-    { title: "Labels", items: labels },
-    { title: "Controls", items: controls },
-    { title: "Rectangles", items: rectangles },
-    { title: "Backgrounds", items: backgrounds },
+    { title: "", items: [{ element: null, name: tr("common.layout"), kind: tr("layouts.sizeTextFit") }] },
+    { title: tr("layouts.labels"), items: labels },
+    { title: tr("common.controls"), items: controls },
+    { title: tr("layouts.rectangles"), items: rectangles },
+    { title: tr("layouts.backgrounds"), items: backgrounds },
   ].filter((group) => group.items.length > 0);
 }
 

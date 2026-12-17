@@ -3,10 +3,12 @@
 // The resource chooser's (ResourceBrowser.cpp) own pieces: its settings, the line under an entry's
 // name, a list row, and which kind of slot it is serving.
 
+#include "config/AppConfig.generated.h"
 #include "ui/dialogs/DialogChrome.h"
 #include "ui/shell/Shell.h"
 
 #include "dsp/EffectGuids.h"
+#include "ui/UiText.h"
 #include "uiclient/NodeLabels.h"
 #include "util/PathEncoding.h"
 
@@ -22,10 +24,11 @@ namespace nanoq::ui::resource_browser
 {
 using namespace guitarfx::uiclient;
 
-inline constexpr const char* kRootsSetting = "resources.folderBrowser.roots";
-inline constexpr const char* kActiveRootSetting = "resources.folderBrowser.activeRootId";
-inline constexpr const char* kLastLocationsSetting = "resources.folderBrowser.lastLocationByContext";
-inline constexpr const char* kDefaultLocationsSetting = "resources.folderBrowser.defaultLocationByContext";
+inline constexpr const char* kRootsSetting = guitarfx::settings::kResourcesFolderBrowserRoots;
+inline constexpr const char* kActiveRootSetting = guitarfx::settings::kResourcesFolderBrowserActiveRootId;
+inline constexpr const char* kLastLocationsSetting = guitarfx::settings::kResourcesFolderBrowserLastLocationByContext;
+inline constexpr const char* kDefaultLocationsSetting =
+    guitarfx::settings::kResourcesFolderBrowserDefaultLocationByContext;
 
 inline std::string RoleContextKey(const std::string& context)
 {
@@ -39,27 +42,27 @@ inline std::string RoleLabel(const std::string& context)
 
     if (role == "nam-amp")
     {
-        return "Amp Models";
+        return Tr("library.ampModels");
     }
 
     if (role == "nam-fx")
     {
-        return "Pedal Models";
+        return Tr("library.pedalModels");
     }
 
     if (role == "ir-cab")
     {
-        return "Cab IRs";
+        return Tr("common.cabIrs");
     }
 
     if (role == "ir-reverb")
     {
-        return "Reverb IRs";
+        return Tr("library.reverbIrs");
     }
 
     if (role == "blend-models")
     {
-        return "Blend Models";
+        return Tr("library.blendModels");
     }
 
     return "Resources";
@@ -189,9 +192,8 @@ inline std::string GroupMetaLine(const std::vector<std::string>& creators, std::
         }
     }
 
-    const std::string noun = resourceType == "ir" ? "IR" : "model";
-    auto text = std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
-    return !shared.empty() && !mixed ? "by " + shared + " \xC2\xB7 " + text : text;
+    auto text = Tr(resourceType == "ir" ? "tone3000.irs" : "library.modelCount", {{"count", count}});
+    return !shared.empty() && !mixed ? Tr("common.by3", {{"shared", shared}, {"value", text}}) : text;
 }
 
 /// "by creator · A2 · gear", the line under an entry's name.
@@ -202,7 +204,7 @@ inline std::string Describe(const nlohmann::json& metadata, const std::string& c
 
     if (!creator.empty())
     {
-        parts.push_back("by " + creator);
+        parts.push_back(Tr("common.by", {{"author", creator}}));
     }
 
     if (auto arch = MetaText(metadata, "architectureVersion"); !arch.empty() && arch != "custom")
@@ -216,7 +218,7 @@ inline std::string Describe(const nlohmann::json& metadata, const std::string& c
 
     if (!rate.empty())
     {
-        parts.push_back(rate + " Hz");
+        parts.push_back(Tr("common.hz", {{"value", rate}}));
     }
 
     if (!category.empty())
@@ -493,7 +495,7 @@ class BrowserRow final : public el::element, public Focusable, public TapTarget
         {
             const float cy = face.top + face.height() * 0.5f;
             mStar = el::rect{right - 16.0f, cy - 8.0f, right, cy + 8.0f};
-            mIcons.Draw(cnv, "star", mStar,
+            mIcons.Draw(cnv, "ui-star", mStar,
                         star > 0 ? mTheme.Accent() : mTheme.TextMuted().opacity(mHover ? 0.8f : 0.4f));
             right = mStar.left - 10.0f;
         }
@@ -680,17 +682,18 @@ inline SlotRole RoleFor(const ClientState& state, const guitarfx::GraphNode& nod
     if (resourceType == "ir")
     {
         const bool reverb = node.type == guids::kReverbIr || NodeCategory(state, node) == "reverb";
-        role.title = reverb ? "Select Reverb IR" : "Select IR Cabinet";
+        role.title = reverb ? Tr("library.selectReverbIr") : Tr("library.selectIrCabinet");
         role.context =
             reverb ? "ir-reverb" : (resourceIndex > 0 ? "ir-cab#" + std::to_string(resourceIndex) : "ir-cab");
         role.gear = reverb ? "space" : "cab";
-        role.gears = {{"cab", "Cab IRs"}, {"space", "Room & Reverb IRs"}, {"ir", "All IRs"}};
+        role.gears = {
+            {"cab", Tr("common.cabIrs")}, {"space", Tr("common.roomReverbIrs")}, {"ir", Tr("library.allIrs")}};
         return role;
     }
 
     if (node.type == guids::kFxNam)
     {
-        role.title = "Select Pedal Model";
+        role.title = Tr("library.selectPedalModel");
         role.context = "nam-fx";
         role.gear = "pedal";
     }
@@ -707,13 +710,16 @@ inline SlotRole RoleFor(const ClientState& state, const guitarfx::GraphNode& nod
             }
         }
 
-        role.title = "Select Amp Model";
+        role.title = Tr("library.selectAmpModel");
         role.context = "nam-amp";
         role.gear = cabInPath ? "amp" : "full-rig";
     }
 
     // The web UI's order and labels (TONE3000 category select); Preamps search the outboard gear.
-    role.gears = {{"amp", "Amps"}, {"pedal", "Pedals (FX)"}, {"outboard", "Preamps"}, {"full-rig", "Full Rigs"}};
+    role.gears = {{"amp", Tr("common.amps")},
+                  {"pedal", Tr("common.pedalsFx")},
+                  {"outboard", Tr("common.preamps")},
+                  {"full-rig", Tr("common.fullRigs")}};
     return role;
 }
 } // namespace nanoq::ui::resource_browser

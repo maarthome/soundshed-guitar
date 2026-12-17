@@ -2,6 +2,7 @@
  * Riffs.cpp - Reading the riff library, and the words for a riff and a capture.
  */
 
+#include "i18n/Strings.h"
 #include "uiclient/Riffs.h"
 
 #include <algorithm>
@@ -193,44 +194,41 @@ double RiffCaptureSeconds(const RiffCapture& capture, double sampleRate)
 
 std::string RiffCaptureStatus(const RiffCapture& capture, double sampleRate)
 {
-    char text[160];
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.0f", capture.tempoBpm);
+    const std::string tempo = text;
 
     switch (capture.phase)
     {
     case RiffCapture::Phase::Armed:
-        std::snprintf(text, sizeof(text), "Armed \xC2\xB7 %.0f BPM \xC2\xB7 count-in, then waiting for you to play",
-                      capture.tempoBpm);
-        return text;
+        return Tr("riffs.armed", {{"tempo", tempo}});
     case RiffCapture::Phase::Recording: {
         const double perBar = SamplesPerBar(capture, capture.sampleRate > 0.0 ? capture.sampleRate : sampleRate);
         const int bars = perBar > 0.0 ? std::max(1, static_cast<int>(std::ceil(capture.capturedSamples / perBar))) : 0;
-        std::snprintf(text, sizeof(text), "Recording \xC2\xB7 ~%d bar%s @ %.0f BPM", bars, bars == 1 ? "" : "s",
-                      capture.tempoBpm);
-        return text;
+        return Tr("riffs.recordingBars", {{"count", bars}, {"tempo", tempo}});
     }
     case RiffCapture::Phase::Complete:
 
         if (!capture.hasAudio)
         {
-            return "Nothing was recorded";
+            return Tr("riffs.nothingWasRecorded");
         }
 
-        std::snprintf(text, sizeof(text), "Captured \xC2\xB7 %.1f s, %d bar%s", RiffCaptureSeconds(capture, sampleRate),
-                      capture.bars, capture.bars == 1 ? "" : "s");
-        return text;
+        std::snprintf(text, sizeof(text), "%.1f", RiffCaptureSeconds(capture, sampleRate));
+        return Tr("riffs.capturedBars", {{"seconds", text}, {"count", capture.bars}});
     case RiffCapture::Phase::Idle:
         break;
     }
 
-    return "Ready";
+    return Tr("common.ready");
 }
 
 std::string RiffTakeSummary(const RiffTake& take)
 {
     char text[96];
-    std::snprintf(text, sizeof(text), "%d bar%s \xC2\xB7 %.0f BPM \xC2\xB7 %d/%d \xC2\xB7 ", take.bars,
-                  take.bars == 1 ? "" : "s", take.tempoBpm, take.timeSigNum, take.timeSigDen);
-    return text + Clock(take.durationSec);
+    std::snprintf(text, sizeof(text), " \xC2\xB7 %.0f BPM \xC2\xB7 %d/%d \xC2\xB7 ", take.tempoBpm, take.timeSigNum,
+                  take.timeSigDen);
+    return Tr("looper.bars", {{"count", take.bars}}) + text + Clock(take.durationSec);
 }
 
 std::string RiffMeta(const Riff& riff)
@@ -244,12 +242,13 @@ std::string RiffMeta(const Riff& riff)
 
     if (!riff.tags.empty())
     {
-        meta += "Tags: " + Join(riff.tags) + " \xC2\xB7 ";
+        meta += Tr("riffs.tags", {{"tags", Join(riff.tags)}});
     }
 
-    meta += riff.used ? (riff.usedSongTitle.empty() ? std::string("Used") : "Used (" + riff.usedSongTitle + ")")
-                      : std::string("Unused");
-    meta += " \xC2\xB7 Takes: " + std::to_string(riff.takes.size());
+    meta += riff.used ? (riff.usedSongTitle.empty() ? std::string(Tr("common.used"))
+                                                    : Tr("riffs.used2", {{"usedSongTitle", riff.usedSongTitle}}))
+                      : std::string(Tr("common.unused"));
+    meta += Tr("riffs.takes2", {{"count", riff.takes.size()}});
     return meta;
 }
 

@@ -6,8 +6,10 @@
 
 import { getAppSetting, updateAppSetting } from "../appSettingsStore.js";
 import type { AppSettingValue } from "../types.js";
+import { AppSetting } from "../generated/appConfig.js";
+import { tr } from "../i18n.js";
 
-export const PROGRESSIONS_SETTING = "scaleGuide.progressions";
+export const PROGRESSIONS_SETTING = AppSetting.scaleGuideProgressions;
 export const MAX_PROGRESSION_CHORDS = 16;
 export const MAX_PROGRESSION_NAME = 40;
 
@@ -85,7 +87,7 @@ export function normalizeProgressions(value: unknown): UserProgression[] {
 
     seen.add(id);
     const name = typeof record.name === "string" ? record.name.trim().slice(0, MAX_PROGRESSION_NAME) : "";
-    progressions.push({ id, name: name || "My progression", chords });
+    progressions.push({ id, name: name || tr("common.myProgression"), chords });
   }
 
   return progressions;

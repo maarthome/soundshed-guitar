@@ -3,9 +3,9 @@
  * bar opened but hung from the body (the input mode flyout): choosing an input mode on a phone
  * must not close the sheet it was chosen from.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { readPagePart } from "./pageParts";
+import cases from "../data/logic-cases.json";
 
 vi.mock("../ts/compactMode.js", () => ({ isCompact: () => true }));
 vi.mock("../ts/settings.js", () => ({
@@ -24,7 +24,7 @@ vi.mock("../ts/toneSharingPanel.js", () => ({ initializeToneSharingPanel: vi.fn(
 vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
 window.IPlugSendMsg = () => {};
 
-const INPUT_GROUP = readFileSync(join(__dirname, "..", "ui-components", "input-control-group.html"), "utf8");
+const INPUT_GROUP = readPagePart("input-control-group.html");
 
 const { initializeControlBarTabs } = await import("../ts/navigation.js");
 
@@ -65,6 +65,8 @@ describe("the compact controls sheet", () => {
     const bar = openSheet(`<div class="control-bar-group">${INPUT_GROUP}</div>`, "");
     const inputMode = await import("../ts/inputMode.js");
     inputMode.initializeInputModeControls();
+    const standalone = cases.inputMode[0];
+    inputMode.handleInputModeChanged({ ...standalone.input, ...standalone.shows } as Parameters<typeof inputMode.handleInputModeChanged>[0]);
 
     document.getElementById("input-mode-trigger")?.click();
     const stereo = Array.from(document.querySelectorAll<HTMLButtonElement>(".input-mode-option"))

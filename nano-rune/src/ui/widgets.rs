@@ -1,11 +1,14 @@
 #![allow(dead_code)]
 
+use crate::i18n::tr;
+use crate::app_config;
 use crate::app_state::{AppState, DropdownItem, DropdownMenu, KnobValueEdit};
 use crate::assets::Assets;
 use crate::model::{EffectParamInfo, LevelReading, TelemetryState, format_param_value, norm_from_value, value_from_norm};
 use crate::theme::{
     Backdrop, KeySkin, Theme, apply_control_box, argb, backdrop_layers, mix, set_alpha, visible,
 };
+use crate::ui::fit_row::icons_only;
 use rune::tok::motion;
 use crate::text_field::TextEdit;
 use rune::{
@@ -91,6 +94,10 @@ pub fn skinned_button<F>(
 where
     F: Fn(&mut AppState) + 'static,
 {
+    // In a row with no room for labels (see `fit_row`) the icon stands for the button.
+    let collapsed = label_text.filter(|_| icon_name.is_some() && w.is_none() && icons_only());
+    let label_text = label_text.filter(|_| collapsed.is_none());
+    let w = w.or(collapsed.map(|_| h.max(24.0)));
     let skin_key: Option<(&KeySkin, &Backdrop)> = match look {
         ButtonLook::Plain | ButtonLook::Edged | ButtonLook::Soft => {
             Some((&theme.skin.keys.plain, &theme.skin.backdrops.key_plain))
@@ -128,7 +135,11 @@ where
                 theme.accent()
             }
         }
-        ButtonLook::Tool => theme.text_secondary(),
+        // A theme that draws the tool key gives the ink that shows on it.
+        ButtonLook::Tool => match skin_key {
+            Some((ks, _)) if ks.drawn && visible(ks.ink) => argb(ks.ink),
+            _ => theme.text_secondary(),
+        },
         _ => {
             if let Some((ks, _)) = skin_key {
                 if ks.drawn && visible(ks.ink) {
@@ -241,6 +252,9 @@ where
     if let Some(label) = label {
         btn = btn.child(label);
     }
+    if let Some(name) = collapsed {
+        btn = btn.label(name).help(name);
+    }
 
     if disabled {
         btn = btn.opacity(0.38).disabled(true).focusable(false);
@@ -320,7 +334,7 @@ where
     track = apply_control_box(track, &sw.slot, Some(h * 0.5));
 
     if with_on_label {
-        let lbl = text(if on { "ON" } else { "OFF" })
+        let lbl = text(if on { tr("common.on") } else { tr("common.offCaps") })
             .font(theme.ui_font(9.0, 700.0).tracking(0.5))
             .color(if on { Color::WHITE } else { theme.text_muted() })
             .absolute(if on { 7.0 } else { w - 24.0 }, (h - 11.0) * 0.5);
@@ -434,7 +448,7 @@ pub fn parse_typed_number(raw: &str) -> Option<f64> {
         return None;
     }
     let lc = trimmed.to_lowercase();
-    if lc == "c" || lc == "center" {
+    if lc == "c" || lc == "center" || lc == "centre" {
         return Some(0.0);
     }
     if let Some(rest) = lc.strip_prefix('l') {
@@ -552,7 +566,7 @@ where
             Phase::Up => {}
         })
         .on_wheel(move |s: &mut AppState, wheel, _tx| {
-            if !s.client.ext.setting_bool("ui.mouseWheelAdjustsControls", true) {
+            if !s.client.ext.setting_bool(app_config::UI_MOUSE_WHEEL_ADJUSTS_CONTROLS, app_config::UI_MOUSE_WHEEL_ADJUSTS_CONTROLS_DEFAULT) {
                 return false;
             }
             let step = if wheel.mods.shift { 0.005 } else { 0.01 };
@@ -736,7 +750,7 @@ where
             }
         })
         .on_wheel(move |s: &mut AppState, wheel, _tx| {
-            if !s.client.ext.setting_bool("ui.mouseWheelAdjustsControls", true) {
+            if !s.client.ext.setting_bool(app_config::UI_MOUSE_WHEEL_ADJUSTS_CONTROLS, app_config::UI_MOUSE_WHEEL_ADJUSTS_CONTROLS_DEFAULT) {
                 return false;
             }
             let step = if wheel.mods.shift { 0.005 } else { 0.01 };
@@ -793,7 +807,7 @@ where
                 .fill(theme.input())
                 .border(1.0, theme.accent())
                 .child(
-                    text_input(edit_state, theme.ui_font(10.0, 600.0))
+                    text_input(edit_state, theme.ui_font(10.0, 600.0)).single_line()
                         .label(label_text)
                         .color(theme.text())
                         .w(58.0)
@@ -1280,7 +1294,8 @@ pub fn build_dropdown_overlay(s: &AppState, theme: &Theme) -> El {
 
     let card = col()
         .key("dd/card")
-        .w(width)
+        .w(s.fit_w(width))
+        .max_h(s.dialog_room())
         .padding(4.0)
         .radius(8.0)
         .fill(theme.modal_bg())
@@ -1362,7 +1377,7 @@ where
     let add_rc: Rc<dyn Fn(&mut AppState, String)> = Rc::new(on_add);
     let rem_rc: Rc<dyn Fn(&mut AppState, String)> = Rc::new(on_remove);
 
-    let mut chips = row().w_full().gap(5.0).wrap();
+    let mut chips = row().w_full().gap(5.0).flex_wrap();
     for tg in tags {
         let t_rem = tg.clone();
         let rem = rem_rc.clone();
@@ -1404,7 +1419,7 @@ where
                 .fill(theme.input())
                 .border(1.0, theme.modal_border())
                 .child(
-                    text_input(input_state, theme.ui_font(11.5, 400.0))
+                    text_input(input_state, theme.ui_font(11.5, 400.0)).single_line()
                         .placeholder(placeholder, theme.modal_text_muted())
                         .color(theme.modal_text())
                         .w_full()
@@ -1423,7 +1438,7 @@ where
             assets,
             ButtonLook::Edged,
             Some("ui-plus"),
-            Some("Add"),
+            Some(tr("common.add")),
             None,
             28.0,
             10.0,
@@ -1450,7 +1465,7 @@ where
     }
     out = out.child(input_row);
     if !avail_sugg.is_empty() {
-        let mut srow = row().w_full().gap(4.0).wrap();
+        let mut srow = row().w_full().gap(4.0).flex_wrap();
         for sg in avail_sugg {
             let sg_add = sg.clone();
             let add_c = add_rc.clone();
@@ -1549,9 +1564,9 @@ where
         .h(28.0)
         .px(11.0)
         .radius(8.0)
-        .fill(if active { theme.button_bg() } else { Color::TRANSPARENT })
+        .fill(if active { theme.tab_bg() } else { Color::TRANSPARENT })
         .border(if active { 2.0 } else { 1.0 }, if active { theme.accent() } else { Color::TRANSPARENT })
-        .hover_fill(theme.button_bg())
+        .hover_fill(theme.tab_bg())
         .cursor(Cursor::Pointer)
         .on_press(on_press)
 }

@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+use crate::i18n::tr;
+use crate::app_config;
 use crate::model_ext::ExtendedState;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -8,14 +10,14 @@ pub const OUTPUT_NODE_ID: &str = "__output__";
 pub const BOUNDARY_GAIN_PARAM: &str = "gain";
 
 // Well-known effect GUIDs (matching core/src/dsp/EffectGuids.h)
-pub const GUID_NAM_AMP: &str = "49ea214c-91e6-41f9-bd27-ad6eec0ae90a";
-pub const GUID_NAM_PEDAL: &str = "c3263344-65e4-4b7e-b102-ea625700e12f";
-pub const GUID_IR_CAB: &str = "94fa2577-e904-43b8-968b-9c569c511160";
-pub const GUID_SIMPLE_CAB: &str = "27e0eaa3-b023-4b5a-b783-cce65254c0d3";
-pub const GUID_PARAMETRIC_EQ: &str = "4b4025ca-64cd-4180-be79-81873b618dba";
-pub const GUID_GRAPHIC_EQ: &str = "ef8240ba-c973-4e09-ab65-4faf56a8ecbf";
-pub const GUID_SPLITTER: &str = "f5f2541b-fcea-4cfd-9e62-eeddf583ef4e";
-pub const GUID_MIXER: &str = "d7d1e40f-9c79-4582-9a82-d5fa5bbbfb97";
+pub const GUID_NAM_AMP: &str = app_config::effect_guids::AMP_NAM_OPTIMIZED;
+pub const GUID_NAM_PEDAL: &str = app_config::effect_guids::FX_NAM;
+pub const GUID_IR_CAB: &str = app_config::effect_guids::CAB_IR;
+pub const GUID_SIMPLE_CAB: &str = app_config::effect_guids::CAB_SIMPLE;
+pub const GUID_PARAMETRIC_EQ: &str = app_config::effect_guids::EQ_PARAMETRIC;
+pub const GUID_GRAPHIC_EQ: &str = app_config::effect_guids::EQ_GRAPHIC;
+pub const GUID_SPLITTER: &str = app_config::effect_guids::SPLITTER;
+pub const GUID_MIXER: &str = app_config::effect_guids::MIXER;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResourceRef {
@@ -215,6 +217,10 @@ pub struct LibraryResource {
     /// True when the app keeps its own copy of the file (imported or downloaded), as the
     /// engine's `inAppData` says. Only these are candidates for "Remove unused".
     pub in_app_data: Option<bool>,
+    /// Whether a preset or blend uses it, as the engine's `inUse` says.
+    pub in_use: bool,
+    /// Where it came from: "tone3000", "built-in", "local", "imported" or "unknown".
+    pub origin: String,
     /// The pack it came with (`resourceBrowser/libraryPacks.ts` `libraryPackOf`): its TONE3000
     /// tone (`tone:<id>`) or its factory archive (`archive:<key>`); empty for the user's own files.
     pub pack_key: String,
@@ -450,7 +456,7 @@ pub struct EnumMenuState {
 pub fn boundary_gain_param() -> EffectParamInfo {
     EffectParamInfo {
         key: BOUNDARY_GAIN_PARAM.to_string(),
-        name: "Gain".to_string(),
+        name: tr("common.gain2").to_string(),
         unit: "dB".to_string(),
         group: String::new(),
         min_value: -24.0,
@@ -529,75 +535,64 @@ fn format_fixed(value: f64, decimals: usize) -> String {
     }
 }
 
+/// A pan as "L50", "C" or "R25".
+pub fn format_pan(value: f64) -> String {
+    let pct = (value * 100.0).round() as i32;
+    match pct {
+        0 => "C".to_string(),
+        p if p < 0 => format!("L{}", -p),
+        p => format!("R{p}"),
+    }
+}
+
+/// A parameter's value as its control shows it, the same as the web UI's `knobValueFormatter`
+/// and Nano Q's `FormatParamValue` (`core/ui/data/logic-cases.json` holds them together).
 pub fn format_param_value(p: &EffectParamInfo, value: f64) -> String {
     if is_switch_param(p) {
         let on = value >= 0.5;
         return if p.labels.len() == 2 {
-            p.labels[if on { 1 } else { 0 }].clone()
-        } else if on {
-            "On".to_string()
+            p.labels[usize::from(on)].clone()
         } else {
-            "Off".to_string()
+            tr(if on { "common.on2" } else { "common.off" }).to_string()
         };
     }
 
     if !p.labels.is_empty() {
         let step = if p.step > 0.0 { p.step } else { 1.0 };
-        let idx = ((value - p.min_value) / step).round() as isize;
-        if idx >= 0 && (idx as usize) < p.labels.len() {
-            return p.labels[idx as usize].clone();
-        }
+        let index = ((value - p.min_value) / step).round();
+        let label = if index >= 0.0 { p.labels.get(index as usize) } else { None };
+        return label.cloned().unwrap_or_else(|| format!("{}", value.round() as i64));
     }
 
     let unit = if p.unit == "amount" { "" } else { p.unit.as_str() };
     if unit == "pan" {
-        let pct = (value * 100.0).round() as i32;
-        return if pct == 0 {
-            "C".to_string()
-        } else if pct < 0 {
-            format!("L{}", -pct)
-        } else {
-            format!("R{pct}")
-        };
+        return format_pan(value);
     }
     if unit == "blend" {
-        let b_pct = (value.clamp(0.0, 1.0) * 100.0).round() as i32;
-        let a_pct = 100 - b_pct;
-        return if b_pct == 0 {
-            "A".to_string()
-        } else if a_pct == 0 {
-            "B".to_string()
-        } else {
-            format!("{a_pct}/{b_pct}")
+        let b = (value.clamp(0.0, 1.0) * 100.0).round() as i32;
+        return match b {
+            0 => "A".to_string(),
+            100 => "B".to_string(),
+            _ => format!("{}/{b}", 100 - b),
         };
     }
-    if unit == "Hz" && value.abs() >= 999.5 {
-        let khz = value / 1000.0;
-        let dec = if khz.abs() >= 10.0 { 1 } else { 2 };
-        return format!("{}kHz", format_fixed(khz, dec));
+
+    // Whole steps first, so a stepped count on a log taper (the Dispersal's Stages) reads "64".
+    if p.step >= 1.0 && p.step.fract() == 0.0 && (value - value.round()).abs() <= 1e-6 {
+        return format!("{}{unit}", format_fixed(value.round(), 0));
     }
 
-    let decimals = if p.step >= 1.0 {
-        0
-    } else if p.step >= 0.1 {
-        1
-    } else if unit == "dB" {
-        2
-    } else if unit == "Hz" || unit == "ms" {
-        if value.abs() >= 100.0 { 0 } else { 1 }
-    } else if unit == "%" {
-        0
-    } else {
-        let span = (p.max_value - p.min_value).abs();
-        if span <= 2.0 { 2 } else if span <= 60.0 { 1 } else { 0 }
-    };
-
-    let num = format_fixed(value, decimals);
-    if unit.is_empty() {
-        num
-    } else {
-        format!("{num}{unit}")
+    // A log taper runs from 1.25 to 18,000: about three figures, and kHz from 1 kHz up.
+    if p.log_taper && p.min_value > 0.0 && p.max_value > p.min_value {
+        let size = value.abs();
+        if unit == "Hz" && size >= 999.5 {
+            let khz = value / 1000.0;
+            return format!("{}kHz", format_fixed(khz, if khz.abs() >= 10.0 { 1 } else { 2 }));
+        }
+        return format!("{}{unit}", format_fixed(value, if size >= 100.0 { 0 } else if size >= 10.0 { 1 } else { 2 }));
     }
+
+    format!("{}{unit}", format_fixed(value, 2))
 }
 
 /// Strips redundant group prefix ("Low-Mid Gain" inside "Low Mid" -> "Gain").
@@ -752,7 +747,7 @@ impl Default for ClientState {
             missing_node_resources: HashSet::new(),
             demo_clips: vec![DemoClip {
                 id: "di-riff-01".to_string(),
-                name: "Guitar Riff 01".to_string(),
+                name: tr("app.guitarRiff01").to_string(),
             }],
             active_demo_clip_id: "di-riff-01".to_string(),
             demo_playing: false,
@@ -801,7 +796,7 @@ impl ClientState {
     /// The shared preset source filter (presets.sourceFilter: "all", "user" or "factory"), as the
     /// WebView chooser, Your Presets and Nano Q keep it; "factory" only while factory packs are on.
     pub fn preset_source_filter(&self) -> &'static str {
-        match self.ext.setting_str("presets.sourceFilter", "all").trim().to_lowercase().as_str() {
+        match self.ext.setting_str(app_config::PRESETS_SOURCE_FILTER, app_config::PRESETS_SOURCE_FILTER_DEFAULT).trim().to_lowercase().as_str() {
             "user" => "user",
             "factory" if self.ext.feature_enabled("factoryPresetPacks") => "factory",
             _ => "all",
@@ -860,15 +855,15 @@ impl ClientState {
         if let Some(s) = self.find_preset_summary(&self.active_preset_id) {
             return s.name.clone();
         }
-        "Untitled Preset".to_string()
+        tr("common.untitledPreset").to_string()
     }
 
     pub fn node_display_name(&self, node: &GraphNode) -> String {
         if node.id == INPUT_NODE_ID {
-            return "Input".to_string();
+            return tr("common.input").to_string();
         }
         if node.id == OUTPUT_NODE_ID {
-            return "Output".to_string();
+            return tr("common.output").to_string();
         }
         // User-given custom title comes first (matches NodeLabels.cpp).
         let title = node.title.trim();
@@ -907,10 +902,10 @@ impl ClientState {
             return label.to_string();
         }
         if node.node_type.eq_ignore_ascii_case(GUID_SPLITTER) {
-            return "Split".to_string();
+            return tr("common.split").to_string();
         }
         if node.node_type.eq_ignore_ascii_case(GUID_MIXER) {
-            return "Mix".to_string();
+            return tr("common.mix").to_string();
         }
         if let Some(info) = type_info {
             if !info.name.is_empty() {

@@ -9,12 +9,28 @@ import { uiState } from "../state.js";
 import { updateAppSetting } from "../appSettingsStore.js";
 import { WHEEL_ADJUST_SETTING, isWheelAdjustEnabled } from "../wheelAdjust.js";
 import { updateUiSettings } from "../windowSettings.js";
-import { densityLevelSelect, footerDensitySelect, wheelAdjustToggle, zoomLevelSelect } from "./dom.js";
+import { densityLevelSelect, footerDensitySelect, languageSection, languageSelect, wheelAdjustToggle, zoomLevelSelect } from "./dom.js";
 import { ZOOM_DEFAULT, ZOOM_LEVEL_OPTIONS, ZOOM_MAX, ZOOM_MIN } from "./keys.js";
+import { tr } from "../i18n.js";
+import { AppSetting, AppSettingDefault } from "../generated/appConfig.js";
 
 let zoomControlsInitialized = false;
 
 let densitySelectInitialized = false;
+
+/** The language, once there is more than one to choose from. The engine reads it when it starts. */
+export function refreshLanguageSelect(): void {
+  const select = languageSelect;
+  if (!select || !languageSection) {
+    return;
+  }
+  const languages = uiState.environment?.languages ?? [];
+  languageSection.hidden = languages.length < 2;
+  select.replaceChildren(...languages.map(({ code, name }) => new Option(name, code)));
+  const chosen = uiState.appSettings?.[AppSetting.uiLanguage];
+  select.value = typeof chosen === "string" ? chosen : AppSettingDefault.uiLanguage;
+  select.onchange = () => updateAppSetting(AppSetting.uiLanguage, select.value);
+}
 
 /**
  * Layout density. Auto follows the window, which is what almost everyone wants;
@@ -31,9 +47,9 @@ export function initDensitySelect(): void {
   densitySelectInitialized = true;
 
   const options: Array<{ value: DensityPreference; label: string }> = [
-    { value: "auto", label: "Auto layout" },
-    { value: "compact", label: "Compact" },
-    { value: "full", label: "Full" },
+    { value: "auto", label: tr("common.autoLayout") },
+    { value: "compact", label: tr("common.compact") },
+    { value: "full", label: tr("common.full") },
   ];
 
   for (const select of selects) {

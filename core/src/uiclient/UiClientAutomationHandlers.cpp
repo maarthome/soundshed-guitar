@@ -3,6 +3,7 @@
  * the MIDI Log (Topic::Automation).
  */
 
+#include "i18n/Strings.h"
 #include "uiclient/Automation.h"
 #include "uiclient/UiClient.h"
 
@@ -98,7 +99,7 @@ void UiClient::RegisterAutomationHandlers()
         MidiLogEntry entry;
         entry.receivedAt = mNowSeconds;
         entry.clock = WallClockText();
-        entry.type = m.value("midiType", std::string("Unknown"));
+        entry.type = m.value("midiType", std::string(Tr("common.unknown")));
         entry.channel = m.value("channel", 0);
         entry.data1 = m.value("data1", 0);
         entry.data2 = m.value("data2", 0);

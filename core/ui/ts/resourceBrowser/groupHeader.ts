@@ -7,6 +7,8 @@
  */
 
 import { escapeHtml } from "../utils.js";
+import { uiIcon } from "../uiIcon.js";
+import { tr } from "../i18n.js";
 
 export interface GroupHeaderParts {
   /** What a click on the header toggles (`data-pack-key`). */
@@ -23,8 +25,7 @@ export interface GroupHeaderParts {
 
 /** "3 models", "1 IR". */
 export function groupCountLabel(count: number, resourceType: string | undefined): string {
-  const noun = resourceType === "ir" ? "IR" : "model";
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+  return tr(resourceType === "ir" ? "tone3000.irs" : "library.modelCount", { count });
 }
 
 /** The one creator every member names, else "" (a mixed group names nobody). */
@@ -34,7 +35,7 @@ export function sharedCreator(creators: string[]): string {
 }
 
 export function renderGroupHeader(parts: GroupHeaderParts): string {
-  const label = parts.open ? "Hide models" : "Show models";
+  const label = parts.open ? tr("common.hideModels") : tr("common.showModels");
   const meta = parts.meta
     .map((part) => part.trim())
     .filter(Boolean)
@@ -49,7 +50,7 @@ export function renderGroupHeader(parts: GroupHeaderParts): string {
         ${meta ? `<span class="resource-browser-pack-meta">${meta}</span>` : ""}
       </span>
       <span class="resource-browser-pack-expand" aria-hidden="true">
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        ${uiIcon("ui-caret", { size: 14 })}
       </span>
     </button>`;
 }

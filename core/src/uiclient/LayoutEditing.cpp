@@ -8,6 +8,7 @@
 
 #include "uiclient/LayoutEditing.h"
 
+#include "i18n/Strings.h"
 #include "uiclient/LayoutEditingDetail.h"
 
 #include <algorithm>
@@ -198,7 +199,7 @@ json CopyOfLayout(const json& layout, const std::vector<std::string>& takenNames
 
     if (base.empty())
     {
-        base = "Layout";
+        base = Tr("common.layout");
     }
 
     std::set<std::string> taken;
@@ -209,11 +210,11 @@ json CopyOfLayout(const json& layout, const std::vector<std::string>& takenNames
         taken.insert(name);
     }
 
-    std::string name = base + " (copy)";
+    std::string name = Tr("common.copy", {{"forkedFrom", base}});
 
     for (int n = 2; taken.count(name) != 0; ++n)
     {
-        name = base + " (copy " + std::to_string(n) + ")";
+        name = Tr("layouts.copy", {{"base", base}, {"value", n}});
     }
 
     copy["name"] = name;

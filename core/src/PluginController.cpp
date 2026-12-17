@@ -15,6 +15,7 @@
  */
 #include "PluginController.h"
 #include "MessageDispatcher.h"
+#include "config/AppConfig.generated.h"
 #include "controller/ControlSurfaceQueue.h"
 #include "controller/ControllerDisplayFeed.h"
 #include "controller/DemoPreviewService.h"
@@ -50,6 +51,7 @@
 #include <utility>
 
 #include "GuitarFXConfig.h"
+#include "i18n/Strings.h"
 
 using namespace guitarfx::controller_detail;
 
@@ -96,7 +98,7 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
                 return {};
             }
 
-            const auto it = mAppSettings.find("resources.folderBrowser.roots");
+            const auto it = mAppSettings.find(settings::kResourcesFolderBrowserRoots);
 
             if (it == mAppSettings.end())
             {
@@ -162,11 +164,12 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
     mRiffRecorder = std::make_unique<RiffRecorder>();
     CreateLooper(sendToUI);
     mPracticeTool->RegisterMessageHandlers(mMessageHandlers);
-    RegisterPracticeTabMessages(
-        mMessageHandlers, {[this](std::function<void(const BrowseFileResult&)> done) {
-                               mHost.BrowseFileAsync(BrowseFileType::TablatureFile, "Open Tablature", std::move(done));
-                           },
-                           [this]() -> storage::JsonStore& { return Store(); }, sendToUI, onError});
+    RegisterPracticeTabMessages(mMessageHandlers,
+                                {[this](std::function<void(const BrowseFileResult&)> done) {
+                                     mHost.BrowseFileAsync(BrowseFileType::TablatureFile, Tr("engine.openTablature"),
+                                                           std::move(done));
+                                 },
+                                 [this]() -> storage::JsonStore& { return Store(); }, sendToUI, onError});
     mTone3000OAuth = std::make_unique<Tone3000OAuthService>(Tone3000OAuthService::Callbacks{
         [this](std::function<void()> fn) {
             std::weak_ptr<const bool> alive = mAliveForPostedTasks;
@@ -374,7 +377,7 @@ void PluginController::ScheduleLocalFolderIndexFromSettings()
         return;
     }
 
-    const auto it = mAppSettings.find("resources.folderBrowser.roots");
+    const auto it = mAppSettings.find(settings::kResourcesFolderBrowserRoots);
 
     if (it == mAppSettings.end() || !it->is_array())
     {
@@ -466,6 +469,14 @@ void PluginController::Initialize()
     mSharedSyncVersionLoaded = ReadSharedSyncVersion();
 
     LoadAppSettings();
+
+    // Once for the process: a second plugin instance must not change the first one's language.
+    static std::once_flag languageChosen;
+    std::call_once(languageChosen, [this] {
+        const auto it = mAppSettings.find(settings::kUiLanguage);
+        SetLanguage(it != mAppSettings.end() && it->is_string() ? it->get<std::string>()
+                                                                : settings::kUiLanguageDefault);
+    });
 
     if (ApplySettingsToRuntime(SettingsApplyMode::kApplyAll))
     {

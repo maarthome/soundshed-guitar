@@ -6,11 +6,13 @@
 // them, a split's branch count, and the parameters in groups, each a knob, a switch or a list.
 // A parameter the engine declares with `visibleWhen` shows only while that holds.
 
+#include "config/AppConfig.generated.h"
 #include "ui/effects/EnumPicker.h"
 #include "ui/effects/PanelBackground.h"
 #include "ui/shell/Shell.h"
 
 #include "dsp/EffectGuids.h"
+#include "ui/UiText.h"
 #include "uiclient/BlendMix.h"
 #include "uiclient/EffectLayouts.h"
 #include "uiclient/ExposedResources.h"
@@ -43,7 +45,7 @@ EffectParamInfo BoundaryTrim()
 {
     EffectParamInfo trim;
     trim.key = guitarfx::kBoundaryGainParam;
-    trim.name = "Gain";
+    trim.name = Tr("common.gain2");
     trim.unit = "dB";
     trim.minValue = guitarfx::kBoundaryGainMinDb;
     trim.maxValue = guitarfx::kBoundaryGainMaxDb;
@@ -142,7 +144,7 @@ class MuteSwitch final : public Pressable
 /// "IR A Level" is "Level" on IR A's card, "Mic B Radial" is "Radial" on IR B's.
 std::string NameInSlot(const std::string& name)
 {
-    for (const char* prefix : {"IR A ", "IR B ", "Mic A ", "Mic B "})
+    for (const char* prefix : {Tr("effects.irA"), Tr("effects.irB"), Tr("effects.micA"), Tr("effects.micB")})
     {
         if (name.rfind(prefix, 0) == 0)
         {
@@ -551,11 +553,15 @@ std::string Shell::EffectPageSignature() const
     }
 
     const float width = ViewSize().x;
-    std::string s =
-        node->id + "|" + node->type + "|" + NodeDisplayName(mState, *node) + "|" + (node->enabled ? "1" : "0") + "|" +
-        (mShowAdvanced ? "adv" : "main") + "|" + std::to_string(static_cast<int>(width / 24.0f)) + "x" +
-        std::to_string(static_cast<int>(StageHeight() / 24.0f)) + "|" + NodeArchitectureBadge(mState, *node) + "|cm" +
-        node->channelMode + (mState.appSettings.value("audio.signalPath.channelModeControl", false) ? "+" : "-");
+    std::string s = node->id + "|" + node->type + "|" + NodeDisplayName(mState, *node) + "|" +
+                    (node->enabled ? "1" : "0") + "|" + (mShowAdvanced ? "adv" : "main") + "|" +
+                    std::to_string(static_cast<int>(width / 24.0f)) + "x" +
+                    std::to_string(static_cast<int>(StageHeight() / 24.0f)) + "|" +
+                    NodeArchitectureBadge(mState, *node) + "|cm" + node->channelMode +
+                    (mState.appSettings.value(guitarfx::settings::kAudioSignalPathChannelModeControl,
+                                              guitarfx::settings::kAudioSignalPathChannelModeControlDefault)
+                         ? "+"
+                         : "-");
 
     // Split, the editor has what the chain leaves (Rebuild builds the chain first).
     if (PlayStageShown())
@@ -632,8 +638,8 @@ std::string Shell::EffectPageSignature() const
         {
             s += std::string(mState.pluginLoadsPending.count(node->id) > 0 ? "|loading" : "") +
                  (mPluginHostFavouritesOnly ? "|favonly" : "") + "|fav" +
-                 mState.appSettings.value("plugins.hostFavorites", nlohmann::json::array()).dump() + "|fail" +
-                 PluginLoadFailureText(*node);
+                 mState.appSettings.value(guitarfx::settings::kPluginsHostFavorites, nlohmann::json::array()).dump() +
+                 "|fail" + PluginLoadFailureText(*node);
         }
     }
 
@@ -708,7 +714,7 @@ Ptr Shell::BuildEffectPage()
 
     if (node == nullptr)
     {
-        auto hint = std::make_shared<Text>(mTheme, "Choose an effect in the chain to see its controls.", 13.0f);
+        auto hint = std::make_shared<Text>(mTheme, Tr("effects.chooseAnEffectInThe"), 13.0f);
         hint->Colour(mTheme.TextMuted()).Alignment(Text::Align::Centre);
         return Over(PadXY(24, 48, Col({FixedHeight(24, hint), std::make_shared<el::element>()})),
                     std::make_shared<EffectBackdrop>(mTheme, mState.appSettings, 0.0f));
@@ -863,7 +869,7 @@ Ptr Shell::BuildEffectPage()
                     current != node->params.end() ? std::optional<double>(current->second) : std::nullopt);
                 EffectParamInfo info;
                 info.key = key;
-                info.name = range.spec != nullptr ? range.spec->label : key;
+                info.name = range.spec != nullptr ? TrText(range.spec->label) : key;
                 info.minValue = range.min;
                 info.maxValue = range.max;
                 info.defaultValue = range.defaultValue;
@@ -1291,7 +1297,9 @@ Ptr Shell::BuildEffectPage()
         }
 
         // Blend, L/R Split and Mics one over another (.ir-ab-centre), 10 px inside its sides.
-        abCentre = std::max({cellFor("Blend"), cellFor("L/R Split"), cellFor("Mics"), kIrListButton}) + 2.0f * 10.0f;
+        abCentre = std::max({cellFor(Tr("common.blend")), cellFor(Tr("effects.lRSplit")), cellFor(Tr("common.mics")),
+                             kIrListButton}) +
+                   2.0f * 10.0f;
     }
 
     // The web UI's container widths (ir-ab.css): over 700 px the cards and the blend stand
@@ -1434,12 +1442,12 @@ Ptr Shell::BuildEffectPage()
 
             if (!has(index))
             {
-                return "EMPTY";
+                return TrUpper("common.empty");
             }
 
             if (!has(0) || !has(1))
             {
-                return "ALONE";
+                return TrUpper("common.alone");
             }
 
             const auto param = [n](const char* key, double fallback) {
@@ -1449,7 +1457,7 @@ Ptr Shell::BuildEffectPage()
 
             if (param("lrSplit", 0.0) >= 0.5)
             {
-                return index == 0 ? "LEFT" : "RIGHT";
+                return index == 0 ? TrUpper("common.left") : TrUpper("common.right");
             }
 
             const double blend = std::clamp(param("irBlend", 0.0), 0.0, 1.0);
@@ -1461,7 +1469,7 @@ Ptr Shell::BuildEffectPage()
         const auto card = [&](std::size_t index, float cardWidth, float& h) -> Ptr {
             const auto& keys = kIrAbSlotKeys[index];
             const bool empty = !filled(index);
-            const std::string slot = index == 0 ? "IR A" : "IR B";
+            const std::string slot = index == 0 ? Tr("common.irA") : Tr("common.irB");
 
             // The header: the slot's colour (the Alignment section's, darker on the light themes)
             // and name in the group title's letter-spaced capitals, its share, Ø.
@@ -1485,7 +1493,7 @@ Ptr Shell::BuildEffectPage()
             {
                 // Invert as a console's phase button: a small Ø, lit while the slot is inverted.
                 auto button = std::make_shared<PhaseButton>(mTheme);
-                button->AccessName("Invert " + slot);
+                button->AccessName(Tr("effects.invert", {{"slotName", slot}}));
                 button->onClick = [this, nodeId, info = *invert] {
                     const auto* n = SelectedNode();
 
@@ -1646,9 +1654,9 @@ Ptr Shell::BuildEffectPage()
         // apart, 48 px down, under the IR list's button while the list is closed. Stacked, the
         // three in a row, 24 px apart, with the list's button at the row's end.
         const auto centre = [&](bool inRow, float& h) -> Ptr {
-            auto blend = cell("irBlend", "Blend", false);
-            auto lr = cell("lrSplit", "L/R Split", false);
-            auto mic = cell("micEmulation", "Mics", false);
+            auto blend = cell("irBlend", Tr("common.blend"), false);
+            auto lr = cell("lrSplit", Tr("effects.lRSplit"), false);
+            auto mic = cell("micEmulation", Tr("common.mics"), false);
             const Ptr list = mShowIrList ? nullptr : BuildIrList(*node);
             Ptr content;
 
@@ -1951,8 +1959,9 @@ Ptr Shell::BuildEffectPage()
     constexpr float kTitleSize = 11.0f;
     const auto titleFont = TitleFont(kTitleSize);
     const std::string titleText = NodeDisplayName(mState, *node);
-    std::string kind = boundary ? std::string(node->type == guitarfx::kNodeTypeInput ? "Input" : "Output")
-                                : (type != nullptr ? type->name : node->type);
+    std::string kind =
+        boundary ? std::string(node->type == guitarfx::kNodeTypeInput ? Tr("common.input") : Tr("common.output"))
+                 : (type != nullptr ? type->name : node->type);
     // The web UI's subtitle reads "DYNAMICS · NOISE GATE": the category as the engine names it.
     std::string shownCategory =
         boundary ? std::string("utility") : (node->category.empty() ? mPresentation.AliasCategory(category) : category);
@@ -1969,21 +1978,23 @@ Ptr Shell::BuildEffectPage()
 
     // Which channels the effect takes, where Settings shows the choice (paramsPanel/channelMode.ts).
     if (!boundary && !IsSplitterType(node->type) && !IsMixerType(node->type) &&
-        mState.appSettings.value("audio.signalPath.channelModeControl", false))
+        mState.appSettings.value(guitarfx::settings::kAudioSignalPathChannelModeControl,
+                                 guitarfx::settings::kAudioSignalPathChannelModeControlDefault))
     {
         const auto& mode = node->channelMode;
-        const char* label = mode == guitarfx::kChannelModeMono        ? "Mono sum"
-                            : mode == guitarfx::kChannelModeMonoLeft  ? "Mono L"
-                            : mode == guitarfx::kChannelModeMonoRight ? "Mono R"
-                                                                      : "Follow";
+        const char* label = mode == guitarfx::kChannelModeMono        ? Tr("effects.monoSum2")
+                            : mode == guitarfx::kChannelModeMonoLeft  ? Tr("effects.monoL")
+                            : mode == guitarfx::kChannelModeMonoRight ? Tr("effects.monoR")
+                                                                      : Tr("effects.follow");
         auto channels = std::make_shared<IconButton>(mTheme, mIcons, "", IconButton::Look::Chip);
         channels->Size(84, 26).Label(label, 11.0f).Caret(true);
         channels->onClick = [this, nodeId, mode, c = channels.get()] {
             std::vector<MenuItem> items;
-            const std::pair<const char*, const char*> choices[] = {{"Follow the input", ""},
-                                                                   {"Mono sum", guitarfx::kChannelModeMono},
-                                                                   {"Mono left", guitarfx::kChannelModeMonoLeft},
-                                                                   {"Mono right", guitarfx::kChannelModeMonoRight}};
+            const std::pair<const char*, const char*> choices[] = {
+                {Tr("effects.followTheInput"), ""},
+                {Tr("effects.monoSum2"), guitarfx::kChannelModeMono},
+                {Tr("effects.monoLeft2"), guitarfx::kChannelModeMonoLeft},
+                {Tr("effects.monoRight2"), guitarfx::kChannelModeMonoRight}};
 
             for (const auto& [text, value] : choices)
             {
@@ -2017,7 +2028,7 @@ Ptr Shell::BuildEffectPage()
         // right click or a held press on its card away: a visible way to every one of them.
         auto more = std::make_shared<IconButton>(mTheme, mIcons, "ui-more", IconButton::Look::Ghost);
         more->Size(28, 26).IconSize(14).Ink(mTheme.TextSecondary());
-        more->AccessName("Effect menu");
+        more->AccessName(Tr("effects.effectMenu"));
         more->onClick = [this, nodeId] { OpenNodeMenu(nodeId, true); };
         rightSide.push_back(more);
         rightSide.push_back(HGap(8));
@@ -2041,7 +2052,7 @@ Ptr Shell::BuildEffectPage()
         if ((type != nullptr && !type->parameters.empty()) || boundary)
         {
             auto presets = std::make_shared<IconButton>(mTheme, mIcons, "", IconButton::Look::Chip);
-            presets->Size(77, 26).Label("Presets", 11.0f).Caret(true);
+            presets->Size(77, 26).Label(Tr("common.presets"), 11.0f).Caret(true);
             presets->Disabled(boundary);
             presets->onClick = [this] { OpenEffectPresets(); };
             rightSide.push_back(presets);
@@ -2051,7 +2062,7 @@ Ptr Shell::BuildEffectPage()
         // A neural model whose every model carries its input and output calibration.
         if (!boundary && guitarfx::uiclient::NodeNamFullyCalibrated(mState, *node))
         {
-            const std::string text = "CALIBRATED";
+            const std::string text = TrUpper("effects.calibrated");
             rightSide.push_back(std::make_shared<ArchBadge>(text, 9.0f, 22.0f));
             rightSide.push_back(HGap(8));
             channelsWidth += MeasureTextWidth(text, Font(Weight::SemiBold).size(9.0f)) + 21.0f + 8.0f;
@@ -2128,7 +2139,7 @@ Ptr Shell::BuildEffectPage()
 
     if (!boundary)
     {
-        auto pencil = std::make_shared<IconButton>(mTheme, mIcons, "pencil");
+        auto pencil = std::make_shared<IconButton>(mTheme, mIcons, "ui-pencil");
         pencil->Size(20, 20).IconSize(11).Ink(mTheme.TextMuted());
         pencil->onClick = [this, nodeId] { RenameNodeWithPrompt(nodeId); };
 
@@ -2259,9 +2270,9 @@ Ptr Shell::BuildEffectPage()
             return t;
         };
         auto t = std::make_shared<el::htile_composite>();
-        t->push_back(tab("Main", false));
+        t->push_back(tab(Tr("common.main"), false));
         t->push_back(HGap(4));
-        t->push_back(tab("Advanced", true));
+        t->push_back(tab(Tr("common.advanced"), true));
         return t;
     };
 
@@ -2278,8 +2289,7 @@ Ptr Shell::BuildEffectPage()
 
     if (!boundary && ShowsFullRigCabNote(mState, *node))
     {
-        auto note = std::make_shared<Text>(mTheme, "Signal chain already includes a Cabinet Model (a \"Full Rig\").",
-                                           metrics::kSmallText);
+        auto note = std::make_shared<Text>(mTheme, Tr("effects.signalChainAlreadyIncludesA"), metrics::kSmallText);
         note->Colour(mTheme.TextSecondary());
         addToSection(Middle(note), 18.0f);
     }
@@ -2304,9 +2314,9 @@ Ptr Shell::BuildEffectPage()
         }
         else if (node->type == guitarfx::EffectGuids::kCabIr)
         {
-            addToSection(BuildResourceSlot(*node, rt, 0, "IR A", false, true), StackedSlot());
+            addToSection(BuildResourceSlot(*node, rt, 0, Tr("common.irA"), false, true), StackedSlot());
             addToSection(BuildIrList(*node), mShowIrList ? 318.0f : 29.0f);
-            addToSection(BuildResourceSlot(*node, rt, 1, "IR B", true, true), StackedSlot());
+            addToSection(BuildResourceSlot(*node, rt, 1, Tr("common.irB"), true, true), StackedSlot());
         }
         else if (!exposedSlots.empty())
         {
@@ -2326,9 +2336,9 @@ Ptr Shell::BuildEffectPage()
         else
         {
             auto slot = BuildResourceSlot(*node, rt, -1,
-                                          rt == "nam"  ? "Model"
-                                          : rt == "ir" ? "IR"
-                                                       : "Resource",
+                                          rt == "nam"  ? Tr("common.model")
+                                          : rt == "ir" ? Tr("common.ir")
+                                                       : Tr("common.resource"),
                                           false, true);
 
             // A neural model's slot is the first of its default controls (panel.ts
@@ -2366,9 +2376,9 @@ Ptr Shell::BuildEffectPage()
 
             for (std::size_t i = 0; i < count; ++i)
             {
-                addToSection(
-                    BuildResourceSlot(*node, "nam", static_cast<int>(i), "Model " + std::to_string(i + 1), true, true),
-                    StackedSlot());
+                addToSection(BuildResourceSlot(*node, "nam", static_cast<int>(i),
+                                               Tr("common.model2", {{"index", i + 1}}), true, true),
+                             StackedSlot());
             }
         }
     }
@@ -2419,12 +2429,12 @@ Ptr Shell::BuildEffectPage()
 
     if (node->type == guitarfx::EffectGuids::kDynamicsGate)
     {
-        addGateLearn(NodeGateLearnTarget(*node), "Noise Floor");
+        addGateLearn(NodeGateLearnTarget(*node), Tr("common.noiseFloor"));
     }
 
     if (node->type == guitarfx::EffectGuids::kMultibandGate)
     {
-        addGateLearn(MultibandGateLearnTarget(*node), "Noise Floor by Band");
+        addGateLearn(MultibandGateLearnTarget(*node), Tr("effects.noiseFloorByBand"));
     }
 
     // The multi-band effects' bands over the spectrum in and out (multibandPanel.ts).
@@ -2449,7 +2459,7 @@ Ptr Shell::BuildEffectPage()
         }
 
         std::sort(ports.begin(), ports.end());
-        auto title = std::make_shared<Text>(mTheme, "INPUT CHANNELS", 11.0f, Weight::SemiBold);
+        auto title = std::make_shared<Text>(mTheme, TrUpper("common.inputChannels"), 11.0f, Weight::SemiBold);
         title->Colour(mTheme.TextSecondary()).Tracking(0.05f).Fixed(true);
         std::vector<Ptr> column{FixedHeight(14, title), VGap(12)};
         float columnHeight = 14.0f + 12.0f;
@@ -2457,9 +2467,8 @@ Ptr Shell::BuildEffectPage()
 
         if (ports.empty())
         {
-            auto none = std::make_shared<Text>(
-                mTheme, "No inputs connected. Connect effects to the mixer to control per-input levels.",
-                metrics::kSmallText);
+            auto none =
+                std::make_shared<Text>(mTheme, Tr("common.noInputsConnectedConnectEffects"), metrics::kSmallText);
             none->Colour(mTheme.TextMuted());
             column.push_back(FixedHeight(16, none));
             columnHeight += 16.0f;
@@ -2475,24 +2484,24 @@ Ptr Shell::BuildEffectPage()
             const auto* sourceType = source != nullptr ? mState.FindEffectType(source->type) : nullptr;
             const std::string inputName = sourceType != nullptr && !sourceType->name.empty() ? sourceType->name
                                           : source != nullptr ? source->type
-                                                              : "Input " + std::to_string(port + 1);
+                                                              : Tr("common.input3", {{"portIndex", port + 1}});
             const std::string n = std::to_string(port);
 
             EffectParamInfo level;
             level.key = "level_" + n;
-            level.name = "Level";
+            level.name = Tr("common.level");
             level.unit = "dB";
             level.minValue = -60.0;
             level.maxValue = 12.0;
             EffectParamInfo pan;
             pan.key = "pan_" + n;
-            pan.name = "Pan";
+            pan.name = Tr("common.pan");
             pan.unit = "pan";
             pan.minValue = -1.0;
             pan.maxValue = 1.0;
             EffectParamInfo delay;
             delay.key = "delay_" + n;
-            delay.name = "Delay";
+            delay.name = Tr("common.delay");
             delay.unit = "ms";
             delay.minValue = 0.0;
             delay.maxValue = 60.0;
@@ -2500,7 +2509,7 @@ Ptr Shell::BuildEffectPage()
             auto name = std::make_shared<Text>(mTheme, inputName, 11.0f, Weight::SemiBold);
             name->Colour(mTheme.Ink());
             auto mute = std::make_shared<MuteSwitch>(mTheme);
-            mute->AccessName("Mute " + inputName);
+            mute->AccessName(Tr("common.mute2", {{"label", inputName}}));
             const std::string muteKey = "mute_" + n;
             const auto muted = [this, nodeId, muteKey] {
                 const auto* m = mState.activePreset ? mState.activePreset->graph.FindNode(nodeId) : nullptr;
@@ -2521,7 +2530,8 @@ Ptr Shell::BuildEffectPage()
             };
             auto state = std::make_shared<Text>(mTheme, "", 9.0f);
             state->Colour(mTheme.TextMuted()).Fixed(true);
-            mLive.Bind(state, [muted] { return std::string(muted() ? "Muted" : "Active"); }, &Text::Set);
+            mLive.Bind(
+                state, [muted] { return std::string(muted() ? Tr("common.muted") : Tr("common.active")); }, &Text::Set);
 
             std::vector<Ptr> knobs{Stretch(nullptr, 0.5)};
             bool first = true;
@@ -2797,7 +2807,7 @@ Ptr Shell::BuildEffectPage()
 
     if (params.empty() && section.empty())
     {
-        auto none = std::make_shared<Text>(mTheme, "This effect has no controls.", 12.0f);
+        auto none = std::make_shared<Text>(mTheme, Tr("effects.thisEffectHasNoControls"), 12.0f);
         none->Colour(mTheme.TextMuted()).Alignment(Text::Align::Centre);
         addToSection(none, 40.0f);
     }
@@ -2908,7 +2918,7 @@ void Shell::OpenEffectPresets()
     if (const auto custom = mState.customEffectPresets.find(node->type);
         custom != mState.customEffectPresets.end() && !custom->second.empty())
     {
-        items.push_back({"Yours", false, true, {}});
+        items.push_back({Tr("effects.yours"), false, true, {}});
 
         for (const auto& preset : custom->second)
         {
@@ -2918,40 +2928,42 @@ void Shell::OpenEffectPresets()
     }
 
     items.push_back({"", false, true, {}});
-    items.push_back({"Save current settings as a preset...", false, false, [this, nodeId, name = type->name] {
-                         OpenPrompt("Save " + name + " preset", "", "Save", [this, nodeId](const std::string& entered) {
-                             mSession.Commands().SaveEffectPreset(nodeId, entered);
-                         });
+    items.push_back({Tr("effects.saveCurrentSettingsAsA"), false, false, [this, nodeId, name = type->name] {
+                         OpenPrompt(Tr("effects.savePreset", {{"name", name}}), "", Tr("common.save"),
+                                    [this, nodeId](const std::string& entered) {
+                                        mSession.Commands().SaveEffectPreset(nodeId, entered);
+                                    });
                      }});
 
     // One of the user's own can be deleted, as the web UI's flyout allows (factory ones cannot).
     if (const auto custom = mState.customEffectPresets.find(node->type);
         custom != mState.customEffectPresets.end() && !custom->second.empty())
     {
-        items.push_back({"Delete one of yours...", false, false,
+        items.push_back({Tr("effects.deleteOneOfYours"), false, false,
                          [this, effectType = node->type, name = type->name, mine = custom->second] {
                              std::vector<MenuItem> rows;
 
                              for (const auto& preset : mine)
                              {
                                  rows.push_back({preset.name, false, false, [this, effectType, preset] {
-                                                     OpenConfirm("Delete effect preset", "Delete " + preset.name + "?",
-                                                                 "Delete", [this, effectType, id = preset.id] {
-                                                                     mSession.Commands().DeleteEffectPreset(effectType,
-                                                                                                            id);
-                                                                 });
+                                                     OpenConfirm(
+                                                         Tr("effects.deleteEffectPreset"),
+                                                         Tr("effects.delete", {{"name", preset.name}}),
+                                                         Tr("common.delete"), [this, effectType, id = preset.id] {
+                                                             mSession.Commands().DeleteEffectPreset(effectType, id);
+                                                         });
                                                  }});
                              }
 
                              mSession.View().post([this, alive = std::weak_ptr<bool>(mAlive), name, rows] {
                                  if (alive.lock())
                                  {
-                                     OpenMenu("Delete a " + name + " preset", rows);
+                                     OpenMenu(Tr("effects.deleteAPreset", {{"name", name}}), rows);
                                  }
                              });
                          }});
     }
 
-    OpenMenu(type->name + " presets", std::move(items));
+    OpenMenu(Tr("mixer.presets", {{"count", type->name}}), std::move(items));
 }
 } // namespace nanoq::ui

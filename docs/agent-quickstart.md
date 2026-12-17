@@ -181,7 +181,7 @@ merging, and verification of both saved data and the audio path.
    responses, TDF-II state, coefficient ramps) rather than another copy of the cookbook. An effect
    with a fixed, linear response should override `GetFrequencyResponse`: the engine can then answer
    `getEffectResponse` for its curve and render it as an IR (`core/src/dsp/EffectAnalysis.h`).
-6. Give it an icon in `core/ui/data/effect-presentation.json` (both UIs read it) and run
+6. Give it an icon in `core/ui/data/effect-presentation.json` (all three UIs read it) and run
    `node tools/gen-effect-presentation.mjs`; `npm run check:presentation` checks the entry.
 7. Update docs/fx-library.md if behavior changes.
 
@@ -241,6 +241,25 @@ merging, and verification of both saved data and the audio path.
 - **Values and text all three UIs use** (preset tags, zoom levels, looper limits and notices, help topics) live in
   `core/ui/data/ui-shared.json`. Edit that, then run `node tools/gen-ui-shared.mjs`, which writes the TypeScript, C++
   and Rust copies. Don't type them into one UI.
+- **App settings, feature switches, web addresses and licences** are in `core/ui/data/app-settings.json`,
+  `features.json`, `links.json` and `licences.json`. After a change run `node tools/gen-app-config.mjs`, then use
+  the generated name: `AppSetting.uiDensity`, `settings::kUiDensity`, `app_config::UI_DENSITY`. A typed-in name fails
+  `npm run check:app-config`.
+- **Icons all three UIs use** are the SVG files in `core/ui/images/icons/ui` (`ui-*`). Markup names one with
+  `<ssg-icon name="ui-save"></ssg-icon>`, TypeScript with `uiIcon("ui-save")` (then run
+  `node tools/gen-ui-icons.mjs`), Nano Q and Rune with the name alone. Don't type an SVG into a UI.
+- **Text the engine and all three UIs show** is in `core/ui/data/strings/en.json`, one key per text, with named placeholders
+  (`"Delete {name}?"`) and `one`/`other` for counts. After a change run `node tools/gen-ui-strings.mjs`, then use
+  `tr("area.key", { name })` in TypeScript (`trHtml` inside markup), `{{area.key}}` in page parts, `Tr("area.key", {{"name", name}})`
+  in C++ and `tr_args("area.key", &[("name", &name)])` in Rust. `npm run check:strings` fails on text typed into a UI
+  (`--list <file>` shows it), a missing or unused key, and a placeholder nobody fills in. Don't translate what is stored or
+  compared: parameter keys, folder names, saved tags and categories. For English that arrives in a data file or from the
+  engine, show it through `trText` / `TrText` / `tr_text`. To find text that was missed or does not fit, choose the test
+  language in Settings > User Interface (Debug builds, or `SOUNDSHED_TEST_LANGUAGE=1`). To add a language, see
+  "Adding a language" in `docs/ui-duplication-review-2026-12-16.md`.
+- **Small rules all three UIs work out for themselves** (name order, value text, licence ids, intonation, what a blend
+  plays) are held together by `core/ui/data/logic-cases.json`, which vitest, `LogicCasesTests` and `cargo test` all run.
+  Change the case first, then each UI whose test fails.
 - **UI checks (run this before any UI change is done): cd core/ui && npm run verify**
   Runs typecheck, eslint, vitest, the import-cycle gate, the uiState write-ownership
   gate, the protocol check, the effect presentation check, the file-size budget and the

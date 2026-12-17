@@ -13,11 +13,13 @@ import { uiState } from "../state.js";
 import type { AppSettingValue, JamPlayerState, JamState, JamVideoSummary } from "../types.js";
 import { Features, isFeatureEnabled } from "../featureFlags.js";
 import { getUiZoom } from "../pointerDrag.js";
+import { AppSetting } from "../generated/appConfig.js";
+import { tr } from "../i18n.js";
 
-export const API_KEY_SETTING = "jam.youtubeApiKey";
-export const FAVORITES_SETTING = "jam.favorites";
-export const SEARCH_CACHE_SETTING = "jam.searchCache";
-export const PLAYER_UI_SETTING = "jam.playerUi";
+export const API_KEY_SETTING = AppSetting.jamYoutubeApiKey;
+export const FAVORITES_SETTING = AppSetting.jamFavorites;
+export const SEARCH_CACHE_SETTING = AppSetting.jamSearchCache;
+export const PLAYER_UI_SETTING = AppSetting.jamPlayerUi;
 export const PLAYER_WIDTH = 420;
 export const PLAYER_MINIMIZED_WIDTH = 280;
 export const PLAYER_PADDING = 24;
@@ -95,7 +97,7 @@ export function normalizeSearchQuery(rawQuery: string): string {
   if (/\bbacking\s+track\b/i.test(trimmed)) {
     return trimmed;
   }
-  return `${trimmed} backing track`;
+  return tr("common.backingTrack2", { trimmed });
 }
 
 const HTML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };

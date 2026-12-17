@@ -25,6 +25,8 @@ import { updateEffectVisualization } from "./visualization.js";
 import { EffectTypeRegistry } from "../presetV2.js";
 import { EffectGuids } from "../effectGuids.js";
 import { logUiDiagnostic } from "../touchTap.js";
+import { AppSetting } from "../generated/appConfig.js";
+import { tr, trHtml } from "../i18n.js";
 export type HostedPluginLoadFailure = {
   selectionKey: string;
   resourceIndex?: number;
@@ -48,7 +50,7 @@ const hostedPluginPendingLoads = new Map<string, HostedPluginPendingLoad>();
 export /** Safety valve: never keep a loading indicator around longer than this. */
 const HOSTED_PLUGIN_PENDING_LOAD_MAX_AGE_MS = 120000;
 
-export const HOSTED_PLUGIN_FAVORITES_SETTING = "plugins.hostFavorites";
+export const HOSTED_PLUGIN_FAVORITES_SETTING = AppSetting.pluginsHostFavorites;
 
 export type HostedPluginListFilter = "all" | "favorites";
 
@@ -86,7 +88,7 @@ export function handleHostedPluginResourceLoadFailed(payload: {
 
   const resource = (payload.resourceId ? getLibraryResource("plugin", payload.resourceId) : undefined)
     ?? ({ filePath: payload.filePath ?? "" } satisfies PluginResourceSupportInfo);
-  const message = payload.message?.trim() || "The selected plugin cannot be hosted by this build.";
+  const message = payload.message?.trim() || tr("effects.theSelectedPluginCannotBe");
   const failure: HostedPluginLoadFailure = {
     selectionKey: getPluginResourceSelectionKey(payload.resourceId, payload.filePath),
     resourceIndex: typeof payload.resourceIndex === "number" ? payload.resourceIndex : undefined,
@@ -172,9 +174,9 @@ export function getHostedPluginLoadFailureForResource(node: GraphNode, resourceI
 
 export function buildHostedPluginLoadErrorMarkup(failure: HostedPluginLoadFailure): string {
   const unsupportedPlugin = getUnsupportedPluginSelection(failure.resource);
-  const title = unsupportedPlugin ? "Selected Plugin Type Not Supported" : "Plugin Load Error";
-  const baseDetail = failure.message.trim() || "The selected plugin cannot be hosted by this build.";
-  const detail = failure.errorCode ? `${baseDetail} (code: ${failure.errorCode})` : baseDetail;
+  const title = unsupportedPlugin ? tr("effects.selectedPluginTypeNotSupported") : tr("effects.pluginLoadError");
+  const baseDetail = failure.message.trim() || tr("effects.theSelectedPluginCannotBe");
+  const detail = failure.errorCode ? tr("effects.code", { baseDetail, errorCode: failure.errorCode }) : baseDetail;
   return buildHostedPluginWarningMarkup(title, detail);
 }
 
@@ -185,8 +187,8 @@ export function buildUnsupportedPluginWarningMarkup(resource: PluginResourceSupp
   }
 
   return buildHostedPluginWarningMarkup(
-    "Selected Plugin Type Not Supported",
-    `${unsupportedPlugin.label} plugins cannot be hosted by this build.`,
+    tr("effects.selectedPluginTypeNotSupported"),
+    tr("effects.pluginsCannotBeHostedBy", { label: unsupportedPlugin.label }),
   );
 }
 
@@ -422,7 +424,7 @@ export function buildHostedPluginLoadingIndicatorHtml(node: GraphNode, resourceI
       ${pending ? "" : "hidden"}
     >
       <span class="plugin-host-loading-spinner" aria-hidden="true"></span>
-      <span class="plugin-host-loading-label">Loading plugin…</span>
+      <span class="plugin-host-loading-label">${trHtml("effects.loadingPlugin")}</span>
     </div>
   `;
 }
@@ -449,7 +451,7 @@ export function buildHostedPluginListHtml(node: GraphNode, resourceIndex: number
     const format = inferPluginFormat(res);
     const formatLabel = getPluginFormatChipLabel(format);
     const path = res.filePath || "";
-    const favoriteTitle = isFavorite ? "Remove from favourites" : "Add to favourites";
+    const favoriteTitle = isFavorite ? trHtml("common.removeFromFavourites") : trHtml("common.addToFavourites");
     const group = getPluginGroupForResource(res.id);
     const groupAttr = group ? ` data-effect-group="${group}"` : "";
     return `
@@ -481,16 +483,16 @@ export function buildHostedPluginListHtml(node: GraphNode, resourceIndex: number
             title="${favoriteTitle}"
             aria-label="${favoriteTitle}: ${escapeHtml(res.name)}"
             aria-pressed="${isFavorite ? "true" : "false"}"
-          >${renderIcon("star", "plugin-host-favorite-icon")}</button>
+          >${renderIcon("ui-star", "plugin-host-favorite-icon")}</button>
           <button
             type="button"
             class="plugin-host-remove-btn"
             data-node-id="${escapeHtml(node.id)}"
             data-resource-id="${escapeHtml(res.id)}"
             data-resource-name="${escapeHtml(res.name)}"
-            title="Remove plugin from library"
-            aria-label="Remove ${escapeHtml(res.name)} from library"
-          >${renderIcon("close", "plugin-host-remove-icon")}</button>
+            title="${trHtml("effects.removePluginFromLibrary")}"
+            aria-label="${trHtml("effects.removeFromLibrary", { name: escapeHtml(res.name) })}"
+          >${renderIcon("ui-close", "plugin-host-remove-icon")}</button>
         </div>
       </div>
     `;
@@ -513,22 +515,22 @@ export function buildHostedPluginListHtml(node: GraphNode, resourceIndex: number
   ` : "";
 
   const emptyMessage = filter === "favorites"
-    ? "No favourite plugins yet. Click the star on a plugin to favourite it."
-    : "No plugins added yet. Use the folder button to browse for a plugin.";
+    ? tr("effects.noFavouritePluginsYetClick")
+    : tr("effects.noPluginsAddedYetUse");
   const emptyRow = !rows && !customRow
     ? `<div class="plugin-host-list-empty">${emptyMessage}</div>`
     : "";
 
-  const favoritesLabel = favoriteIds.size > 0 ? `Favourites (${favoriteIds.size})` : "Favourites";
+  const favoritesLabel = favoriteIds.size > 0 ? tr("common.favourites2", { count: favoriteIds.size }) : tr("common.favourites");
   const filterBar = `
-    <div class="plugin-host-filter-bar" role="tablist" aria-label="Filter plugins">
+    <div class="plugin-host-filter-bar" role="tablist" aria-label="${trHtml("effects.filterPlugins")}">
       <button
         type="button"
         class="plugin-host-filter-btn${filter === "all" ? " is-active" : ""}"
         data-plugin-filter="all"
         role="tab"
         aria-selected="${filter === "all" ? "true" : "false"}"
-      >All Plugins</button>
+      >${trHtml("effects.allPlugins")}</button>
       <button
         type="button"
         class="plugin-host-filter-btn${filter === "favorites" ? " is-active" : ""}"
@@ -547,7 +549,7 @@ export function buildHostedPluginListHtml(node: GraphNode, resourceIndex: number
       data-resource-type="plugin"
       data-resource-index="${resourceIndex}"
       role="listbox"
-      aria-label="Hosted plugins"
+      aria-label="${trHtml("effects.hostedPlugins")}"
       tabindex="0"
       ${exposedAttr}
     >

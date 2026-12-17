@@ -1,7 +1,9 @@
 #include "uiclient/Tone3000.h"
+#include "config/AppConfig.generated.h"
 
 #include "controller/internal/PresetArchiveSupport.h"
 #include "dsp/FiniteCheck.h"
+#include "i18n/Strings.h"
 #include "models/ContentHash.h"
 #include "uiclient/ToneSharing.h"
 #include "util/PathEncoding.h"
@@ -257,7 +259,7 @@ bool IsSignedIn(const nlohmann::json& appSettings)
 
 bool IsUserScopedUrl(const std::string& url)
 {
-    static constexpr std::string_view kOfficialApi = "https://www.tone3000.com/api/v1/";
+    static const std::string kOfficialApi = std::string(links::kTone3000Api) + "/";
 
     if (url.rfind(kOfficialApi, 0) != 0)
     {
@@ -294,7 +296,7 @@ bool IsUserScopedUrl(const std::string& url)
 
 std::string ThroughRelay(const std::string& url)
 {
-    static constexpr std::string_view kOfficialApi = "https://www.tone3000.com/api/v1/";
+    static const std::string kOfficialApi = std::string(links::kTone3000Api) + "/";
 
     if (url.rfind(kOfficialApi, 0) != 0)
     {
@@ -511,11 +513,11 @@ std::string ToneMetaLine(const Tone& tone, const std::string& resourceType, int 
 
     add(withGear ? tone.gear : std::string());
     const auto& user = tone.creatorUsername.empty() ? tone.creatorName : tone.creatorUsername;
-    add(user.empty() ? std::string() : "by " + user);
+    add(user.empty() ? std::string() : Tr("common.by", {{"author", user}}));
     const bool ir = resourceType == "ir";
     const int count = modelCount >= 0 ? modelCount : (ir && tone.irsCount > 0 ? tone.irsCount : tone.modelsCount);
-    add(std::to_string(count) + (ir ? " IR" : " model") + (count == 1 ? "" : "s"));
-    add(tone.downloads >= 0 ? FormatCount(tone.downloads) + " downloads" : std::string());
+    add(Tr(ir ? "tone3000.irs" : "library.modelCount", {{"count", count}}));
+    add(tone.downloads >= 0 ? Tr("common.downloads", {{"count", FormatCount(tone.downloads)}}) : std::string());
     add(tone.platform);
     std::string line;
 
@@ -542,8 +544,8 @@ std::string ToneImportedBadge(const ClientState& state, const std::string& resou
         }
 
         return static_cast<std::size_t>(imported) == models->size()
-                   ? std::string("Imported")
-                   : std::to_string(imported) + "/" + std::to_string(models->size()) + " imported";
+                   ? std::string(Tr("common.imported2"))
+                   : Tr("tone3000.imported", {{"imported", imported}, {"count", models->size()}});
     }
 
     std::set<std::string> modelIds;
@@ -560,7 +562,7 @@ std::string ToneImportedBadge(const ClientState& state, const std::string& resou
         }
     }
 
-    return modelIds.empty() ? std::string() : std::to_string(modelIds.size()) + " imported";
+    return modelIds.empty() ? std::string() : Tr("tone3000.imported2", {{"count", modelIds.size()}});
 }
 
 const LibraryResource* FindImported(const ClientState& state, const std::string& resourceType, const Model& model)
@@ -610,7 +612,7 @@ std::optional<Tone> SourceToneOf(const LibraryResource& resource)
 
     tone.title = trimmed("toneTitle");
     tone.title = tone.title.empty() ? trimmed("groupName") : tone.title;
-    tone.title = tone.title.empty() ? "Tone3000 pack " + tone.id : tone.title;
+    tone.title = tone.title.empty() ? Tr("common.tone3000Pack", {{"toneId", tone.id}}) : tone.title;
     tone.description = resource.description;
     tone.gear = Meta(resource, "gear");
     tone.gear = tone.gear.empty() ? Meta(resource, "tone3000Category") : tone.gear;
@@ -624,7 +626,7 @@ std::optional<Tone> SourceToneOf(const LibraryResource& resource)
     tone.creatorUrl = Meta(resource, "creatorUrl");
 
     // The slug is what follows the tones path of its source URL.
-    static constexpr std::string_view kSourcePrefix = "https://www.tone3000.com/tones/";
+    static constexpr std::string_view kSourcePrefix = links::kTone3000Tones;
     const auto source = Meta(resource, "sourceUrl");
 
     if (source.rfind(kSourcePrefix, 0) == 0)
@@ -639,7 +641,7 @@ std::optional<Tone> SourceToneOf(const LibraryResource& resource)
 nlohmann::json ImportPayload(const Tone& tone, const Model& model, const std::string& resourceType,
                              const std::string& category, std::string base64Data, const std::string& zipEntry)
 {
-    const auto sourceUrl = "https://www.tone3000.com/tones/" + (tone.slug.empty() ? tone.id : tone.slug);
+    const auto sourceUrl = links::kTone3000Tones + (tone.slug.empty() ? tone.id : tone.slug);
     nlohmann::json metadata = {
         {"provider", "tone3000"},
         {"providerKey", zipEntry.empty() ? model.id : model.id + ":" + util::SanitizeFilename(zipEntry)},
@@ -939,9 +941,8 @@ bool CanFetchAgain(const RemoteRef& ref)
 std::string MissingModelsQuestion(const std::vector<std::string>& names)
 {
     const bool one = names.size() == 1;
-    std::string text = one ? "This tone uses a Tone3000 model that is no longer in your library:\n\n"
-                           : "This tone uses " + std::to_string(names.size()) +
-                                 " Tone3000 models that are no longer in your library:\n\n";
+    std::string text = one ? Tr("tone3000.thisToneUsesATone3000")
+                           : Tr("tone3000.thisToneUsesTone3000Models", {{"count", names.size()}});
     const std::size_t shown = std::min<std::size_t>(names.size(), 6);
 
     for (std::size_t i = 0; i < shown; ++i)
@@ -951,10 +952,10 @@ std::string MissingModelsQuestion(const std::vector<std::string>& names)
 
     if (names.size() > shown)
     {
-        text += "\xE2\x80\xA2 and " + std::to_string(names.size() - shown) + " more\n";
+        text += Tr("tone3000.andMore", {{"count", names.size() - shown}});
     }
 
-    text += one ? "\nDownload it again from Tone3000?" : "\nDownload them again from Tone3000?";
+    text += one ? Tr("tone3000.downloadItAgainFromTone3000") : Tr("tone3000.downloadThemAgainFromTone3000");
     return text;
 }
 } // namespace guitarfx::uiclient::tone3000

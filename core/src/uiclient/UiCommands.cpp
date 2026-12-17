@@ -7,6 +7,7 @@
 #include "uiclient/VisualizerBackground.h"
 
 #include "dsp/FiniteCheck.h"
+#include "i18n/Strings.h"
 #include "presets/PresetStorage.h"
 #include "presets/PresetTypesJson.h"
 #include "util/Base64.h"

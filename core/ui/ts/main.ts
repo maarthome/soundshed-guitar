@@ -66,6 +66,7 @@ import { initializePerformancePads } from "./performancePads.js";
 import { initializeLooper } from "./looper.js";
 import { initializeSetlistPadPresetDrop } from "./setlistPadDrop.js";
 import { configureToneSharingHostActions } from "./toneSharingPanel/hostActions.js";
+import { tr } from "./i18n.js";
 const eqModal = document.getElementById("eq-modal");
 const eqModalCloseBtn = document.getElementById("eq-modal-close");
 
@@ -107,7 +108,7 @@ function showBootstrapError(details: string): void {
 
     const title = document.createElement("p");
     title.className = "bootstrap-error-title";
-    title.textContent = "Startup failed";
+    title.textContent = tr("app.startupFailed");
     panel.appendChild(title);
 
     const detail = document.createElement("p");

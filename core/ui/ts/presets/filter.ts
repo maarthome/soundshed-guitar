@@ -20,11 +20,13 @@ import type { Preset } from "../types.js";
 import { renderMixerPanel } from "../views.js";
 import { presetChooserLabel, presetSearchElement } from "./dom.js";
 import { requestPresetUIRender } from "./refresh.js";
+import { AppSetting } from "../generated/appConfig.js";
+import { tr } from "../i18n.js";
 
 export type PresetSourceFilter = "all" | "user" | "factory";
 
 /** Persisted app setting key shared between the control bar chooser, Your Presets and Nano Q. */
-export const PRESET_SOURCE_FILTER_SETTING = "presets.sourceFilter";
+export const PRESET_SOURCE_FILTER_SETTING = AppSetting.presetsSourceFilter;
 
 export const activeTagFilters = new Set<string>();
 
@@ -143,5 +145,5 @@ export function populatePresetDropdown(): void {
 export function updatePresetDropdownSelection(): void {
   if (!presetChooserLabel) return;
   const preset = uiState.presetCache.get(uiState.activePresetId ?? "") ?? null;
-  presetChooserLabel.textContent = preset?.name ?? "Select Preset";
+  presetChooserLabel.textContent = preset?.name ?? tr("presets.selectPreset");
 }

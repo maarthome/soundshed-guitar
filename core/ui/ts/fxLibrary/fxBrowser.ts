@@ -32,6 +32,8 @@ import {
   recordFxRecent,
   toggleFxFavorite,
 } from "./favorites.js";
+import { uiIcon } from "../uiIcon.js";
+import { tr, trHtml } from "../i18n.js";
 
 export const FX_FAVORITES_TAB = "favorites";
 export const FX_RECENT_TAB = "recent";
@@ -58,21 +60,21 @@ export type FxBrowserOptions = {
   onTabChange?: (tab: string) => void;
 };
 
-const STAR_SVG = `<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
-const CLOCK_SVG = `<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>`;
+const STAR_SVG = uiIcon("ui-star", { size: 14 });
+const CLOCK_SVG = uiIcon("ui-clock", { size: 16 });
 
 const MARK_TABS: Record<string, { name: string; icon: string; color: string; empty: string }> = {
   [FX_FAVORITES_TAB]: {
-    name: "Favourites",
+    name: tr("common.favourites"),
     icon: STAR_SVG,
     color: "var(--color-accent)",
-    empty: "Star an effect to keep it here.",
+    empty: tr("effects.starAnEffectToKeep"),
   },
   [FX_RECENT_TAB]: {
-    name: "Recent",
+    name: tr("common.recent"),
     icon: CLOCK_SVG,
     color: "var(--text-secondary)",
-    empty: "Effects you add to the chain show up here.",
+    empty: tr("effects.effectsYouAddToThe"),
   },
 };
 
@@ -108,29 +110,29 @@ function itemThumbnail(effect: FxLibraryItem): string {
 }
 
 function categoryDisplayName(categoryId: string): string {
-  if (categoryId === "channel") return "Channel Strip";
+  if (categoryId === "channel") return tr("common.channelStrip");
   return CATEGORY_METADATA[categoryId]?.name ?? categoryId;
 }
 
 /** One effect's card. Names and ids come from blends, custom effects and archives, so all of it is escaped. */
 function renderFxItem(effect: FxLibraryItem, pick: FxPick | null, favorite: boolean): string {
   const resourceBadge = effect.requiresResource && !effect.customEffectId
-    ? `<span class="fx-item-badge">${getBadgeIcon("resource", `Requires ${effect.resourceType}`)}</span>`
+    ? `<span class="fx-item-badge">${getBadgeIcon("resource", tr("library.requires", { resourceType: effect.resourceType }))}</span>`
     : "";
   const blendBadge = effect.blendId
-    ? `<span class="fx-item-badge">${getBadgeIcon("blend", "Custom blend")}</span>`
+    ? `<span class="fx-item-badge">${getBadgeIcon("blend", tr("common.customBlend2"))}</span>`
     : "";
   const compositeBadge = effect.compositeId
-    ? `<span class="fx-item-badge" title="Composite channel strip">&#x1f4e6;</span>`
+    ? `<span class="fx-item-badge" title="${trHtml("library.compositeChannelStrip")}">&#x1f4e6;</span>`
     : "";
   const customEffectBadge = effect.customEffectId
-    ? `<span class="fx-item-badge" title="Saved custom effect">Custom</span>`
+    ? `<span class="fx-item-badge" title="${trHtml("library.savedCustomEffect")}">${trHtml("common.custom")}</span>`
     : "";
   // With a pick, every effect is a button that chooses it.
   const isCurrent = Boolean(pick?.current && isSameFxItem(fxItemIdentity(effect), pick.current));
   const chooseAttrs = pick ? ` role="button" tabindex="0"${isCurrent ? ' aria-current="true"' : ""}` : "";
-  const currentBadge = isCurrent ? `<span class="fx-item-current">Current</span>` : "";
-  const favoriteLabel = favorite ? `Remove ${effect.displayName} from favourites` : `Add ${effect.displayName} to favourites`;
+  const currentBadge = isCurrent ? `<span class="fx-item-current">${trHtml("common.current")}</span>` : "";
+  const favoriteLabel = favorite ? tr("library.removeFromFavourites", { name: effect.displayName }) : tr("library.addToFavourites", { name: effect.displayName });
 
   const displayCategory = effect.compositeCategory || effect.category;
   const displayCategoryLabel = categoryDisplayName(displayCategory);
@@ -153,7 +155,7 @@ function renderFxItem(effect: FxLibraryItem, pick: FxPick | null, favorite: bool
         <div class="fx-item-type">${escapeHtml(displayCategoryLabel)}</div>
       </div>
       ${currentBadge}${resourceBadge}${blendBadge}${customEffectBadge}${compositeBadge}
-      <button type="button" class="fx-item-fav" aria-pressed="${favorite}" aria-label="${escapeHtml(favoriteLabel)}" title="${favorite ? "Remove from favourites" : "Add to favourites"}">${STAR_SVG}</button>
+      <button type="button" class="fx-item-fav" aria-pressed="${favorite}" aria-label="${escapeHtml(favoriteLabel)}" title="${favorite ? trHtml("common.removeFromFavourites") : trHtml("common.addToFavourites")}">${STAR_SVG}</button>
     </div>
   `;
 }
@@ -175,7 +177,7 @@ export function readFxItemPayload(el: HTMLElement): FxPointerDragPayload | null 
     }
     customEffect = {
       customEffectId,
-      name: name ?? "Custom Effect",
+      name: name ?? tr("common.customEffect"),
       category: el.dataset.effectCategory ?? "utility",
       moduleResourceType: el.dataset.customEffectResourceType ?? "",
       moduleResourceId: el.dataset.customEffectResourceId ?? "",
@@ -312,8 +314,8 @@ export class FxBrowser {
     const visible = this.visibleItems();
     if (visible.length === 0) {
       const message = this.searchFilter
-        ? "No effects match your search"
-        : MARK_TABS[this.tab]?.empty ?? "No effects in this category";
+        ? tr("effects.noEffectsMatchYourSearch")
+        : MARK_TABS[this.tab]?.empty ?? tr("effects.noEffectsInThisCategory");
       list.innerHTML = `<div class="fx-selector-empty">${escapeHtml(message)}</div>`;
       return;
     }

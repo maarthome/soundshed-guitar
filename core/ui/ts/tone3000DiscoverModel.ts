@@ -9,6 +9,7 @@
 
 import type { Tone3000PublicUser, Tone3000Tone } from "./tone3000ApiTypes.js";
 import { isTone3000ResultsFresh } from "./tone3000BrowserCache.js";
+import { tr } from "./i18n.js";
 
 const STORAGE_KEY = "guitarfx.tone3000Discover.v1";
 
@@ -86,33 +87,29 @@ export function isTone3000IrTone(tone: Tone3000Tone): boolean {
 }
 
 const GEAR_LABELS: Record<string, string> = {
-  amp: "Amp",
-  "amp-cab": "Full rig",
-  "full-rig": "Full rig",
-  pedal: "Pedal",
-  outboard: "Preamp",
-  cab: "Cab IR",
-  space: "Room IR",
+  amp: tr("common.amp"),
+  "amp-cab": tr("common.fullRig"),
+  "full-rig": tr("common.fullRig"),
+  pedal: tr("common.pedal"),
+  outboard: tr("tone3000.preamp"),
+  cab: tr("common.cabIr"),
+  space: tr("tone3000.roomIr"),
   ir: "IR",
-  experimental: "Experimental",
+  experimental: tr("tone3000.experimental"),
 };
 
 export function describeTone3000Gear(gear: string | null | undefined): string {
   const key = String(gear ?? "").toLowerCase();
-  return GEAR_LABELS[key] ?? (key ? key.charAt(0).toUpperCase() + key.slice(1) : "Tone");
-}
-
-function plural(count: number, noun: string): string {
-  return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+  return GEAR_LABELS[key] ?? (key ? key.charAt(0).toUpperCase() + key.slice(1) : tr("common.tone"));
 }
 
 /** "3 IRs", "1 model · A2": what the tone holds. */
 export function describeTone3000Contents(tone: Tone3000Tone): string {
   const models = tone.models_count ?? 0;
   if (isTone3000IrTone(tone)) {
-    return plural(tone.irs_count || models, "IR");
+    return tr("tone3000.irs", { count: (tone.irs_count || models).toLocaleString() });
   }
-  const parts = [plural(models, "model")];
+  const parts = [tr("library.modelCount", { count: models.toLocaleString() })];
   if ((tone.a2_models_count ?? 0) > 0) {
     parts.push("A2");
   } else if ((tone.a1_models_count ?? 0) > 0) {

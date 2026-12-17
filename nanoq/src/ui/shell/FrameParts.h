@@ -3,6 +3,8 @@
 // Small pieces both frames (ShellFrame.cpp, the compact one; WideFrame.cpp, the full one) build
 // their bars from.
 
+#include "config/AppConfig.generated.h"
+#include "ui/UiText.h"
 #include "ui/widgets/Buttons.h"
 #include "uiclient/ClientState.h"
 
@@ -13,15 +15,15 @@
 namespace nanoq::ui::frame
 {
 // The web UI's settings for the demo clip, shared with Soundshed Guitar and Nano.
-inline constexpr const char* kDemoClipSetting = "demoAudio.selectedId";
-inline constexpr const char* kDemoRenderRateSetting = "demoAudio.renderSampleRate";
-inline constexpr const char* kDemoRepeatSetting = "nativeUi.demoRepeat";
+inline constexpr const char* kDemoClipSetting = guitarfx::settings::kDemoAudioSelectedId;
+inline constexpr const char* kDemoRenderRateSetting = guitarfx::settings::kDemoAudioRenderSampleRate;
+inline constexpr const char* kDemoRepeatSetting = guitarfx::settings::kNativeUiDemoRepeat;
 /// Whether Riff Library playback switches to a riff's stored preset (never used by Demo Audio).
-inline constexpr const char* kRiffUsePresetSetting = "riffLibrary.usePresetOnPlayback";
+inline constexpr const char* kRiffUsePresetSetting = guitarfx::settings::kRiffLibraryUsePresetOnPlayback;
 /// The web UI's density preference (compactMode.ts): auto, compact or full.
-inline constexpr const char* kDensitySetting = "ui.density";
+inline constexpr const char* kDensitySetting = guitarfx::settings::kUiDensity;
 /// Touch sizes (Shell::TouchSizes): auto (a touch-first device), on or off.
-inline constexpr const char* kTouchControlsSetting = "ui.touchControls";
+inline constexpr const char* kTouchControlsSetting = guitarfx::settings::kUiTouchControls;
 
 inline bool BoolSetting(const nlohmann::json& settings, const char* key, bool fallback)
 {
@@ -50,7 +52,7 @@ inline std::string PresetTitle(const guitarfx::uiclient::ClientState& state)
         return state.activePreset->name;
     }
 
-    return "No preset";
+    return Tr("common.noPreset");
 }
 
 /// The preset pill's badge for where the preset comes from: it says why a factory preset's Edit
@@ -59,17 +61,17 @@ inline std::string SourceLabel(const std::string& source)
 {
     if (source == "user")
     {
-        return "User";
+        return Tr("common.user");
     }
 
     if (source == "factory")
     {
-        return "Factory";
+        return Tr("common.factory");
     }
 
     if (source == "session")
     {
-        return "Session";
+        return Tr("app.session");
     }
 
     return {};
@@ -79,8 +81,8 @@ inline std::string SourceLabel(const std::string& source)
 /// why, and what to do instead.
 inline std::string SaveTooltip(bool havePreset, bool canModify)
 {
-    return canModify || !havePreset ? "Save changes to this preset"
-                                    : "Factory presets cannot be overwritten. Use Save As to keep your own copy.";
+    return canModify || !havePreset ? Tr("presets.saveChangesToThisPreset")
+                                    : Tr("presets.factoryPresetsCannotBeOverwritten");
 }
 
 inline std::shared_ptr<IconButton> ToolButton(const Theme& theme, Icons& icons, const char* icon,

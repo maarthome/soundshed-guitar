@@ -18,6 +18,7 @@ import {
 import { tone3000ToneFromResource } from "../../tone3000Shared.js";
 import type { FolderListingDir } from "../../resourceBrowser/types.js";
 import type { LibraryResource } from "../../types.js";
+import { tr, trHtml } from "../../i18n.js";
 
 export type PackSection = "models" | "details";
 
@@ -116,7 +117,7 @@ export function packEntries(
       const section: PackSection = showTabs ? (sectionOf?.(pack.key) ?? "models") : "models";
       if (showTabs) {
         const kind = packResourceKind(members);
-        const modelsLabel = kind === "ir" ? "IRs" : kind === "mixed" ? "Models & IRs" : "Models";
+        const modelsLabel = kind === "ir" ? tr("common.irs") : kind === "mixed" ? tr("library.modelsIrs") : tr("common.models");
         entries.push({ key: `pack-tabs:${pack.key}`, kind: "pack-tabs", packKey: pack.key, section, modelsLabel });
       }
       if (section === "details") {
@@ -162,12 +163,12 @@ function renderPack(entry: PackEntry, highlighted: boolean): string {
   const first = entry.rows[0];
   const resourceType = first?.resourceType ?? "nam";
   const kind = packResourceKind(entry.rows);
-  const countText = kind === "mixed" ? `${entry.rows.length} items` : groupCountLabel(entry.rows.length, resourceType);
+  const countText = kind === "mixed" ? tr("library.itemCount", { count: entry.rows.length }) : groupCountLabel(entry.rows.length, resourceType);
   const creator = sharedCreator(entry.rows.map((row) => row.creator));
   const header = renderGroupHeader({
     key: entry.packKey,
     title: entry.title,
-    meta: [countText, creator ? `by ${creator}` : ""],
+    meta: [countText, creator ? tr("common.by", { author: creator }) : ""],
     open: entry.open,
     thumbAttr: first?.resource ? libraryThumbnailAttr(resourceType, first.resource) : "",
     thumbSlot: libraryThumbnailSlot(resourceType, first?.resource),
@@ -176,8 +177,8 @@ function renderPack(entry: PackEntry, highlighted: boolean): string {
     class: "resource-browser-action-icon-btn resource-row-menu-btn",
     type: "button",
     "data-pack-menu": entry.packKey,
-    title: "More actions",
-    "aria-label": `More actions for ${entry.title}`,
+    title: tr("library.moreActions"),
+    "aria-label": tr("library.moreActionsFor", { name: entry.title }),
     "aria-haspopup": "menu",
     "aria-expanded": "false",
   }, "⋯");
@@ -198,8 +199,8 @@ function renderPackTabs(entry: PackTabsEntry): string {
     "data-pack-section": section,
   }, htmlText(label));
   return `<div${htmlAttrs({ class: "models-pack-tabs-entry", "data-entry-key": entry.key })}>`
-    + `<div class="resource-browser-tone-section-tabs" role="tablist" aria-label="Pack sections">`
-    + `${tab("models", entry.modelsLabel)}${tab("details", "Details")}</div></div>`;
+    + `<div class="resource-browser-tone-section-tabs" role="tablist" aria-label="${trHtml("library.packSections")}">`
+    + `${tab("models", entry.modelsLabel)}${tab("details", tr("common.details"))}</div></div>`;
 }
 
 function renderPackDetails(entry: PackDetailsEntry): string {
@@ -234,6 +235,6 @@ export function renderEntry(entry: ListEntry, state: EntryRenderState): string {
   const rowClass = classNames("results-item", "resource-browser-item", "resource-browser-folder-dir-row", state.highlightKey === entry.key && "is-kbd-focused");
   return `<div${htmlAttrs({ class: "resource-browser-folder-entry", "data-kind": "dir", "data-path": entry.dir.path, "data-entry-key": entry.key })}>`
     + `<div${htmlAttrs({ class: rowClass })}><div class="results-item-main resource-browser-item-info">`
-    + `<div class="results-item-title resource-browser-item-title">${renderIcon("folder", "resource-browser-icon")}<span>${htmlText(entry.dir.name)}</span></div>`
+    + `<div class="results-item-title resource-browser-item-title">${renderIcon("ui-folder", "resource-browser-icon")}<span>${htmlText(entry.dir.name)}</span></div>`
     + `</div></div></div>`;
 }

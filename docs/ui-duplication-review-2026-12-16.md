@@ -2,7 +2,7 @@
 
 What the WebView UI (`core/ui/`), Nano Q (`nanoq/` with `core/src/uiclient/`) and the Rust Rune UI (`nano-rune/`) each keep their own copy of, where those copies have already drifted, and the order to share them in. It covers text (with localisation in mind), icons, settings and constants, and logic.
 
-This is a review of the source at `cd953467`, made by reading the code. Steps 1 and 2 of the recommended order have been done since; the differences section and the `ui-shared.json` table say what changed. The rest describes `cd953467`.
+This is a review of the source at `cd953467`, made by reading the code. All eight steps of the recommended order have been done since; the sections below say what changed. The rest describes `cd953467`.
 
 ## Summary
 
@@ -21,7 +21,7 @@ These came from copies drifting apart. All eight are fixed.
 | 1 | All three UIs let the looper's arm threshold go up to -12 dB, but the engine clamped it to -20. | The engine takes -80 to -12. Rune's starting value is the engine's -50, not -42. |
 | 2 | Nano Q ignored the old "advanced options" setting. The web and Rune fall back to `ui.advancedOptionsEnabled` for 8 power features that have no setting of their own; Nano Q used "off". | `IsFeatureEnabled` has the same fallback (`FeatureFollowsLegacyAdvanced`). |
 | 3 | Practice Tool volume went up to 200% in Rune and 150% in the other two. | 150% in Rune. The engine still has no upper limit. |
-| 4 | Rune's Features settings used different names and descriptions from the other two. | Rune uses the web's, and setting descriptions wrap. There are still four tables (step 4). |
+| 4 | Rune's Features settings used different names and descriptions from the other two. | Rune uses the web's, and setting descriptions wrap. One table since step 4. |
 | 5 | Sample rate 0 read "Device rate" in the web and Nano Q, and "Auto" in Rune. | "Device rate" in Rune. |
 | 6 | Rune showed Nominal Operating Level. The web has it commented out and Nano Q has no such control. | Removed from Rune. |
 | 7 | The web's help said browsing Tone3000 favourites needs your own key. Favourites use the Tone3000 sign-in. | The web's help page is filled in from the shared file. |
@@ -29,7 +29,7 @@ These came from copies drifting apart. All eight are fixed.
 
 `ui-shared.json` also gave the Practice Tool speed range as 0.5 to 1.5. It is now 0.25 to 2.0, as the engine and all three UIs use.
 
-`core/ui/tests/uiParity.test.ts` holds the feature tables in Nano Q and Rune to the web's, and the shared speed range to the engine's. `LooperServiceTests` covers the arm threshold range.
+`core/ui/tests/uiParity.test.ts` holds the shared speed range to the engine's. `LooperServiceTests` covers the arm threshold range.
 
 ## What is already shared
 
@@ -115,44 +115,63 @@ Sharing the text removes most of the work. These need attention as each area mov
 | Stored words that are also shown (preset tags, categories, loop names) | Small lists | Keep the stored value in English and translate only what is displayed |
 | Fixed widths | Not measured; mostly Nano Q and Rune toolbars | Test with a made-up language whose text is 30 to 40% longer |
 
-There is no localisation code in the repo yet, so nothing has to be undone.
+This is how it stood at the review. Steps 5 to 7 have dealt with the first two rows, the stored words and the test language; what is left is under "Adding a language" below.
+
+### Adding a language
+
+1. Run `node tools/gen-ui-strings.mjs --export fr > core/ui/data/strings/fr.json` and translate the values. Run it again later to get a file with the missing entries filled in with English. Placeholders (`{name}`) stay as they are and may move. Counted texts need `one` and `other`.
+2. Add the language to `core/ui/data/strings/languages.json` with its code and its own name ("Français").
+3. Run `node tools/gen-ui-strings.mjs`, then `npm run check:strings`. The check reports unknown keys, missing or invented placeholders and missing plural forms. A text with no translation shows in English.
+4. Build. Settings > User Interface now has a Language picker in all three UIs. With English alone there is no picker.
+
+**The test language** (`qps`) puts every text in brackets, adds accents and makes it a third longer. Text left in plain English was never moved to the catalogue, and text cut short has no room for German or French. Debug builds offer it; for a Release build set `SOUNDSHED_TEST_LANGUAGE=1`.
+
+**How it works.** `ui.language` is an app setting. The engine reads it once, when it starts, and tells the UI which language it is in and which are offered, so a change takes effect the next time the app or DAW starts. All translations are built in.
+
+What a translator or developer still needs to know:
+
+| Subject | Where it stands |
+| --- | --- |
+| Effect, parameter and parameter group names, theme names | English in every language. They come from the effect catalogue and the theme files, not the text catalogue |
+| Names the app saves ("Blend", "Untitled", "Factory", folders, tags, categories) | Saved in English. The built-in ones are translated where they are shown, not where they are stored |
+| Plurals | `one` and `other` only. Enough for Western European languages; Polish, Czech, Russian and Arabic need more forms |
+| Places with a fixed width | Nano Q's left rail labels, the ON/OFF switches and short tab labels cut long words short. Check them in the test language before shipping one |
+| Fonts | Accented letters draw in all three UIs, from Inter where a theme's font lacks them. No bundled font covers Japanese, Korean or Chinese |
+| Parts of sentences | About 100 entries are still pieces (" (up to {bytes} MB)") that cannot be reordered |
 
 ## Icons
 
-| Source | Count |
-| --- | --- |
-| Inline SVGs in web markup and TypeScript | 131 fixed drawings, 100 distinct |
-| `images/icons/*.svg` (all three) | 54 files |
-| `images/icons/ui/*.svg` (Rune only) | 71 files |
-| SVG text in Nano Q's `ShellIcons.cpp` | 70 |
+Since step 3, `core/ui/images/icons` is the only source. It holds the effects' artwork, and its `ui` folder holds the interface's own icons, named `ui-*`.
 
-- **62 of the web's 131 inline icons match a file that already exists.** The down arrow appears 11 times across the repo.
-- **Nano Q and the shared folder have 43 names in common.** 36 are the same drawing. Seven differ: `ui-clock`, `ui-download`, `ui-eye`, `ui-folder`, `ui-refresh`, `ui-star` and `ui-star-filled`. For the folder, Nano Q matches the web and the shared file is the odd one out.
-- **The two icon folders overlap.** `arrow-left` and `ui-prev`, `arrow-right` and `ui-next`, `chevron-down` and `ui-caret`, `output` and `ui-out-speaker`, `play` and `ui-play`, and `tuning-fork` and `ui-tuner` are the same drawings. There are also three pencils and three crosses.
-- **Two sets are drawn in code.** Input mode icons exist in `inputModeIcons.ts`, `ShellIcons.cpp` and as `ui-im-*` files. Pickup pictures exist in `pickerIcons.ts` and `EnumPicker.cpp`.
+- **The web** writes `<ssg-icon name="ui-save"></ssg-icon>` in markup, which `assemble-html.js` fills in, and `uiIcon("ui-save")` in TypeScript, which reads `ts/generated/uiIcons.ts`. Icons stay inline, so they cost no extra requests.
+- **Nano Q** reads the files by name. `ShellIcons.cpp` and the pickup pictures drawn in `EnumPicker.cpp` are gone.
+- **Rune** already read the files.
+- **`tools/gen-ui-icons.mjs --check`** runs in `npm run verify` and CI. It fails on a missing or unused icon, on two files with the same drawing, and on an SVG typed into web markup or TypeScript.
 
-Recommendation:
+Before this, the web had 131 inline icons (62 of them copies of a file that existed), Nano Q had 70 in C++, and the two icon folders overlapped. Where the drawings differed, the web's was kept, so some icons changed slightly:
 
-1. Make `images/icons/` the only source. Settle the seven differences using the web's drawing where it has one, and merge the duplicate names.
-2. Delete `ShellIcons.cpp`. Nano Q already reads SVG files by name (`Icons::Find`) and already ships the `images` folder.
-3. In the web, write `<ssg-icon name="ui-save">` in markup and have `assemble-html.js` paste in the file. Generate a module for icons used from TypeScript. Do not load each one by URL: the plugin serves files one at a time on the message thread, so that would slow the launch.
-4. Extend Rune's existing test (`all_referenced_ui_svgs_exist_in_shared_folder`) to a check covering all three, which also fails on two files with the same drawing.
+- The web's trash, close, share, download and similar icons now each have one drawing instead of two or three. Its undo and redo match the native UIs, redrawn because the shared pair was cut off at the bottom.
+- Nano Q's and Rune's stop square is larger, matching the web's. Nano Q's folder-up button is a full arrow.
+- Rune's clock, download, eye, folder, heart, pencil, refresh, star and tick match the web's.
+
+Drawings worked out from data (the fretboard, chord boxes, control shadows) are still code.
 
 ## Settings, constants and names
 
-| What | Copies now | Recommendation |
+Since step 4, four data files in `core/ui/data` hold what the engine and the three UIs must agree on. `tools/gen-app-config.mjs` writes them out as TypeScript, C++ (`core/src/config/AppConfig.generated.h`, which the engine uses too) and Rust.
+
+| File | Holds | Replaced |
 | --- | --- | --- |
-| App setting names | About 150 dotted names appear in at least two of web, Nano Q, Rune and engine; 48 appear in all four | One registry with name, type, default, minimum and maximum. Generate all three languages from it |
-| Setting defaults and ranges | `settings/keys.ts`, `SettingsKeys.h`, `SettingsPage.cpp`, `settings.rs` | The same registry. Differences 1 and 3 are this kind of drift |
-| Feature switches (21) | Four tables: `featureFlags.ts`, `FeatureFlags.cpp`, and two in Rune | `features.json` with key, group, default and the old-setting fallback; names and descriptions go in the text catalogue |
-| Service addresses | 17 definitions in 9 files, 6 of them in the engine | One file for all the base addresses |
-| Licence names and links | Three tables for Tone3000 (`remoteResources.ts`, `Tone3000Discover.cpp`, `model_ext.rs`) and more for layout images | One `licences.json` |
-| Effect GUIDs in Rune | 23 literals in two files | Generate from `EffectGuids.h`, or add Rune to `check-protocol.mjs` |
-| Setting names only Rune uses | `ui.controlsCollapsed`, `ui.chainCollapsed`, `ui.signalPathHeight` | The web keeps the two collapsed states in browser storage. Decide whether they should follow the user between UIs |
+| `app-settings.json` | 102 settings: name, type, and the default and range where there is one answer; and the 14 retired names the engine erases | About 540 places that typed a name, and the ranges in `settings/keys.ts`, `SettingsKeys.h`, `SettingsPage.cpp` and `settings.rs` |
+| `features.json` | The 21 feature switches in their two groups, with their text | Four tables |
+| `links.json` | Service and web addresses, built from one base each | 17 definitions in 9 files |
+| `licences.json` | Creative Commons licences, what they allow, and the layout image licences | Seven lists |
 
-Extend the generator from step 2, `tools/gen-ui-shared.mjs`, which writes TypeScript, a C++ header and a Rust file, all committed and all checked in CI. Rune still parses the theme's C++ header with a hand-written parser in `build.rs` (783 lines); a generated Rust file could replace that too.
+The same generator gives Rune the effect ids from `EffectGuids.h`, and the engine now takes the looper's limits from `ui-shared.json`.
 
-Split the data by purpose (`settings.json`, `features.json`, `links.json`, `licences.json`, `strings/en.json`). One growing file would be hard to review.
+`--check` runs in `npm run verify` and CI. It fails when a generated file is out of date, when a setting's name or a shared address is typed into code, and when code names a setting the registry does not have. That last rule found a fault: the engine looked for layout rules under `ui.layoutPreferences`, while every UI saves them under `ui.effectLayoutPreferences`, so the layout manager never counted a layout chosen by a rule as in use. Both now use the same name.
+
+Three names are Rune's own: `ui.controlsCollapsed`, `ui.chainCollapsed` and `ui.signalPathHeight`. They describe how one window is laid out, and the web keeps its equivalents in browser storage, so they stay separate. Names without a dot (`theme`, `uiZoom`, `looper`) are not in the registry, because the check could not tell them from ordinary words.
 
 ## Logic
 
@@ -163,17 +182,54 @@ Shared wording shows which modules are ports of each other. The largest groups:
 | Reading engine messages | `messages.ts` and its handlers | `UiClient*Handlers.cpp` | `protocol.rs`, `protocol_ext.rs` (8,416 lines) |
 | Custom effect layouts | `layoutDesigner/` | `EffectLayouts.cpp`, `LayoutEditing*.cpp` | `layouts.rs` |
 | Output status readings | `dspStatusReadout.ts` | `DspStatus.cpp` | `control_bar.rs` |
-| Input modes | `inputMode.ts` | `InputMode.cpp` | `control_bar.rs` |
-| Blend mix | `blendUtils.ts` | `BlendMix.cpp` | `custom_effects.rs` |
+| Input modes (now the engine's) | `inputMode.ts` | `InputModePresentation.cpp` | `control_bar.rs` |
+| Blend mix | `blendUtils.ts` | `BlendMix.cpp` | `blend_mix.rs` |
 | Tone3000 and tone sharing | `tone3000*.ts`, `toneSharingPanel/` | `Tone3000*.cpp`, `ToneService*.cpp` | `tones_t3k.rs`, `protocol_ext.rs` |
 | Tuner intonation advice | `tunerIntonation.ts` | `Intonation.cpp` | `model_ext.rs` |
 
-Two ways to reduce this:
+Two ways to reduce this, as the review put it (what was done is below):
 
 - **Move decisions into the engine.** When a result is the same in every UI (which input modes are allowed, the intonation verdict, the blend weights), the engine should send it, as it does for the Scale Guide. This helps all three UIs. `docs/plans/native-ui.md` already sets this rule for saved documents (C3).
 - **Link `SoundshedUiClient` into Rune's bridge.** The bridge already links the engine. Exposing the C++ client's state as JSON would let Rune drop much of `protocol_ext.rs` and its Tone3000 and sharing clients. This is a large change, and only worth it if Rune is going to ship.
 
 Where logic must stay in each UI, use shared test cases: one JSON file of inputs and expected outputs, run by vitest, ctest and `cargo test`. Good first candidates are value formatting, name sorting, suggested tags and fader text.
+
+### Shared test cases
+
+`core/ui/data/logic-cases.json` holds questions and the answers every UI must give. `core/ui/tests/logicCases.test.ts`, `core/tests/LogicCasesTests.cpp` and `nano-rune/src/logic_cases.rs` each run it. To change a rule, change the case first, then every UI whose test fails.
+
+| Cases | Web | Engine and Nano Q | Rune |
+| --- | --- | --- | --- |
+| Input modes | Draws the engine's answer | Engine decides | Draws the engine's answer |
+| Name order | Yes | Yes | Yes |
+| Parameter values | Yes | Yes | Yes |
+| Values in settings flyouts | Yes | Yes | Has no such text |
+| Licence ids and names | Yes | Yes | Ids only |
+| Short counts (1.2K) | Yes | Yes | Yes |
+| Practice Tool faders | Yes | Yes | Has no such text |
+| Intonation | Yes | Yes | Yes |
+| Which models a blend plays | Yes | Nano Q only; the engine's own rule is in `MultiModelNAMAmpEffect.h` | Yes |
+| Suggested tags | Yes | Yes | Feature missing |
+
+**Moved into the engine: input modes.** Which modes to list, what each is called, why one is unavailable, the fallback and the note all come with `inputModeChanged` (`core/src/controller/InputModePresentation.h`).
+
+**Kept in each UI: intonation and blends.** The review suggested the engine send these too. Both follow a control or a note as it moves, from values the UI already holds, so a round trip would add delay and state for no gain. The shared cases stop the copies drifting.
+
+**What the cases found:**
+
+| Difference | Fixed in |
+| --- | --- |
+| Names sorted "Amp 10" before "Amp 2" | Rune |
+| Values had other units and decimals ("250ms" for "250.00ms") | Rune |
+| The line under a blend could name the wrong model: an unset knob counted as 0.5 rather than the middle of the captures, and the Blend sweep was not scaled to the captured range | Rune |
+| The badge for a mode that could not run showed only for a one-input device | Rune |
+| A small negative value showed as "-0.00" | Web |
+| The Practice Tool's balance took "center" but not "centre" | Web |
+| The UI Zoom list had its own levels | Rune |
+
+### Linking `SoundshedUiClient` into Rune
+
+Not done, and it needs its own decision. Rune would drop much of `protocol_ext.rs` and its Tone3000 and sharing clients. But the C++ client's state is a set of C++ structures with no form that can cross to Rust, so every structure Rune reads would need one, and every screen would change. Now that Rune is likely to ship, the cost of not doing it is that each new engine message has to be read twice. A good first test would be one self-contained area, such as tone sharing, behind the bridge's existing C interface.
 
 ## Leave alone
 
@@ -187,18 +243,26 @@ Each step stands alone and can be merged separately.
 
 1. **Done: fix the differences above, and correct `ui-shared.json`.** Add `check:ui-shared` to `ui-checks.yml`.
 2. **Done: finish connecting what exists.** Make the generator write C++ and Rust, then move Nano Q and the rest of the web onto it. Delete the copies listed in the entry-by-entry table and the fallbacks in `assets.rs`.
-3. **Icons.** One folder, remove `ShellIcons.cpp`, fill in web icons at build time, add the check.
-4. **Settings, features, links and licences.** The registry gives the engine and the UIs the same limits, which prevents differences like 1 and 3.
-5. **Text catalogue.** Add `t()` and the tests, then move one area at a time. Start with the features, looper, help and settings text, where the copies are closest. Add a check like the theme ratchet, so the number of typed-in strings can only go down.
-6. **Engine messages and plurals.** Change engine errors to codes with arguments.
-7. **Second language.** Add the made-up test language first, then fonts, then a language picker.
-8. **Shared logic.** Move decisions to the engine as each area is touched. Decide on `SoundshedUiClient` for Rune separately.
+3. **Done: icons.** One folder, remove `ShellIcons.cpp`, fill in web icons at build time, add the check.
+4. **Done: settings, features, links and licences.** The registry gives the engine and the UIs the same limits, which prevents differences like 1 and 3.
+5. **Done: text catalogue.** Add `t()` and the tests, then move one area at a time. Start with the features, looper, help and settings text, where the copies are closest. Add a check like the theme ratchet, so the number of typed-in strings can only go down.
+6. **Done: engine messages and plurals.** The engine takes its text from the same catalogue, rather than sending codes for each UI to word.
+7. **Done: second language.** The made-up test language, the font check, translations and a language picker. No real language has been translated yet.
+8. **Done: shared logic.** The input modes are decided in the engine, and the rest of the small rules are held together by shared test cases. `SoundshedUiClient` in Rune is still to decide.
+
+**Progress.** All eight steps are done. Step 5 moved all the text in one go with a script rather than area by area: about 5,700 texts, one key per distinct wording, and the web's wording where a native UI's was only slightly different. `tools/gen-ui-strings.mjs --check` stops new text being typed in. About 100 entries are still parts of a sentence (" (up to {bytes} MB)"), which a translator can work with but not reorder.
+
+Step 6 first meant to replace the engine's error texts with codes. The engine, Nano Q and Rune are in one program with one catalogue, and the web UI always runs inside it, so the engine can word a message itself: the catalogue's C++ moved to `core/src/i18n/` and about 50 engine files use it. Codes would have added a second list to keep in step for no gain. What did need more than words was a file dialog the player closes, which used to look like a failure: those replies now carry `canceled`, and no UI shows them. The same step moved plurals chosen in code ("1 model", "3 models") and small words around a value ("by", "waiting") to the catalogue, now 6,266 entries, and closed a gap in the check that had let 240 of Rune's texts through.
+
+Step 7 found what the check could not see: about 115 single words typed into the web UI ("Setlist", "Favourites", "Excellent"), which look like ordinary names in code and only stand out on screen in the test language. Sentences built around a name were also put back together.
+
+Text that is saved, compared or logged stays in English: parameter names, folder names, tags and the session log.
 
 Steps 1 to 4 are mostly mechanical and remove the drift that has caused visible differences. Step 5 is the largest, since about 1,800 strings are already used by more than one UI, but it can be done gradually.
 
 ## Decisions needed
 
-1. **Will Rune ship?** If not, limit it to reading the generated files, and skip the `SoundshedUiClient` work and the rewording of its text.
+1. **Will Rune ship?** Answered: most likely, as an option.
 2. **Which wording wins?** The web's is suggested, since Nano Q already follows it.
 3. **Which languages are likely?** Western European languages work with today's fonts. Polish, Czech, Turkish, Greek, Cyrillic and Vietnamese need the theme fonts changed. Japanese, Korean and Chinese need new fonts and a download-size decision.
 

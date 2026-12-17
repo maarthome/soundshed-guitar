@@ -24,6 +24,7 @@ import {
 import { getNodeResourceAtIndex } from "../nodeResources.js";
 import { requestNodeParamsRefresh } from "../render.js";
 import { nodeParamsPanelElement } from "../state.js";
+import { tr } from "../../i18n.js";
 
 /** Where each plugin host's list was scrolled to, kept across redraws of its panel (my_gui). */
 const pluginListScroll = new Map<string, number>();
@@ -135,15 +136,15 @@ export function bindHostedPluginListControls(node: GraphNode): void {
 
       if (isBlockedHostedPluginLibraryEntry(resourceId)) {
         showNotification(
-          "Blocked plugin",
-          "Soundshed plugins cannot be loaded in the hosted plugin slot. Remove this entry if it is invalid.",
+          tr("effects.blockedPlugin"),
+          tr("effects.soundshedPluginsCannotBeLoaded"),
         );
         renderHostedPluginWarningIntoOpenPanel(
           nodeId,
           resourceIndex,
           buildHostedPluginWarningMarkup(
-            "Blocked Plugin",
-            "Soundshed plugins cannot be loaded in the hosted plugin slot.",
+            tr("effects.blockedPlugin2"),
+            tr("effects.soundshedPluginsCannotBeLoadedIn"),
           ),
         );
         return;
@@ -257,14 +258,14 @@ export function bindHostedPluginListControls(node: GraphNode): void {
       removeBtn.addEventListener("click", (event) => {
         event.stopPropagation();
         const resourceId = removeBtn.dataset.resourceId;
-        const resourceName = removeBtn.dataset.resourceName || "this plugin";
+        const resourceName = removeBtn.dataset.resourceName || tr("effects.thisPlugin");
         if (!resourceId) {
           return;
         }
         void (async () => {
           const confirmed = await showConfirm(
-            `Remove "${resourceName}" from your plugin library? The plugin file on disk will not be deleted.`,
-            "Remove Plugin",
+            tr("effects.removeFromYourPluginLibrary", { resourceName }),
+            tr("common.removePlugin"),
           );
           if (!confirmed) {
             return;

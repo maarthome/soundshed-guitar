@@ -39,14 +39,16 @@ import { setlistBankLabel } from "../setlistPads/model.js";
 import { renderSetlistBankView } from "../setlistPads/view.js";
 import { uiState } from "../state.js";
 import { escapeHtml } from "../utils.js";
+import { AppSetting } from "../generated/appConfig.js";
+import { tr, trHtml } from "../i18n.js";
 
-export const SETLIST_PANEL_SETTING = "tones.local.setlistPanel";
+export const SETLIST_PANEL_SETTING = AppSetting.tonesLocalSetlistPanel;
 
 const NAME_INPUT_ID = "tones-setlist-name";
 
 /** The builder's help line; Nano Q's TonesSetlist.cpp says the same. */
 export const SETLIST_BUILDER_HINT =
-  "Drag presets from the list onto the numbered pads to set the setlist's order. Drag a pad onto another to move it; × empties it.";
+  tr("setlist.dragPresetsFromTheList");
 
 let root: HTMLElement | null = null;
 let editingSetlistId: string | null = null;
@@ -83,14 +85,14 @@ function renderHeader(): string {
   return `
     <header class="tones-setlist-header">
       <div class="tones-setlist-title">
-        <h3>Setlist</h3>
-        <button class="performance-header-action" type="button" data-performance-action="add-setlist">Add bank</button>
+        <h3>${trHtml("common.setlist")}</h3>
+        <button class="performance-header-action" type="button" data-performance-action="add-setlist">${trHtml("setlist.addBank")}</button>
       </div>
       <div class="tones-setlist-controls">
-        ${setlists.length > 1 ? `<select class="themed-select tones-setlist-bank" data-setlist-builder="bank" aria-label="Bank">${bankOptions}</select>` : ""}
+        ${setlists.length > 1 ? `<select class="themed-select tones-setlist-bank" data-setlist-builder="bank" aria-label="${trHtml("common.bank2")}">${bankOptions}</select>` : ""}
         <label class="performance-pad-count">
-          <span>Pads</span>
-          <select class="themed-select" data-setlist-builder="pads" aria-label="Pads per bank">
+          <span>${trHtml("setlist.pads")}</span>
+          <select class="themed-select" data-setlist-builder="pads" aria-label="${trHtml("setlist.padsPerBank")}">
             ${SETLIST_PAD_COUNTS.map((count) => `<option value="${count}"${count === padCount ? " selected" : ""}>${count}</option>`).join("")}
           </select>
         </label>

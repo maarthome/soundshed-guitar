@@ -1,10 +1,12 @@
 #![allow(dead_code)]
 
+use crate::i18n::{tr, tr_args, tr_upper, tr_text};
 use crate::app_state::AppState;
 use crate::model::*;
 use crate::model_ext::*;
 use crate::theme::{Theme, apply_control_box, mix, set_alpha};
 use crate::ui_shared;
+use crate::ui::fit_row::{fit_row, narrow_icon};
 use crate::ui::widgets::{
     ButtonLook, fill_circle, icon_el, param_knob, rotary_knob_editable,
     skinned_button, toggle_switch, with_midi_learn,
@@ -117,20 +119,20 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
     let ir_list: &[LibraryResource] = s.client.resources.get("ir").map(Vec::as_slice).unwrap_or_default();
 
     let share_a = if !has_a {
-        "Empty".to_string()
+        tr("common.empty").to_string()
     } else if !has_b {
-        "Alone".to_string()
+        tr("common.alone").to_string()
     } else if lr_split {
-        "Left".to_string()
+        tr("common.left").to_string()
     } else {
         format!("{:.0}%", (1.0 - blend.clamp(0.0, 1.0)) * 100.0)
     };
     let share_b = if !has_b {
-        "Empty".to_string()
+        tr("common.empty").to_string()
     } else if !has_a {
-        "Alone".to_string()
+        tr("common.alone").to_string()
     } else if lr_split {
-        "Right".to_string()
+        tr("common.right").to_string()
     } else {
         format!("{:.0}%", blend.clamp(0.0, 1.0) * 100.0)
     };
@@ -146,7 +148,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                            rad_key: &'static str,
                            prox_key: &'static str| {
         let name = if res_id.is_empty() {
-            "Choose an IR…".to_string()
+            tr("customEffects.chooseAnIr").to_string()
         } else {
             s.client
                 .find_library_resource("ir", &res_id)
@@ -228,7 +230,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                         s.request_response_if_needed();
                     }
                 },
-            ).help("Previous IR in library"))
+            ).help(tr("customEffects.previousIrInLibrary")))
             .child(skinned_button(
                 &format!("ir/next/{}/{idx}", node.id),
                 theme,
@@ -246,7 +248,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                         s.request_response_if_needed();
                     }
                 },
-            ).help("Next IR in library"))
+            ).help(tr("customEffects.nextIrInLibrary")))
             .child(skinned_button(
                 &format!("ir/inv/{}/{idx}", node.id),
                 theme,
@@ -262,7 +264,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                     s.proto.set_node_param(&mut s.client, &nid_inv, inv_key, if inverted { 0.0 } else { 1.0 });
                     s.request_response_if_needed();
                 },
-            ).help("Invert slot polarity (180° phase flip)"));
+            ).help(tr("customEffects.invertSlotPolarity180Phase")));
 
         let picker_row = row()
             .w_full()
@@ -299,18 +301,18 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             )
             .child(skinned_button(&format!("ir/br/{}/{idx}", node.id), theme, &s.assets, ButtonLook::Soft, Some("ui-folder"), None, Some(26.0), 28.0, 12.0, false, move |s| {
                 s.proto.browse_node_resource(&nid_br, "ir", idx);
-            }).help("Browse local IR file…"))
+            }).help(tr("customEffects.browseLocalIrFile")))
             .child(skinned_button(&format!("ir/clr/{}/{idx}", node.id), theme, &s.assets, ButtonLook::Soft, Some("ui-close"), None, Some(26.0), 28.0, 11.0, res_id.is_empty(), move |s| {
                 s.proto.set_node_resource(&mut s.client, &nid_clr, "ir", "", idx);
                 s.request_response_if_needed();
-            }).help("Clear IR slot"));
+            }).help(tr("customEffects.clearIrSlot")));
 
         let mut knobs = row().w_full().justify_around().center_y().gap(6.0);
         if let Some(p) = info.find_param(lvl_key) {
-            knobs = knobs.child(param_knob(s, &node.id, p, "Level", node.param(&p.key, p.default_value), theme));
+            knobs = knobs.child(param_knob(s, &node.id, p, tr("common.level"), node.param(&p.key, p.default_value), theme));
         }
         if let Some(p) = info.find_param(pan_key) {
-            let mut pan_k = param_knob(s, &node.id, p, "Pan", node.param(&p.key, p.default_value), theme);
+            let mut pan_k = param_knob(s, &node.id, p, tr("common.pan"), node.param(&p.key, p.default_value), theme);
             if lr_split {
                 pan_k = pan_k.opacity(0.42);
             }
@@ -321,14 +323,14 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             knobs = knobs.child(el().w(1.0).h(44.0).fill(set_alpha(theme.text(), 0.12)));
         }
         if let Some(p) = info.find_param(rad_key) {
-            let mut rad_k = param_knob(s, &node.id, p, "Radial", node.param(&p.key, p.default_value), theme);
+            let mut rad_k = param_knob(s, &node.id, p, tr("customEffects.radial"), node.param(&p.key, p.default_value), theme);
             if !mics_on {
                 rad_k = rad_k.opacity(0.42);
             }
             knobs = knobs.child(rad_k);
         }
         if let Some(p) = info.find_param(prox_key) {
-            let mut prox_k = param_knob(s, &node.id, p, "Proximity", node.param(&p.key, p.default_value), theme);
+            let mut prox_k = param_knob(s, &node.id, p, tr("customEffects.proximity"), node.param(&p.key, p.default_value), theme);
             if !mics_on {
                 prox_k = prox_k.opacity(0.42);
             }
@@ -366,7 +368,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             34.0,
             blend.clamp(0.0, 1.0) as f32,
             0.0,
-            "BLEND",
+            tr_upper("common.blend"),
             &format!("{:.0}/{:.0}", (1.0 - blend) * 100.0, blend * 100.0),
             format!("{:.0}", blend * 100.0),
             None,
@@ -382,7 +384,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             },
         ),
         crate::ui::widgets::node_param_midi_target(s, &node.id, "irBlend"),
-        "IR Blend".to_string(),
+        tr("customEffects.irBlend").to_string(),
     );
     if blend_dim {
         blend_knob = blend_knob.opacity(0.45);
@@ -391,7 +393,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
     let lr_row = row()
         .center_y()
         .gap(6.0)
-        .child(text("L/R Split").font(theme.ui_font(9.5, 700.0)).color(theme.text_secondary()))
+        .child(text(tr("effects.lRSplit")).font(theme.ui_font(9.5, 700.0)).color(theme.text_secondary()))
         .child(toggle_switch(&format!("ir/lr/{}", node.id), theme, lr_split, false, move |s| {
             s.proto.set_node_param(&mut s.client, &nid_lr, "lrSplit", if lr_split { 0.0 } else { 1.0 });
         }));
@@ -412,7 +414,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             row()
                 .center_y()
                 .gap(6.0)
-                .child(text("Mics").font(theme.ui_font(9.5, 700.0)).color(theme.text_secondary()))
+                .child(text(tr("common.mics")).font(theme.ui_font(9.5, 700.0)).color(theme.text_secondary()))
                 .child(toggle_switch(&format!("ir/mics/{}", node.id), theme, mics_on, false, move |s| {
                     s.proto.set_node_param(&mut s.client, &nid_mic, "micEmulation", if mics_on { 0.0 } else { 1.0 });
                 })),
@@ -423,7 +425,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             &s.assets,
             if s.ir_slot_drawer_open { ButtonLook::Active } else { ButtonLook::Tool },
             None,
-            Some("IR List"),
+            Some(tr("customEffects.irList")),
             None,
             20.0,
             9.0,
@@ -437,9 +439,9 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
         .w_full()
         .gap(10.0)
         .items_stretch()
-        .child(build_slot_card(0, "IR A", share_a, ir_a.clone(), inv_a, "slotAPolarity", "slotAGain", "slotAPan", "micRadialA", "micProximityA"))
+        .child(build_slot_card(0, tr("common.irA"), share_a, ir_a.clone(), inv_a, "slotAPolarity", "slotAGain", "slotAPan", "micRadialA", "micProximityA"))
         .child(center_card)
-        .child(build_slot_card(1, "IR B", share_b, ir_b.clone(), inv_b, "slotBPolarity", "slotBGain", "slotBPan", "micRadialB", "micProximityB"));
+        .child(build_slot_card(1, tr("common.irB"), share_b, ir_b.clone(), inv_b, "slotBPolarity", "slotBGain", "slotBPan", "micRadialB", "micProximityB"));
 
     let mut out = col().w_full().gap(12.0);
     if has_full_rig_nam_in_path(s, node) {
@@ -452,7 +454,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                 .fill(set_alpha(theme.warning(), 0.12))
                 .border(1.0, set_alpha(theme.warning(), 0.35))
                 .child(
-                    text("Signal chain already includes a Cabinet Model (a \"Full Rig\").")
+                    text(tr("effects.signalChainAlreadyIncludesA"))
                         .font(theme.ui_font(11.0, 500.0))
                         .color(theme.warning()),
                 ),
@@ -504,7 +506,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
         if filtered_irs.is_empty() {
             rows = rows.child(
                 el().w_full().py(14.0).center().child(
-                    text("No matching IRs")
+                    text(tr("customEffects.noMatchingIrs"))
                         .font(theme.ui_font(10.5, 500.0))
                         .color(theme.text_muted()),
                 ),
@@ -523,7 +525,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                         .w_full()
                         .center_y()
                         .gap(8.0)
-                        .child(text(format!("QUICK IR ASSIGN ({}/{})", filtered_irs.len(), ir_list.len())).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
+                        .child(text(tr_args("customEffects.quickIrAssign", &[("count", &filtered_irs.len()), ("total", &ir_list.len())])).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
                         .child(
                             row()
                                 .grow(1.0)
@@ -538,9 +540,9 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                                 .border(1.0, theme.border())
                                 .child(icon_el(&s.assets, "ui-search", 11.0, theme.text_muted()))
                                 .child(
-                                    text_input(&s.ir_drawer_search, theme.ui_font(10.5, 400.0))
-                                        .label("Filter IRs")
-                                        .placeholder("Filter IRs…", theme.text_muted())
+                                    text_input(&s.ir_drawer_search, theme.ui_font(10.5, 400.0)).single_line()
+                                        .label(tr("customEffects.filterIrs"))
+                                        .placeholder(tr("customEffects.filterIrs2"), theme.text_muted())
                                         .color(theme.text())
                                         .grow(1.0)
                                         .min_w(0.0)
@@ -609,7 +611,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             .radius(6.0)
             .fill(theme.input())
             .cursor(Cursor::ResizeEw)
-            .help("Drag horizontally to slide IR B phase alignment (Shift = fine · Double-click = zero)")
+            .help(tr("customEffects.dragHorizontallyToSlideIr"))
             .on_layout(|s: &mut AppState, r| {
                 let mw = r[2].max(260.0);
                 if (s.dynamic_widths.get("ir_align").copied().unwrap_or(0.0) - mw).abs() > 1.0 {
@@ -649,14 +651,12 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
             .fill(theme.surface())
             .border(1.0, theme.border())
             .child(
-                row()
-                    .w_full()
+                fit_row(s, "ira/nudge", || row()
                     .center_y()
                     .gap(6.0)
-                    .wrap()
-                    .child(text("DUAL-IR PHASE & DELAY ALIGNMENT").font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
-                    .child(text(format!("Match {:.0}%", ia.match_score * 100.0)).font(theme.ui_font(10.5, 700.0)).color(if ia.match_score >= 0.7 { theme.success() } else { theme.warning() }))
-                    .child(text(format!("({dist_cm:+.1} cm)")).font(theme.ui_font(10.0, 500.0)).color(theme.text_muted()))
+                    .child(text(tr("customEffects.dualIrPhaseDelayAlignment")).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
+                    .child(text(tr_args("customEffects.match", &[("matchScore", &format!("{:.0}", ia.match_score * 100.0))])).font(theme.ui_font(10.5, 700.0)).color(if ia.match_score >= 0.7 { theme.success() } else { theme.warning() }))
+                    .child(text(tr_args("customEffects.cm", &[("distCm", &format!("{:+.1}", dist_cm))])).font(theme.ui_font(10.0, 500.0)).color(theme.text_muted()))
                     .child(spacer())
                     .child(skinned_button("ira/n-10", theme, &s.assets, ButtonLook::Tool, None, Some("-0.1"), None, 22.0, 9.5, false, move |s| {
                         s.proto.set_node_param(&mut s.client, &nid_n1, "slotBOffset", (offset_ms - 0.1).clamp(-10.0, 10.0));
@@ -682,8 +682,8 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                                 .fill(theme.input())
                                 .border(1.0, theme.accent())
                                 .child(
-                                    text_input(ed, theme.ui_font(10.5, 700.0))
-                                        .label("Slot B offset ms")
+                                    text_input(ed, theme.ui_font(10.5, 700.0)).single_line()
+                                        .label(tr("customEffects.slotBOffsetMs"))
                                         .color(theme.accent())
                                         .w(58.0)
                                         .autofocus()
@@ -719,7 +719,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                                 .radius(4.0)
                                 .hover_fill(set_alpha(theme.text(), 0.08))
                                 .cursor(Cursor::Text)
-                                .help("Click to type delay offset in ms (-10..+10)")
+                                .help(tr("customEffects.clickToTypeDelayOffset"))
                                 .on_press(move |s: &mut AppState| {
                                     s.editing_knob = Some(crate::app_state::KnobValueEdit {
                                         key: off_key.clone(),
@@ -737,15 +737,15 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                         s.proto.set_node_param(&mut s.client, &nid_n4, "slotBOffset", (offset_ms + 0.1).clamp(-10.0, 10.0));
                         s.request_response_if_needed();
                     }))
-                    .child(skinned_button("ira/auto", theme, &s.assets, ButtonLook::Primary, None, Some("Auto Align"), None, 24.0, 10.0, false, move |s| {
+                    .child(skinned_button("ira/auto", theme, &s.assets, ButtonLook::Primary, narrow_icon("ui-waveform"), Some(tr("common.autoAlign")), None, 24.0, 10.0, false, move |s| {
                         s.proto.set_node_param(&mut s.client, &nid_auto, "slotBOffset", aligned_ms);
                         s.proto.set_node_param(&mut s.client, &nid_auto, "slotBPolarity", if target_inv_b { 1.0 } else { 0.0 });
                         s.request_response_if_needed();
                     }))
-                    .child(skinned_button("ira/zero", theme, &s.assets, ButtonLook::Edged, None, Some("Zero"), None, 24.0, 10.0, false, move |s| {
+                    .child(skinned_button("ira/zero", theme, &s.assets, ButtonLook::Edged, None, Some(tr("common.zero")), None, 24.0, 10.0, false, move |s| {
                         s.proto.set_node_param(&mut s.client, &nid_zero, "slotBOffset", 0.0);
                         s.request_response_if_needed();
-                    })),
+                    }))),
             )
             .child(wave_stage);
 
@@ -800,7 +800,7 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                 col()
                     .w_full()
                     .gap(2.0)
-                    .child(text("PHASE CORRELATION BY OFFSET (-10..+10 ms · drag to align)").font(theme.ui_font(8.0, 700.0).tracking(0.6)).color(theme.text_muted()))
+                    .child(text(tr("customEffects.phaseCorrelationByOffset10")).font(theme.ui_font(8.0, 700.0).tracking(0.6)).color(theme.text_muted()))
                     .child(strip),
             );
         }
@@ -840,9 +840,9 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                         row()
                             .w_full()
                             .center_y()
-                            .child(text("A+B SUMMED RESPONSE VS INCOHERENT TARGET").font(theme.ui_font(8.0, 700.0).tracking(0.6)).color(theme.text_muted()))
+                            .child(text(tr("customEffects.aBSummedResponseVs")).font(theme.ui_font(8.0, 700.0).tracking(0.6)).color(theme.text_muted()))
                             .child(spacer())
-                            .child(text("Accent = Summed · Grey = Ideal").font(theme.ui_font(8.0, 500.0)).color(theme.text_muted())),
+                            .child(text(tr("customEffects.accentSummedGreyIdeal")).font(theme.ui_font(8.0, 500.0)).color(theme.text_muted())),
                     )
                     .child(el().w_full().h(rh).radius(4.0).fill(theme.input()).child(canvas(rsh).w_full().h(rh))),
             );
@@ -919,16 +919,16 @@ fn build_ir_cab_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, the
                             .center_y()
                             .child(
                                 text(if has_a {
-                                    "IR A FREQUENCY RESPONSE (40 Hz – 16 kHz)"
+                                    tr("customEffects.irAFrequencyResponse40")
                                 } else {
-                                    "IR B FREQUENCY RESPONSE (40 Hz – 16 kHz)"
+                                    tr("customEffects.irBFrequencyResponse40")
                                 })
                                 .font(theme.ui_font(9.0, 700.0).tracking(0.7))
                                 .color(theme.text_secondary()),
                             )
                             .child(spacer())
                             .child(
-                                text("Load a second IR for dual phase alignment")
+                                text(tr("customEffects.loadASecondIrFor"))
                                     .font(theme.ui_font(9.5, 400.0))
                                     .color(theme.text_muted()),
                             ),
@@ -1170,7 +1170,7 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                 .w(28.0)
                 .h(track_h)
                 .cursor(Cursor::ResizeNs)
-                .help(format!("{freq:.0} Hz: {val:+.1} dB (Drag · Shift=fine · Double-click=0 dB)"))
+                .help(tr_args("customEffects.hzDbDragShiftFine", &[("freq", &format!("{:.0}", freq)), ("val", &format!("{:+.1}", val))]))
                 .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| match d.phase {
                     Phase::Down => {
                         if d.clicks >= 2 {
@@ -1216,7 +1216,7 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                         .border(1.5, theme.accent()),
                 ),
             crate::ui::widgets::node_param_midi_target(s, &node.id, &p.key),
-            format!("Graphic EQ {freq:.0} Hz"),
+            tr_args("customEffects.graphicEqHz", &[("freq", &format!("{:.0}", freq))]),
         );
 
         let gain_edit_key = format!("geq/g/{}/{}", node.id, p.key);
@@ -1236,8 +1236,8 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                 .fill(theme.input())
                 .border(1.0, theme.accent())
                 .child(
-                    text_input(ed, theme.ui_font(9.5, 700.0))
-                        .label("Band gain dB")
+                    text_input(ed, theme.ui_font(9.5, 700.0)).single_line()
+                        .label(tr("customEffects.bandGainDb"))
                         .color(theme.text())
                         .w(40.0)
                         .autofocus()
@@ -1274,7 +1274,7 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                 .radius(3.0)
                 .hover_fill(set_alpha(theme.text(), 0.08))
                 .cursor(Cursor::Text)
-                .help("Click to type gain (dB)")
+                .help(tr("customEffects.clickToTypeGainDb"))
                 .on_press(move |s: &mut AppState| {
                     s.editing_knob = Some(crate::app_state::KnobValueEdit {
                         key: gain_edit_key.clone(),
@@ -1311,8 +1311,8 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                     .fill(theme.input())
                     .border(1.0, theme.accent())
                     .child(
-                        text_input(ed, theme.ui_font(9.5, 600.0))
-                            .label("Band frequency Hz")
+                        text_input(ed, theme.ui_font(9.5, 600.0)).single_line()
+                            .label(tr("customEffects.bandFrequencyHz"))
                             .color(theme.text())
                             .w(42.0)
                             .autofocus()
@@ -1348,7 +1348,7 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                     .radius(3.0)
                     .hover_fill(set_alpha(theme.text(), 0.08))
                     .cursor(Cursor::Text)
-                    .help("Click to type band frequency (Hz or k)")
+                    .help(tr("customEffects.clickToTypeBandFrequency"))
                     .on_press(move |s: &mut AppState| {
                         s.editing_knob = Some(crate::app_state::KnobValueEdit {
                             key: fk.clone(),
@@ -1356,13 +1356,13 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                         });
                     })
                     .child(
-                        text(format!("{freq_lbl} Hz"))
+                        text(tr_args("common.hz", &[("value", &freq_lbl)]))
                             .font(theme.ui_font(9.5, 600.0))
                             .color(theme.text_secondary()),
                     )
             }
         } else {
-            text(format!("{freq_lbl} Hz"))
+            text(tr_args("common.hz", &[("value", &freq_lbl)]))
                 .font(theme.ui_font(9.5, 600.0))
                 .color(theme.text_secondary())
         };
@@ -1387,7 +1387,7 @@ fn build_graphic_eq_rack(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, 
                 .w_full()
                 .center_y()
                 .child(spacer())
-                .child(skinned_button("geq/reset", theme, &s.assets, ButtonLook::Edged, None, Some("Reset"), None, 24.0, 10.5, false, move |s| {
+                .child(skinned_button("geq/reset", theme, &s.assets, ButtonLook::Edged, None, Some(tr("common.reset")), None, 24.0, 10.5, false, move |s| {
                     for k in &reset_keys {
                         s.proto.set_node_param(&mut s.client, &nid_rst, k, 0.0);
                     }
@@ -1421,13 +1421,13 @@ fn build_simple_cab_actions(s: &AppState, node: &GraphNode, theme: &Theme) -> El
     let disp = s.client.node_display_name(node);
     let low_cut = node.param("lowCut", 80.0);
     let high_cut = node.param("highCut", 7500.0);
-    let export_name = format!("{disp} ({low_cut:.0}-{high_cut:.0}Hz) IR");
+    let export_name = tr_args("customEffects.hzIr", &[("disp", &disp), ("lowCut", &format!("{:.0}", low_cut)), ("highCut", &format!("{:.0}", high_cut))]);
 
     let mut bar = row()
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(skinned_button("scab/match", theme, &s.assets, ButtonLook::Edged, Some("ui-search"), Some("Match an IR…"), None, 26.0, 11.0, false, move |s| {
+        .child(skinned_button("scab/match", theme, &s.assets, ButtonLook::Edged, Some("ui-search"), Some(tr("effects.matchAnIr")), None, 26.0, 11.0, false, move |s| {
             s.close_all_popovers();
             s.client.simple_cab_match_node_id = nid.clone();
             s.resource_picker_for_cab_match = true;
@@ -1442,7 +1442,7 @@ fn build_simple_cab_actions(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 original_resource_id: String::new(),
             });
         }))
-        .child(skinned_button("scab/export", theme, &s.assets, ButtonLook::Edged, Some("ui-save"), Some("Export as IR"), None, 26.0, 11.0, false, move |s| {
+        .child(skinned_button("scab/export", theme, &s.assets, ButtonLook::Edged, Some("ui-save"), Some(tr("effects.exportAsIr")), None, 26.0, 11.0, false, move |s| {
             s.proto.export_effect_as_ir(&nt, params.clone(), &export_name);
         }));
 
@@ -1454,7 +1454,7 @@ fn build_simple_cab_actions(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                     .radius(5.0)
                     .fill(theme.accent_tint())
                     .child(
-                        text(format!("Matched · {:.1} dB RMS error", m.rms_error_db))
+                        text(tr_args("customEffects.matchedDbRmsError", &[("rmsErrorDb", &format!("{:.1}", m.rms_error_db))]))
                             .font(theme.ui_font(10.0, 600.0))
                             .color(theme.accent()),
                     ),
@@ -1478,23 +1478,23 @@ fn build_gate_learn_panel(s: &AppState, node: &GraphNode, theme: &Theme, is_mult
     let span = max_db - min_db;
 
     let status_text = if listening {
-        format!("Listening… {:.0}% (mute strings)", gl.progress * 100.0)
+        tr_args("app.listeningMuteStrings", &[("progress", &format!("{:.0}", gl.progress * 100.0))])
     } else if is_this && gl.state == "done" {
         if is_multiband {
-            "Thresholds updated for all 6 bands".to_string()
+            tr("customEffects.thresholdsUpdatedForAll6").to_string()
         } else {
-            format!("Noise floor {:.0} dB · Threshold {:.0} dB", gl.noise_floor_db, gl.threshold_db)
+            tr_args("app.noiseFloorDbThresholdDb", &[("noiseFloorDb", &format!("{:.0}", gl.noise_floor_db)), ("thresholdDb", &format!("{:.0}", gl.threshold_db))])
         }
     } else if is_this && gl.state == "failed" {
         match gl.reason.as_str() {
-            "playing" | "too_loud" => "Guitar signal detected — mute strings and retry".to_string(),
-            "too_variable" => "Level unstable — mute strings and retry".to_string(),
-            "silent" | "noSignal" | "no_signal" => "No input signal detected".to_string(),
-            r if !r.is_empty() => format!("Learn failed: {r}"),
-            _ => "Learn failed — mute strings and retry".to_string(),
+            "playing" | "too_loud" => tr("app.guitarSignalDetectedMuteStrings").to_string(),
+            "too_variable" => tr("customEffects.levelUnstableMuteStringsAnd").to_string(),
+            "silent" | "noSignal" | "no_signal" => tr("app.noInputSignalDetected").to_string(),
+            r if !r.is_empty() => tr_args("common.learnFailed", &[("other", &r)]),
+            _ => tr("customEffects.learnFailedMuteStringsAnd").to_string(),
         }
     } else {
-        "Mute strings and click Learn".to_string()
+        tr("app.muteStringsAndClickLearn").to_string()
     };
 
     let bar_total_w = s.dynamic_widths.get("gate_learn").copied().unwrap_or(560.0).max(200.0);
@@ -1503,7 +1503,7 @@ fn build_gate_learn_panel(s: &AppState, node: &GraphNode, theme: &Theme, is_mult
         .padding(12.0)
         .gap(6.0)
         .child(
-            text(if is_multiband { "Noise Floor by Band" } else { "Noise Floor" })
+            text(if is_multiband { tr("effects.noiseFloorByBand") } else { tr("common.noiseFloor") })
                 .font(theme.ui_font(10.5, 700.0))
                 .color(theme.text_secondary()),
         );
@@ -1622,7 +1622,7 @@ fn build_gate_learn_panel(s: &AppState, node: &GraphNode, theme: &Theme, is_mult
                     &s.assets,
                     if listening { ButtonLook::Unsaved } else { ButtonLook::Edged },
                     None,
-                    Some(if listening { "Cancel" } else { "Learn" }),
+                    Some(if listening { tr("common.cancel") } else { tr("common.learn") }),
                     None,
                     24.0,
                     10.5,
@@ -1673,7 +1673,7 @@ fn build_multiband_plot(s: &AppState, node: &GraphNode, theme: &Theme, is_dist: 
 
     let mut sh = Shape::new().view_box(w, h);
     let band_cols = [theme.info_col(), theme.success(), theme.accent(), theme.warning()];
-    let band_names = ["Low", "Low-Mid", "High-Mid", "High"];
+    let band_names = [tr("common.low"), tr("common.lowMid2"), tr("common.highMid2"), tr("common.high")];
     let bounds = [0.0, f2x(x1_hz), f2x(x2_hz), f2x(x3_hz), w];
     let any_solo = (1..=4).any(|n| node.param(&format!("solo{n}"), 0.0) >= 0.5);
 
@@ -1783,7 +1783,7 @@ fn build_multiband_plot(s: &AppState, node: &GraphNode, theme: &Theme, is_dist: 
         if solo {
             badge = badge.child(text("S").font(theme.ui_font(8.0, 800.0)).color(theme.warning()));
         } else if !enabled {
-            badge = badge.child(text("OFF").font(theme.ui_font(8.0, 700.0)).color(theme.text_muted()));
+            badge = badge.child(text(tr("common.offCaps")).font(theme.ui_font(8.0, 700.0)).color(theme.text_muted()));
         } else if !gr_str.is_empty() {
             badge = badge.child(text(gr_str).font(theme.ui_font(8.0, 600.0)).color(theme.text_secondary()));
         }
@@ -1806,7 +1806,7 @@ fn build_multiband_plot(s: &AppState, node: &GraphNode, theme: &Theme, is_dist: 
                 .h(h)
                 .center()
                 .cursor(Cursor::ResizeEw)
-                .help(format!("Drag Crossover {} ({hz:.0} Hz)", idx + 1))
+                .help(tr_args("customEffects.dragCrossoverHz", &[("idx", &(idx + 1)), ("value", &format!("{:.0}", hz))]))
                 .on_drag(move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {
                     Phase::Down => {
                         d.data = cx;
@@ -1829,9 +1829,9 @@ fn build_multiband_plot(s: &AppState, node: &GraphNode, theme: &Theme, is_dist: 
             row()
                 .w_full()
                 .center_y()
-                .child(text(if is_dist { "4-BAND DISTORTION CROSSOVERS" } else { "4-BAND COMPRESSOR CROSSOVERS" }).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
+                .child(text(if is_dist { tr("customEffects.4BandDistortionCrossovers") } else { tr("customEffects.4BandCompressorCrossovers") }).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
                 .child(spacer())
-                .child(text(format!("{x1_hz:.0} Hz · {x2_hz:.0} Hz · {x3_hz:.0} Hz")).font(theme.ui_font(10.0, 600.0)).color(theme.text_muted())),
+                .child(text(tr_args("customEffects.hzHzHz", &[("x1Hz", &format!("{:.0}", x1_hz)), ("x2Hz", &format!("{:.0}", x2_hz)), ("x3Hz", &format!("{:.0}", x3_hz))])).font(theme.ui_font(10.0, 600.0)).color(theme.text_muted())),
         )
         .child(stage);
     card = apply_control_box(card, &theme.skin.card, None);
@@ -1862,17 +1862,17 @@ fn build_signal_analyzer_panel(s: &AppState, _node: &GraphNode, theme: &Theme) -
     let az = &s.client.ext.analyzer;
     let l = &s.dsp_perf().node_loudness;
     let mom_str = if az.loudness_valid && az.momentary_lufs > -119.0 {
-        format!("{:.1} LUFS", az.momentary_lufs)
+        tr_args("common.lufs", &[("value", &format!("{:.1}", az.momentary_lufs))])
     } else {
         LoudnessReading::fmt_lufs(l.momentary)
     };
     let st_str = if az.loudness_valid && az.short_term_lufs > -119.0 {
-        format!("{:.1} LUFS", az.short_term_lufs)
+        tr_args("common.lufs", &[("value", &format!("{:.1}", az.short_term_lufs))])
     } else {
         LoudnessReading::fmt_lufs(l.short_term)
     };
     let int_str = if az.loudness_valid && az.integrated_lufs > -119.0 {
-        format!("{:.1} LUFS", az.integrated_lufs)
+        tr_args("common.lufs", &[("value", &format!("{:.1}", az.integrated_lufs))])
     } else {
         LoudnessReading::fmt_lufs(l.integrated)
     };
@@ -1939,34 +1939,34 @@ fn build_signal_analyzer_panel(s: &AppState, _node: &GraphNode, theme: &Theme) -
         .w_full()
         .padding(12.0)
         .gap(10.0)
-        .child(text("SIGNAL ANALYZER METRICS").font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
+        .child(text(tr("customEffects.signalAnalyzerMetrics")).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
         .child(
             row()
                 .w_full()
                 .gap(6.0)
-                .child(tile("PEAK dBFS", format!("{:.1}", az.peak_dbfs)))
-                .child(tile("RMS dBFS", format!("{:.1}", az.rms_dbfs)))
-                .child(tile("PEAK %FS", format!("{:.1}%", az.peak_percent)))
-                .child(tile("RMS %FS", format!("{:.1}%", az.rms_percent)))
-                .child(tile("RMS dBu", format!("{:.1}", az.rms_dbu)))
-                .child(tile("RMS dBV", format!("{:.1}", az.rms_dbv))),
+                .child(tile(tr("customEffects.peakDbfs"), format!("{:.1}", az.peak_dbfs)))
+                .child(tile(tr("customEffects.rmsDbfs"), format!("{:.1}", az.rms_dbfs)))
+                .child(tile(tr("customEffects.peakFs"), format!("{:.1}%", az.peak_percent)))
+                .child(tile(tr("customEffects.rmsFs"), format!("{:.1}%", az.rms_percent)))
+                .child(tile(tr("customEffects.rmsDbu"), format!("{:.1}", az.rms_dbu)))
+                .child(tile(tr("customEffects.rmsDbv"), format!("{:.1}", az.rms_dbv))),
         )
         .child(
             row()
                 .w_full()
                 .gap(6.0)
-                .child(tile("RMS Vrms", format!("{:.3} V", az.rms_volts)))
-                .child(tile("MOMENTARY", mom_str))
-                .child(tile("SHORT-TERM", st_str))
-                .child(tile("INTEGRATED", int_str))
-                .child(tile("MODE", if az.stereo { "Stereo".to_string() } else { "Mono".to_string() }))
-                .child(tile("CHANNELS", format!("{channels}"))),
+                .child(tile(tr("customEffects.rmsVrms"), format!("{:.3} V", az.rms_volts)))
+                .child(tile(tr_upper("common.momentary"), mom_str))
+                .child(tile(tr_upper("common.shortTerm"), st_str))
+                .child(tile(tr_upper("common.integrated"), int_str))
+                .child(tile(tr_upper("common.mode"), if az.stereo { tr("common.stereo").to_string() } else { tr("common.mono").to_string() }))
+                .child(tile(tr_upper("common.channels"), format!("{channels}"))),
         )
         .child(
             row()
                 .w_full()
                 .center_y()
-                .child(text("SPECTROGRAM (TIME → · FREQ ↑)").font(theme.ui_font(9.0, 700.0).tracking(0.8)).color(theme.text_muted()))
+                .child(text(tr("customEffects.spectrogramTimeFreq")).font(theme.ui_font(9.0, 700.0).tracking(0.8)).color(theme.text_muted()))
                 .child(spacer())
                 .child(text(format!("{spec_min:.0}..{spec_max:.0} dB")).font(theme.ui_font(8.5, 500.0)).color(theme.text_muted())),
         )
@@ -1983,7 +1983,7 @@ fn build_signal_analyzer_panel(s: &AppState, _node: &GraphNode, theme: &Theme) -
                 })
                 .child(canvas(wsh).w_full().h(sh_h)),
         )
-        .child(text("BARK PERCEPTION SPECTRUM").font(theme.ui_font(9.0, 700.0).tracking(0.8)).color(theme.text_muted()))
+        .child(text(tr("customEffects.barkPerceptionSpectrum")).font(theme.ui_font(9.0, 700.0).tracking(0.8)).color(theme.text_muted()))
         .child(el().w_full().h(bh).radius(6.0).fill(theme.input()).child(canvas(bsh).w_full().h(bh)));
     card = apply_control_box(card, &theme.skin.card, None);
     card
@@ -2068,7 +2068,7 @@ fn build_spatial_3d_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
         .fill(theme.input())
         .border(1.0, theme.border())
         .cursor(Cursor::Grab)
-        .help("Click or drag to place sound source (Shift = fine · Double-click = front center)")
+        .help(tr("customEffects.clickOrDragToPlace"))
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
             let apply_xy = |s: &mut AppState, px: f32, py: f32| {
                 let dx = px - cx;
@@ -2110,8 +2110,8 @@ fn build_spatial_3d_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
             }
         })
         .child(canvas(sh).size(sz, sz))
-        .child(text("FRONT").font(theme.ui_font(7.5, 700.0)).color(theme.text_muted()).absolute(cx - 14.0, 4.0))
-        .child(text("BEHIND").font(theme.ui_font(7.5, 700.0)).color(theme.text_muted()).absolute(cx - 17.0, sz - 13.0))
+        .child(text(tr("common.front")).font(theme.ui_font(7.5, 700.0)).color(theme.text_muted()).absolute(cx - 14.0, 4.0))
+        .child(text(tr("common.behindCaps")).font(theme.ui_font(7.5, 700.0)).color(theme.text_muted()).absolute(cx - 17.0, sz - 13.0))
         .child(text("L").font(theme.ui_font(8.0, 700.0)).color(theme.text_muted()).absolute(5.0, cy - 5.0))
         .child(text("R").font(theme.ui_font(8.0, 700.0)).color(theme.text_muted()).absolute(sz - 12.0, cy - 5.0))
         .child(text("10m").font(theme.ui_font(7.0, 500.0)).color(set_alpha(theme.text_muted(), 0.7)).absolute(cx + r_max * 0.72, cy - 11.0));
@@ -2147,7 +2147,7 @@ fn build_spatial_3d_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
         .fill(theme.input())
         .border(1.0, theme.border())
         .cursor(Cursor::ResizeNs)
-        .help("Drag elevation arc (-90° to +90°, Shift = fine · Double-click = 0°)")
+        .help(tr("customEffects.dragElevationArc90To"))
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| match d.phase {
             Phase::Down => {
                 if d.clicks >= 2 {
@@ -2193,9 +2193,9 @@ fn build_spatial_3d_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
             col()
                 .grow(1.0)
                 .gap(8.0)
-                .child(text(if speaker_mode { "3D SPATIAL RADAR · SPEAKERS" } else { "3D SPATIAL RADAR · HEADPHONES" }).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
-                .child(text(format!("Azimuth: {az_deg:+.0}°   Elevation: {elev_deg:+.0}°   Distance: {dist:.2} m")).font(theme.ui_font(12.0, 600.0)).color(theme.text()))
-                .child(text(format!("ITD: {:.0} µs   ILD: {:+.1} dB", sp.itd_us, sp.ild_db)).font(theme.ui_font(11.0, 500.0)).color(theme.text_muted())),
+                .child(text(if speaker_mode { tr("customEffects.3dSpatialRadarSpeakers") } else { tr("customEffects.3dSpatialRadarHeadphones") }).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
+                .child(text(tr_args("customEffects.azimuthElevationDistanceM", &[("azDeg", &format!("{:+.0}", az_deg)), ("elevDeg", &format!("{:+.0}", elev_deg)), ("dist", &format!("{:.2}", dist))])).font(theme.ui_font(12.0, 600.0)).color(theme.text()))
+                .child(text(tr_args("customEffects.itdSIldDb", &[("itdUs", &format!("{:.0}", sp.itd_us)), ("ildDb", &format!("{:+.1}", sp.ild_db))])).font(theme.ui_font(11.0, 500.0)).color(theme.text_muted())),
         );
     card = apply_control_box(card, &theme.skin.card, None);
     card
@@ -2221,7 +2221,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                         .graph
                         .find_node(&e.from)
                         .map(|n| s.client.node_display_name(n))
-                        .unwrap_or_else(|| format!("Input {}", port + 1));
+                        .unwrap_or_else(|| tr_args("common.input3", &[("portIndex", &(port + 1))]));
                     (port, name)
                 })
                 .collect();
@@ -2240,7 +2240,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 .w_full()
                 .gap(8.0)
                 .child(
-                    text("INPUT CHANNELS")
+                    text(tr_upper("common.inputChannels"))
                         .font(theme.ui_font(10.5, 600.0).tracking(0.5))
                         .color(theme.text_secondary()),
                 )
@@ -2253,7 +2253,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 .py(12.0)
                 .center()
                 .child(
-                    text("No inputs connected. Connect effects to the mixer to control per-input levels.")
+                    text(tr("common.noInputsConnectedConnectEffects"))
                         .font(theme.ui_font(11.0, 400.0))
                         .color(theme.text_muted()),
                 ),
@@ -2271,13 +2271,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
         let pan = node.param(&pan_key, 0.0);
         let dly = node.param(&dly_key, 0.0);
         let muted = node.param(&mute_key, 0.0) >= 0.5;
-        let pan_txt = if pan.abs() < 0.015 {
-            "C".to_string()
-        } else if pan < 0.0 {
-            format!("L{:.0}", (-pan * 100.0).round())
-        } else {
-            format!("R{:.0}", (pan * 100.0).round())
-        };
+        let pan_txt = crate::model::format_pan(pan);
         let nid1 = node.id.clone();
         let nid1_t = node.id.clone();
         let nid2 = node.id.clone();
@@ -2301,7 +2295,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 32.0,
                 ((lvl + 60.0) / 72.0).clamp(0.0, 1.0) as f32,
                 60.0 / 72.0,
-                "Level",
+                tr("common.level"),
                 &format!("{lvl:.1}dB"),
                 format!("{lvl:.1}"),
                 None,
@@ -2313,7 +2307,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 },
             ),
             crate::ui::widgets::node_param_midi_target(s, &node.id, &lvl_key),
-            format!("Mixer In {} Level", port + 1),
+            tr_args("customEffects.mixerInLevel", &[("port", &(port + 1))]),
         );
         let pan_knob = with_midi_learn(
             rotary_knob_editable(
@@ -2323,7 +2317,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 32.0,
                 ((pan + 1.0) * 0.5).clamp(0.0, 1.0) as f32,
                 0.5,
-                "Pan",
+                tr("common.pan"),
                 &pan_txt,
                 pan_txt.clone(),
                 None,
@@ -2336,7 +2330,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 },
             ),
             crate::ui::widgets::node_param_midi_target(s, &node.id, &pan_key),
-            format!("Mixer In {} Pan", port + 1),
+            tr_args("customEffects.mixerInPan", &[("port", &(port + 1))]),
         );
         let dly_knob = with_midi_learn(
             rotary_knob_editable(
@@ -2346,7 +2340,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 32.0,
                 (dly / 60.0).clamp(0.0, 1.0) as f32,
                 0.0,
-                "Delay",
+                tr("common.delay"),
                 &format!("{dly:.1}ms"),
                 format!("{dly:.1}"),
                 None,
@@ -2358,7 +2352,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
                 },
             ),
             crate::ui::widgets::node_param_midi_target(s, &node.id, &dly_key),
-            format!("Mixer In {} Delay", port + 1),
+            tr_args("customEffects.mixerInDelay", &[("port", &(port + 1))]),
         );
 
         let header = row()
@@ -2379,7 +2373,7 @@ fn build_mixer_inputs_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El
             }))
             .child(
                 el().w(44.0).child(
-                    text(if muted { "Muted" } else { "Mute" })
+                    text(if muted { tr("common.muted") } else { tr("common.mute") })
                         .font(theme.ui_font(9.5, 500.0))
                         .color(if muted { theme.error() } else { theme.text_muted() }),
                 ),
@@ -2414,7 +2408,7 @@ fn build_hosted_plugin_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> E
                 .map(|lr| lr.name.clone())
                 .or_else(|| if !r.resource_id.is_empty() { Some(r.resource_id.clone()) } else { None })
         })
-        .unwrap_or_else(|| "No plugin loaded".to_string());
+        .unwrap_or_else(|| tr("effects.noPluginLoaded").to_string());
 
     let nid_open = node.id.clone();
     let nid_clr = node.id.clone();
@@ -2444,9 +2438,9 @@ fn build_hosted_plugin_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> E
     if plugins.is_empty() {
         list = list.child(
             text(if favs_only {
-                "No favourite plugins yet — star any plugin below."
+                tr("customEffects.noFavouritePluginsYetStar")
             } else {
-                "No hosted VST3/AU plugins found — browse or scan plugins in Settings → Plugins."
+                tr("customEffects.noHostedVst3AuPlugins")
             })
             .font(theme.ui_font(11.0, 500.0))
             .color(theme.text_muted()),
@@ -2492,7 +2486,7 @@ fn build_hosted_plugin_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> E
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut AppState| {
                     if pname_chk.to_lowercase().contains("soundshed") {
-                        s.client.set_toast("Cannot host Soundshed Guitar inside itself");
+                        s.client.set_toast(tr("customEffects.cannotHostSoundshedGuitarInside"));
                         return;
                     }
                     s.client.ext.hosted_plugin_errors.remove(&nid);
@@ -2551,25 +2545,23 @@ fn build_hosted_plugin_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> E
         .padding(12.0)
         .gap(10.0)
         .child(
-            row()
-                .w_full()
+            fit_row(s, "hp/bar", || row()
                 .center_y()
                 .gap(6.0)
-                .wrap()
-                .child(text("HOSTED PLUGIN").font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
-                .child(text(if is_loading { format!("{cur_name} (Loading…)") } else { cur_name }).font(theme.ui_font(11.5, 600.0)).color(theme.accent()).truncate().grow(1.0).min_w(0.0))
-                .child(skinned_button("hp/browse", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some("Browse…"), None, 26.0, 10.5, is_loading, move |s| {
+                .child(text(tr("customEffects.hostedPlugin")).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.text_secondary()))
+                .child(text(if is_loading { tr_args("customEffects.loading", &[("curName", &cur_name)]) } else { cur_name }).font(theme.ui_font(11.5, 600.0)).color(theme.accent()).truncate().w(0.0).grow(1.0).min_w(90.0))
+                .child(skinned_button("hp/browse", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some(tr("common.browse3")), None, 26.0, 10.5, is_loading, move |s| {
                     s.client.ext.hosted_plugin_errors.remove(&nid_br);
                     s.client.ext.hosted_plugin_loading_node = nid_br.clone();
                     s.proto.browse_node_resource(&nid_br, "plugin", 0);
                 }))
-                .child(skinned_button("hp/open", theme, &s.assets, ButtonLook::Primary, None, Some("Open Plugin Editor"), None, 26.0, 10.5, cur_id.is_empty() || is_loading, move |s| {
+                .child(skinned_button("hp/open", theme, &s.assets, ButtonLook::Primary, narrow_icon("ui-external"), Some(tr("customEffects.openPluginEditor")), None, 26.0, 10.5, cur_id.is_empty() || is_loading, move |s| {
                     s.proto.open_hosted_plugin_editor(&nid_open);
                 }))
                 .child(skinned_button("hp/clr", theme, &s.assets, ButtonLook::Edged, Some("ui-close"), None, Some(26.0), 26.0, 11.0, cur_id.is_empty(), move |s| {
                     s.client.ext.hosted_plugin_errors.remove(&nid_clr);
                     s.proto.set_node_resource(&mut s.client, &nid_clr, "plugin", "", 0);
-                })),
+                }))),
         );
     if let Some(err_msg) = load_err {
         card = card.child(
@@ -2601,8 +2593,8 @@ fn build_hosted_plugin_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> E
                         .border(1.0, theme.border())
                         .child(
                             rune::text_input(&s.hosted_plugin_search, theme.ui_font(11.5, 500.0))
-                                .label("Filter hosted plugins…")
-                                .placeholder("Filter by plugin name, vendor, or format…", theme.text_muted())
+                                .label(tr("customEffects.filterHostedPlugins"))
+                                .placeholder(tr("customEffects.filterByPluginNameVendor"), theme.text_muted())
                                 .color(theme.text())
                                 .grow(1.0)
                                 .min_w(0.0)
@@ -2615,7 +2607,7 @@ fn build_hosted_plugin_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> E
                     &s.assets,
                     if favs_only { ButtonLook::Active } else { ButtonLook::Edged },
                     None,
-                    Some("★ Favourites"),
+                    Some(&format!("★ {}", tr("common.favourites"))),
                     None,
                     28.0,
                     10.0,
@@ -2632,98 +2624,6 @@ fn build_hosted_plugin_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> E
 
 // ── 10. NAM Blend Panel (`signalPathBlend.ts`, `BlendMix.cpp`) ─────────────────
 
-fn compute_blend_mix_readout(blend: &BlendDefinition, node: &GraphNode) -> String {
-    if blend.model_mappings.is_empty() {
-        return "No models in blend".to_string();
-    }
-    let effective_mode = node
-        .config
-        .get("blendModeOverride")
-        .filter(|m| !m.is_empty())
-        .map(|s| s.as_str())
-        .unwrap_or(blend.mode.as_str());
-    let snap = effective_mode == "snap";
-
-    let has_params = blend.model_mappings.iter().any(|m| !m.parameters.is_empty());
-    if has_params {
-        let mut active_keys: Vec<String> = Vec::new();
-        for m in &blend.model_mappings {
-            for k in m.parameters.keys() {
-                if !active_keys.contains(k) {
-                    active_keys.push(k.clone());
-                }
-            }
-        }
-        let mut scored: Vec<(usize, f64)> = blend
-            .model_mappings
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let mut dist2 = 0.0;
-                let mut matched = 0usize;
-                for k in &active_keys {
-                    let cur = node.param(k, 0.5).clamp(0.0, 1.0);
-                    if let Some(&mv) = m.parameters.get(k) {
-                        let d = cur - mv.clamp(0.0, 1.0);
-                        dist2 += d * d;
-                        matched += 1;
-                    } else {
-                        dist2 += 4.0;
-                    }
-                }
-                if matched == 0 {
-                    dist2 += 9.0;
-                }
-                (i, dist2)
-            })
-            .collect();
-        scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        if snap || scored.len() == 1 || scored[0].1 < 1e-6 {
-            return format!("Playing: {}", blend.model_mappings[scored[0].0].name);
-        }
-        let w1 = 1.0 / scored[0].1.max(1e-6);
-        let w2 = 1.0 / scored[1].1.max(1e-6);
-        let sum = w1 + w2;
-        let p1 = w1 / sum;
-        let p2 = w2 / sum;
-        if p2 < 0.02 {
-            format!("Playing: {}", blend.model_mappings[scored[0].0].name)
-        } else {
-            format!(
-                "Mix: {} {:.0}% / {} {:.0}%",
-                blend.model_mappings[scored[0].0].name,
-                p1 * 100.0,
-                blend.model_mappings[scored[1].0].name,
-                p2 * 100.0
-            )
-        }
-    } else {
-        let mut sorted: Vec<&BlendModelMapping> = blend.model_mappings.iter().collect();
-        sorted.sort_by(|a, b| a.parameter_value.partial_cmp(&b.parameter_value).unwrap_or(std::cmp::Ordering::Equal));
-        let bv = node.param("blend", 0.0).clamp(0.0, 1.0);
-        if sorted.len() == 1 {
-            return format!("Playing: {}", sorted[0].name);
-        }
-        let mut lo = sorted[0];
-        let mut hi = sorted[sorted.len() - 1];
-        for win in sorted.windows(2) {
-            if bv >= win[0].parameter_value && bv <= win[1].parameter_value {
-                lo = win[0];
-                hi = win[1];
-                break;
-            }
-        }
-        let span = (hi.parameter_value - lo.parameter_value).abs();
-        if snap || span < 1e-6 {
-            let pick = if (bv - lo.parameter_value).abs() <= (bv - hi.parameter_value).abs() { lo } else { hi };
-            format!("Playing: {}", pick.name)
-        } else {
-            let t = ((bv - lo.parameter_value) / span).clamp(0.0, 1.0);
-            format!("Mix: {} {:.0}% / {} {:.0}%", lo.name, (1.0 - t) * 100.0, hi.name, t * 100.0)
-        }
-    }
-}
-
 fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
     let blend_id = node.config.get("blendId").cloned().unwrap_or_default();
     let blend = s.client.ext.blends.iter().find(|b| b.id == blend_id).cloned();
@@ -2732,8 +2632,8 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
 
     let readout = blend
         .as_ref()
-        .map(|b| compute_blend_mix_readout(b, node))
-        .unwrap_or_else(|| "Select or edit a NAM Blend".to_string());
+        .map(|b| crate::blend_mix::blend_mix_readout(b, node))
+        .unwrap_or_else(|| tr("customEffects.selectOrEditANam").to_string());
 
     let mode_btn = |val: &'static str, lbl: &'static str| {
         let active = override_mode == val;
@@ -2761,14 +2661,12 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
         .padding(12.0)
         .gap(10.0)
         .child(
-            row()
-                .w_full()
+            fit_row(s, "nb/bar", || row()
                 .center_y()
                 .gap(8.0)
-                .wrap()
-                .child(text("NAM BLEND").font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.accent()))
+                .child(text(tr("common.namBlend")).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.accent()))
                 .child(
-                    text(blend.as_ref().map(|b| b.name.as_str()).unwrap_or("Unassigned"))
+                    text(blend.as_ref().map(|b| b.name.as_str()).unwrap_or(tr("common.unassigned")))
                         .font(theme.ui_font(12.0, 600.0))
                         .color(theme.text()),
                 )
@@ -2778,17 +2676,17 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
                         .radius(4.0)
                         .fill(theme.accent_tint())
                         .child(
-                            text(format!("{} models", blend.as_ref().map(|b| b.model_mappings.len()).unwrap_or(0)))
+                            text(tr_args("library.modelCount", &[("count", &(blend.as_ref().map(|b| b.model_mappings.len()).unwrap_or(0)))]))
                                 .font(theme.ui_font(9.0, 700.0))
                                 .color(theme.accent()),
                         ),
                 )
                 .child(spacer())
-                .child(mode_btn("", "Default"))
-                .child(mode_btn("interpolate", "Interpolate"))
-                .child(mode_btn("snap", "Snap"))
+                .child(mode_btn("", tr("common.default")))
+                .child(mode_btn("interpolate", tr("common.interpolate")))
+                .child(mode_btn("snap", tr("common.snap")))
                 .child(if s.client.ext.feature_enabled("blendTools") {
-                    skinned_button("nb/edit", theme, &s.assets, ButtonLook::Primary, Some("ui-edit"), Some("Edit Blend"), None, 24.0, 10.0, false, move |s| {
+                    skinned_button("nb/edit", theme, &s.assets, ButtonLook::Primary, Some("ui-edit"), Some(tr("common.editBlend")), None, 24.0, 10.0, false, move |s| {
                         let draft = blend_for_edit.clone().unwrap_or_else(|| {
                             let ts = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
@@ -2796,7 +2694,7 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
                                 .unwrap_or(1);
                             BlendDefinition {
                                 id: format!("blend-{ts}"),
-                                name: "New NAM Blend".to_string(),
+                                name: tr("common.newNamBlend").to_string(),
                                 mode: "interpolate".to_string(),
                                 axis: "params".to_string(),
                                 ..Default::default()
@@ -2808,7 +2706,7 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
                     })
                 } else {
                     el()
-                }),
+                })),
         )
         .child(
             row()
@@ -2844,9 +2742,7 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
             let max_c = cal_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             if (max_c - min_c).abs() > 1.5 {
                 card = card.child(
-                    text(format!(
-                        "⚠ Mixed NAM calibration levels ({min_c:+.1} to {max_c:+.1} dBu) — use per-model trim in Edit Blend."
-                    ))
+                    text(tr_args("customEffects.mixedNamCalibrationLevelsTo", &[("min", &format!("{:+.1}", min_c)), ("max", &format!("{:+.1}", max_c))]))
                     .font(theme.ui_font(9.5, 500.0))
                     .color(theme.warning()),
                 );
@@ -2855,7 +2751,7 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
 
         let mut active_params: Vec<(&str, &str, Vec<f64>)> = Vec::new();
         for spec in ui_shared::BLEND_PARAM_SPECS {
-            let (pk, plbl) = (spec.id, spec.label);
+            let (pk, plbl) = (spec.id, tr_text(spec.label));
             let mut ticks: Vec<f64> = b
                 .model_mappings
                 .iter()
@@ -2868,7 +2764,7 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
             }
         }
         if !active_params.is_empty() {
-            let mut knobs = row().w_full().gap(14.0).wrap();
+            let mut knobs = row().w_full().gap(14.0).flex_wrap();
             for (pk, plbl, ticks) in active_params {
                 let pmin = ticks.first().copied().unwrap_or(0.0).min(0.0);
                 let pmax = ticks.last().copied().unwrap_or(1.0).max(1.0);
@@ -2937,7 +2833,7 @@ fn build_nam_blend_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El {
                                 },
                             ),
                             crate::ui::widgets::node_param_midi_target(s, &node.id, &pk),
-                            format!("NAM Blend {plbl}"),
+                            tr_args("common.namBlend2", &[("category", &plbl)]),
                         ))
                         .child(text(tick_str).font(theme.ui_font(8.5, 500.0)).color(theme.text_muted())),
                 );
@@ -2965,7 +2861,7 @@ fn build_pickup_match_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInf
         let cur_lbl = p
             .and_then(|pr| pr.labels.get(cur_idx))
             .cloned()
-            .unwrap_or_else(|| "Select Pickup…".to_string());
+            .unwrap_or_else(|| tr("customEffects.selectPickup").to_string());
         let cur_info = p.and_then(|pr| pr.label_info.get(cur_idx));
         let group = cur_info.map(|li| li.group.as_str()).unwrap_or("");
         let detail = cur_info.map(|li| li.detail.as_str()).unwrap_or("");
@@ -3009,13 +2905,13 @@ fn build_pickup_match_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInf
                 .child(if !detail.is_empty() {
                     text(detail).font(theme.ui_font(9.5, 400.0)).color(theme.text_muted()).truncate()
                 } else {
-                    text("Click to browse 250+ measured pickups…").font(theme.ui_font(9.5, 400.0)).color(theme.text_muted())
+                    text(tr("customEffects.clickToBrowse250Measured")).font(theme.ui_font(9.5, 400.0)).color(theme.text_muted())
                 }),
         )
     };
 
-    let (src_custom, src_card) = pick_card("source", "YOUR PICKUP");
-    let (tgt_custom, tgt_card) = pick_card("target", "SOUND LIKE");
+    let (src_custom, src_card) = pick_card("source", tr("customEffects.yourPickup"));
+    let (tgt_custom, tgt_card) = pick_card("target", tr("customEffects.soundLike"));
 
     let mut card = col()
         .w_full()
@@ -3025,7 +2921,7 @@ fn build_pickup_match_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInf
 
     // Conditional Custom Pickup Design blocks + physical model summary from engine response
     let build_design = |side: &'static str, title: &'static str| {
-        let mut knobs = row().w_full().gap(10.0).wrap();
+        let mut knobs = row().w_full().gap(10.0).flex_wrap();
         for suffix in ["Resistance", "CapacitanceTrim"] {
             let key = format!("{side}{suffix}");
             if let Some(p) = info.find_param(&key) {
@@ -3033,7 +2929,7 @@ fn build_pickup_match_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInf
                 knobs = knobs.child(param_knob(s, &node.id, p, &p.name, v, theme));
             }
         }
-        let mut enums = row().w_full().gap(6.0).wrap();
+        let mut enums = row().w_full().gap(6.0).flex_wrap();
         for suffix in ["DesignType", "Gauge", "Magnet", "Cover", "Wiring"] {
             let key = format!("{side}{suffix}");
             if let Some(p) = info.find_param(&key) {
@@ -3078,7 +2974,7 @@ fn build_pickup_match_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInf
         let lvl_db = sum.get(&format!("{side}LevelDb")).copied();
         let summary_line = if let (Some(pk), Some(ind), Some(q)) = (peak_hz, ind_h, q_val) {
             let mut parts = vec![
-                format!("{pk:.0} Hz peak"),
+                tr_args("customEffects.hzPeak", &[("value", &format!("{:.0}", pk))]),
                 format!("Q {q:.2}"),
                 format!("{ind:.2} H"),
             ];
@@ -3089,12 +2985,12 @@ fn build_pickup_match_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInf
                 parts.push(format!("{rk:.1} kΩ"));
             }
             if let Some(wm) = wire_m {
-                parts.push(format!("{wm:.0} m wire"));
+                parts.push(tr_args("customEffects.mWire", &[("value", &format!("{:.0}", wm))]));
             }
             if let Some(ld) = lvl_db {
                 parts.push(format!("{ld:+.1} dB"));
             }
-            format!("Predicted: {}", parts.join(" · "))
+            tr_args("customEffects.predicted", &[("parts", &parts.join(" · "))])
         } else {
             String::new()
         };
@@ -3123,10 +3019,10 @@ fn build_pickup_match_panel(s: &AppState, node: &GraphNode, info: &EffectTypeInf
     };
 
     if src_custom {
-        card = card.child(build_design("source", "CUSTOM SOURCE PICKUP DESIGN"));
+        card = card.child(build_design("source", tr("customEffects.customSourcePickupDesign")));
     }
     if tgt_custom {
-        card = card.child(build_design("target", "CUSTOM TARGET PICKUP DESIGN"));
+        card = card.child(build_design("target", tr("customEffects.customTargetPickupDesign")));
     }
 
     card = apply_control_box(card, &theme.skin.group, None);
@@ -3156,7 +3052,7 @@ fn build_pitch_shift_range_panel(s: &AppState, node: &GraphNode, theme: &Theme) 
         .padding(12.0)
         .gap(14.0)
         .center_y()
-        .wrap()
+        .flex_wrap()
         .child(with_midi_learn(
             rotary_knob_editable(
                 s,
@@ -3165,7 +3061,7 @@ fn build_pitch_shift_range_panel(s: &AppState, node: &GraphNode, theme: &Theme) 
                 54.0,
                 norm,
                 ((0.0 - min_st) / span).clamp(0.0, 1.0) as f32,
-                "SEMITONES",
+                tr("customEffects.semitones"),
                 &if snap { format!("{:+.0} st", cur_st.round()) } else { format!("{:+.2} st", cur_st) },
                 if snap { format!("{:.0}", cur_st.round()) } else { format!("{cur_st:.2}") },
                 None,
@@ -3180,17 +3076,17 @@ fn build_pitch_shift_range_panel(s: &AppState, node: &GraphNode, theme: &Theme) 
                 },
             ),
             crate::ui::widgets::node_param_midi_target(s, &node.id, "semitones"),
-            "Pitch Shift Semitones".to_string(),
+            tr("customEffects.pitchShiftSemitones").to_string(),
         ))
         .child(
             col()
                 .gap(6.0)
-                .child(text("RANGE & QUANTISE").font(theme.ui_font(9.0, 700.0).tracking(0.8)).color(theme.text_muted()))
+                .child(text(tr("customEffects.rangeQuantise")).font(theme.ui_font(9.0, 700.0).tracking(0.8)).color(theme.text_muted()))
                 .child(
                     row()
                         .gap(6.0)
                         .center_y()
-                        .child(text(format!("Min: {:+.0}", min_st)).font(theme.ui_font(11.0, 600.0)).color(theme.text()))
+                        .child(text(tr_args("customEffects.min", &[("minSt", &format!("{:+.0}", min_st))])).font(theme.ui_font(11.0, 600.0)).color(theme.text()))
                         .child(skinned_button("ps/min-", theme, &s.assets, ButtonLook::Tool, None, Some("-"), Some(22.0), 22.0, 11.0, min_st <= -12.0, move |s| {
                             let nv = (min_st - 1.0).clamp(-12.0, 11.0);
                             s.proto.set_node_param(&mut s.client, &nid_min_d, "minSemitones", nv);
@@ -3205,7 +3101,7 @@ fn build_pitch_shift_range_panel(s: &AppState, node: &GraphNode, theme: &Theme) 
                                 s.proto.set_node_param(&mut s.client, &nid_min_u, "semitones", nv);
                             }
                         }))
-                        .child(text(format!("Max: {:+.0}", max_st)).font(theme.ui_font(11.0, 600.0)).color(theme.text()).pl(8.0))
+                        .child(text(tr_args("customEffects.max", &[("maxSt", &format!("{:+.0}", max_st))])).font(theme.ui_font(11.0, 600.0)).color(theme.text()).pl(8.0))
                         .child(skinned_button("ps/max-", theme, &s.assets, ButtonLook::Tool, None, Some("-"), Some(22.0), 22.0, 11.0, max_st <= -11.0, move |s| {
                             let nv = (max_st - 1.0).clamp(-11.0, 12.0);
                             s.proto.set_node_param(&mut s.client, &nid_max_d, "maxSemitones", nv);
@@ -3232,7 +3128,7 @@ fn build_pitch_shift_range_panel(s: &AppState, node: &GraphNode, theme: &Theme) 
                                 s.proto.set_node_param(&mut s.client, &nid_snap, "semitones", cur_st.round().clamp(min_st, max_st));
                             }
                         }))
-                        .child(text("Snap to Semitone").font(theme.ui_font(11.0, 500.0)).color(theme.text_secondary())),
+                        .child(text(tr("customEffects.snapToSemitone")).font(theme.ui_font(11.0, 500.0)).color(theme.text_secondary())),
                 ),
         );
     card = apply_control_box(card, &theme.skin.group, None);
@@ -3254,10 +3150,10 @@ fn build_wasm_effect_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
             } else if !r.resource_id.is_empty() {
                 r.resource_id.clone()
             } else {
-                "No .wasm module loaded".to_string()
+                tr("customEffects.noWasmModuleLoaded").to_string()
             }
         })
-        .unwrap_or_else(|| "No .wasm module loaded".to_string());
+        .unwrap_or_else(|| tr("customEffects.noWasmModuleLoaded").to_string());
     let desc = node.config.get("wasmGuestDescriptor").cloned().unwrap_or_default();
     let nid_br = node.id.clone();
     let nid_save = node.id.clone();
@@ -3272,12 +3168,12 @@ fn build_wasm_effect_panel(s: &AppState, node: &GraphNode, theme: &Theme) -> El 
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .child(text("CUSTOM WASM EFFECT").font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.accent()))
+                .child(text(tr_upper("app.customWasmEffect")).font(theme.ui_font(9.5, 700.0).tracking(0.8)).color(theme.accent()))
                 .child(text(mod_name).font(theme.ui_font(11.5, 600.0)).color(theme.text()).truncate().grow(1.0).min_w(0.0))
-                .child(skinned_button("wasm/browse", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some("Load .wasm…"), None, 24.0, 10.0, false, move |s| {
+                .child(skinned_button("wasm/browse", theme, &s.assets, ButtonLook::Edged, Some("ui-folder"), Some(tr("customEffects.loadWasm")), None, 24.0, 10.0, false, move |s| {
                     s.proto.browse_node_resource(&nid_br, "wasm", 0);
                 }))
-                .child(skinned_button("wasm/save-lib", theme, &s.assets, ButtonLook::Primary, Some("ui-save"), Some("Save to Library…"), None, 24.0, 10.0, wasm_ref.is_none(), move |s| {
+                .child(skinned_button("wasm/save-lib", theme, &s.assets, ButtonLook::Primary, Some("ui-save"), Some(tr("customEffects.saveToLibrary")), None, 24.0, 10.0, wasm_ref.is_none(), move |s| {
                     s.wasm_designer_node_id = nid_save.clone();
                     s.wasm_designer_name = crate::text_field::TextEdit::new(&disp);
                     s.wasm_designer_open = true;
@@ -3303,9 +3199,9 @@ fn build_composite_effect_banner(s: &AppState, node: &GraphNode, theme: &Theme) 
         .padding(10.0)
         .gap(8.0)
         .center_y()
-        .child(el().px(6.0).py(2.0).radius(4.0).fill(theme.accent_tint()).child(text("COMPOSITE EFFECT").font(theme.ui_font(9.0, 700.0)).color(theme.accent())))
+        .child(el().px(6.0).py(2.0).radius(4.0).fill(theme.accent_tint()).child(text(tr_upper("common.compositeEffect2")).font(theme.ui_font(9.0, 700.0)).color(theme.accent())))
         .child(
-            text(comp.map(|c| format!("{} · {} exposed params", c.name, c.exposed_params.len())).unwrap_or_else(|| comp_id.clone()))
+            text(comp.map(|c| tr_args("customEffects.exposedParams", &[("name", &c.name), ("count", &c.exposed_params.len())])).unwrap_or_else(|| comp_id.clone()))
                 .font(theme.ui_font(11.5, 600.0))
                 .color(theme.text())
                 .truncate()
@@ -3313,9 +3209,9 @@ fn build_composite_effect_banner(s: &AppState, node: &GraphNode, theme: &Theme) 
                 .min_w(0.0),
         )
         .child(if s.client.ext.feature_enabled("compositeEffects") {
-            skinned_button("comp/edit-node", theme, &s.assets, ButtonLook::Primary, Some("ui-edit"), Some("Edit Composite"), None, 24.0, 10.0, false, move |s| {
+            skinned_button("comp/edit-node", theme, &s.assets, ButtonLook::Primary, Some("ui-edit"), Some(tr("common.editComposite")), None, 24.0, 10.0, false, move |s| {
                 s.proto.open_composite_for_edit(&cid_edit);
-                s.client.set_toast("Opened composite effect for live chain editing");
+                s.client.set_toast(tr("customEffects.openedCompositeEffectForLive"));
             })
         } else {
             el()

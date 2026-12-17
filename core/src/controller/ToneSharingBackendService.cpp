@@ -1,6 +1,8 @@
 #include "controller/ToneSharingBackendService.h"
+#include "config/AppConfig.generated.h"
 
 #include "MessageHandlerRegistry.h"
+#include "i18n/Strings.h"
 
 #include <miniz.h>
 
@@ -13,10 +15,10 @@ namespace guitarfx
 {
 namespace
 {
-constexpr const char* kDefaultApiBase = "https://api-guitar.soundshed.com/v1";
-constexpr const char* kApiBaseSettingKey = "toneSharing.apiBaseUrl";
-constexpr const char* kSessionSettingKey = "toneSharing.sessionId";
-constexpr const char* kUserSettingKey = "toneSharing.user";
+constexpr const char* kDefaultApiBase = links::kSoundshedApi;
+constexpr const char* kApiBaseSettingKey = settings::kToneSharingApiBaseUrl;
+constexpr const char* kSessionSettingKey = settings::kToneSharingSessionId;
+constexpr const char* kUserSettingKey = settings::kToneSharingUser;
 
 std::string Trim(std::string s)
 {
@@ -312,7 +314,7 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
             }
             else
             {
-                result["error"] = res.error.empty() ? ("HTTP " + std::to_string(res.status)) : res.error;
+                result["error"] = res.error.empty() ? (Tr("common.http", {{"status", res.status}})) : res.error;
             }
         }
         else if (action == "authRequestCode")
@@ -423,7 +425,7 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
             }
             else
             {
-                result["error"] = res.error.empty() ? ("HTTP " + std::to_string(res.status)) : res.error;
+                result["error"] = res.error.empty() ? (Tr("common.http", {{"status", res.status}})) : res.error;
             }
         }
         else if (action == "fetchPackDetail")
@@ -510,7 +512,7 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
         }
         else
         {
-            result["error"] = "Unknown toneSharingAction: " + action;
+            result["error"] = Tr("engine.unknownTonesharingaction", {{"action", action}});
         }
 
         if (!alive->load(std::memory_order_acquire))

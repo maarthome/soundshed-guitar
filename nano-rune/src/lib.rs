@@ -1,19 +1,28 @@
+pub mod app_config;
+pub mod i18n;
+pub mod strings_en;
 pub mod app_state;
 pub mod assets;
+pub mod blend_mix;
 pub mod bridge;
 pub mod chain_layout;
-// The JUCE-embedding C ABI (a desktop editor inside the plugin window). Not on Apple: iOS runs the
-// UI as its own app, and Rune embeds in a Metal layer there, not in the window handle this uses.
-#[cfg(not(target_vendor = "apple"))]
+// The JUCE-embedding C ABI (a desktop editor inside the plugin window). Not on iOS, which runs the
+// UI as its own app.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod embed_ffi;
 pub mod layouts;
 pub mod live_levels;
+#[cfg(test)]
+mod logic_cases;
 pub mod model;
 pub mod model_ext;
+pub mod name_order;
 pub mod practice_projects;
 pub mod protocol;
 pub mod protocol_ext;
 pub mod rehearsal;
+pub mod saved_filters;
+pub mod signal_flow;
 pub mod small_alloc;
 pub mod text_field;
 pub mod theme;
@@ -375,17 +384,17 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             true
         }
         _ if matches!(chord_char(ev), Some('=') | Some('+')) => {
-            let next = (s.client.zoom + 0.1).min(2.0);
+            let next = (s.client.zoom + 0.1).min(ui_shared::ZOOM_MAX);
             s.proto.set_ui_zoom(&mut s.client, next);
             true
         }
         _ if chord_char(ev) == Some('-') => {
-            let next = (s.client.zoom - 0.1).max(0.5);
+            let next = (s.client.zoom - 0.1).max(ui_shared::ZOOM_MIN);
             s.proto.set_ui_zoom(&mut s.client, next);
             true
         }
         _ if chord_char(ev) == Some('0') => {
-            s.proto.set_ui_zoom(&mut s.client, 1.0);
+            s.proto.set_ui_zoom(&mut s.client, ui_shared::ZOOM_DEFAULT);
             true
         }
         // Space taps the tempo while the metronome is open (as the WebView), if it can be edited.

@@ -1,24 +1,26 @@
 #![allow(dead_code)]
 
+use crate::i18n::{tr, tr_args};
+use crate::app_config;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 // ── Additional Canonical Effect GUIDs (core/src/dsp/EffectGuids.h) ─────────────
-pub const GUID_AMP_NAM_BLEND: &str = "8a22c0f8-413b-42c1-b9ba-d543cf011d9e";
-pub const GUID_PICKUP_MATCH: &str = "df1f4ed4-5d84-4a21-9474-ad6ab014fca5";
-pub const GUID_EQ_PITCH_TRACKING: &str = "b8b9922c-72d0-4a5b-a387-4ebd13789e37";
-pub const GUID_TRANSPOSE_STFT: &str = "66b3a43a-72eb-4c7a-9c47-50e9ab24b718";
-pub const GUID_TRANSPOSE_HYBRID: &str = "1e14d6b1-16b3-49fe-9a43-60dbd7f8cc0f";
-pub const GUID_DYNAMICS_GATE: &str = "e8388de1-d262-4123-a123-8dbc56f657bc";
-pub const GUID_MULTIBAND_GATE: &str = "51e2f89c-c174-4c1b-aa40-2e5a08dc745c";
-pub const GUID_MULTIBAND_COMP: &str = "2bdf5236-8d4a-485c-9302-3a0479c3614d";
-pub const GUID_MULTIBAND_DIST: &str = "86222aa0-53a4-4768-a05a-c68ef29a2bf4";
-pub const GUID_INPUT_ANALYZER: &str = "2ea17ea3-8f2a-4eea-8e14-babf0d8be5a6";
-pub const GUID_SPATIAL_3D: &str = "a3196960-a89b-4388-829e-cbf8d8dd91c3";
-pub const GUID_PITCH_SHIFT: &str = "0c15f065-8335-4932-9d2f-366d436ec30a";
-pub const GUID_HARMONIZER: &str = "dc741ddb-1224-46a9-8256-39977d8953cb";
-pub const GUID_PLUGIN_HOST: &str = "7ebf3f9a-bf7d-4f1c-b11c-73a4b3c27546";
-pub const GUID_WASM_HOST: &str = "b96693c3-b1f4-44f8-99b4-016620f89d95";
+pub const GUID_AMP_NAM_BLEND: &str = app_config::effect_guids::AMP_NAM_BLEND;
+pub const GUID_PICKUP_MATCH: &str = app_config::effect_guids::PICKUP_MATCH;
+pub const GUID_EQ_PITCH_TRACKING: &str = app_config::effect_guids::EQ_PITCH_TRACKING;
+pub const GUID_TRANSPOSE_STFT: &str = app_config::effect_guids::TRANSPOSE_STFT;
+pub const GUID_TRANSPOSE_HYBRID: &str = app_config::effect_guids::TRANSPOSE_HYBRID;
+pub const GUID_DYNAMICS_GATE: &str = app_config::effect_guids::DYNAMICS_GATE;
+pub const GUID_MULTIBAND_GATE: &str = app_config::effect_guids::MULTIBAND_GATE;
+pub const GUID_MULTIBAND_COMP: &str = app_config::effect_guids::MULTIBAND_COMPRESSOR;
+pub const GUID_MULTIBAND_DIST: &str = app_config::effect_guids::MULTIBAND_DISTORTION;
+pub const GUID_INPUT_ANALYZER: &str = app_config::effect_guids::INPUT_ANALYZER;
+pub const GUID_SPATIAL_3D: &str = app_config::effect_guids::SPATIAL3_D;
+pub const GUID_PITCH_SHIFT: &str = app_config::effect_guids::PITCH_SHIFT;
+pub const GUID_HARMONIZER: &str = app_config::effect_guids::HARMONIZER;
+pub const GUID_PLUGIN_HOST: &str = app_config::effect_guids::PLUGIN_HOST;
+pub const GUID_WASM_HOST: &str = app_config::effect_guids::WASM_HOST;
 
 // ── Host Environment & Standalone Audio Device State ───────────────────────────
 #[derive(Clone, Debug, Default)]
@@ -28,6 +30,8 @@ pub struct EnvironmentState {
     pub native_editor: bool,
     pub native_editor_only: bool,
     pub rune_native_editor: bool,
+    /// The languages to offer in Settings, as (code, name).
+    pub languages: Vec<(String, String)>,
     pub version: String,
     pub os: String,
     pub cpu: String,
@@ -188,10 +192,10 @@ impl IntonationQuality {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Excellent => "Excellent",
-            Self::Good => "Good",
-            Self::Fair => "Fair",
-            Self::Poor => "Poor",
+            Self::Excellent => tr("common.excellent"),
+            Self::Good => tr("common.good"),
+            Self::Fair => tr("common.fair"),
+            Self::Poor => tr("common.poor"),
         }
     }
 }
@@ -244,10 +248,15 @@ pub fn format_intonation_cents(cents: f64) -> String {
     format!("{sign}{:.1}¢", rounded.abs())
 }
 
-const SADDLE_SHARP: &str = "Move this string's saddle further from the fretboard (lengthens the string).";
-const SADDLE_FLAT: &str = "Move this string's saddle closer to the fretboard (shortens the string).";
-const NUT_HIGH: &str =
-    "The nut slot may be cut too high: fretting near the nut stretches the string sharp. Fret lightly to rule out finger pressure.";
+fn saddle_sharp() -> &'static str {
+    tr("tuner.moveThisStringsSaddleFurther")
+}
+fn saddle_flat() -> &'static str {
+    tr("tuner.moveThisStringsSaddleCloser")
+}
+fn nut_high() -> &'static str {
+    tr("tuner.theNutSlotMayBe")
+}
 
 pub fn intonation_advice(fret: i32, cents: f64) -> &'static str {
     let q = IntonationQuality::from_cents(cents);
@@ -256,23 +265,23 @@ pub fn intonation_advice(fret: i32, cents: f64) -> &'static str {
     }
     let sharp = cents > 0.0;
     if fret == 0 {
-        return "The open string has drifted: retune it and set it again.";
+        return tr("tuner.theOpenStringHasDrifted");
     }
     if fret <= INTONATION_NUT_FRETS {
         return if sharp {
-            NUT_HIGH
+            nut_high()
         } else {
-            "Flat this close to the nut: check the open string is still in tune."
+            tr("tuner.flatThisCloseToThe")
         };
     }
     if fret < INTONATION_SADDLE_FRETS {
         return if sharp {
-            "Sharp: fret lightly, then check the 12th fret to see whether the saddle needs moving."
+            tr("tuner.sharpFretLightlyThenCheck")
         } else {
-            "Flat: check the 12th fret to see whether the saddle needs moving."
+            tr("tuner.flatCheckThe12thFret")
         };
     }
-    if sharp { SADDLE_SHARP } else { SADDLE_FLAT }
+    if sharp { saddle_sharp() } else { saddle_flat() }
 }
 
 pub fn string_advice(frets: &[IntonationFret]) -> Vec<String> {
@@ -284,13 +293,9 @@ pub fn string_advice(frets: &[IntonationFret]) -> Vec<String> {
     if let Some(s) = saddle {
         let q = IntonationQuality::from_cents(s.cents);
         if !matches!(q, IntonationQuality::Excellent | IntonationQuality::Good) {
-            out.push(if s.cents > 0.0 { SADDLE_SHARP } else { SADDLE_FLAT }.to_string());
+            out.push(if s.cents > 0.0 { saddle_sharp() } else { saddle_flat() }.to_string());
         } else {
-            out.push(format!(
-                "Saddle is right: fret {} is within {}¢.",
-                s.fret,
-                s.cents.abs().ceil() as i32
-            ));
+            out.push(tr_args("tuner.saddleIsRightFretIs", &[("fret", &s.fret), ("cents", &(s.cents.abs().ceil() as i32))]));
         }
     }
     let low: Vec<&IntonationFret> = frets
@@ -301,7 +306,7 @@ pub fn string_advice(frets: &[IntonationFret]) -> Vec<String> {
         let low_cents = low.iter().map(|f| f.cents).sum::<f64>() / low.len() as f64;
         let high_cents = saddle.map(|s| s.cents).unwrap_or(0.0);
         if low_cents > 5.0 && (low_cents - high_cents) > 4.0 {
-            out.push(NUT_HIGH.to_string());
+            out.push(nut_high().to_string());
         }
     }
     out
@@ -600,10 +605,10 @@ impl Default for MetronomeState {
             pan: 0.0,
             click_type: "kit1".to_string(),
             click_types: vec![
-                ("kit1".into(), "Woodblock".into()),
-                ("kit2".into(), "Click".into()),
-                ("kit3".into(), "Synth Beep".into()),
-                ("kit4".into(), "Drum Kit".into()),
+                ("kit1".into(), tr("app.woodblock").into()),
+                ("kit2".into(), tr("common.click").into()),
+                ("kit3".into(), tr("app.synthBeep").into()),
+                ("kit4".into(), tr("common.drumKit").into()),
             ],
             time_sig_num: 4,
             time_sig_den: 4,
@@ -756,7 +761,7 @@ impl Default for LooperState {
             max_seconds: 120.0,
             align_offset_ms: 0.0,
             project_id: String::new(),
-            project_title: "Untitled Loop".to_string(),
+            project_title: tr("common.untitledLoop").to_string(),
             dirty: false,
             recoverable: false,
             notice: String::new(),
@@ -1183,39 +1188,39 @@ impl Default for ScaleGuideState {
             .map(String::from)
             .collect(),
             scales: vec![
-                ("minor_pentatonic".into(), "Minor Pentatonic".into()),
-                ("major_pentatonic".into(), "Major Pentatonic".into()),
-                ("natural_minor".into(), "Natural Minor (Aeolian)".into()),
-                ("major".into(), "Major (Ionian)".into()),
-                ("blues".into(), "Blues".into()),
-                ("dorian".into(), "Dorian".into()),
-                ("phrygian".into(), "Phrygian".into()),
-                ("lydian".into(), "Lydian".into()),
-                ("mixolydian".into(), "Mixolydian".into()),
-                ("harmonic_minor".into(), "Harmonic Minor".into()),
+                ("minor_pentatonic".into(), tr("app.minorPentatonic").into()),
+                ("major_pentatonic".into(), tr("app.majorPentatonic").into()),
+                ("natural_minor".into(), tr("app.naturalMinorAeolian").into()),
+                ("major".into(), tr("app.majorIonian").into()),
+                ("blues".into(), tr("common.blues").into()),
+                ("dorian".into(), tr("app.dorian").into()),
+                ("phrygian".into(), tr("app.phrygian").into()),
+                ("lydian".into(), tr("app.lydian").into()),
+                ("mixolydian".into(), tr("app.mixolydian").into()),
+                ("harmonic_minor".into(), tr("app.harmonicMinor").into()),
             ],
             chords: vec![
-                ("major".into(), "Major".into()),
-                ("minor".into(), "Minor".into()),
-                ("7".into(), "Dominant 7".into()),
-                ("maj7".into(), "Major 7".into()),
-                ("m7".into(), "Minor 7".into()),
-                ("5".into(), "Power (5)".into()),
+                ("major".into(), tr("app.major").into()),
+                ("minor".into(), tr("app.minor").into()),
+                ("7".into(), tr("app.dominant7").into()),
+                ("maj7".into(), tr("app.major7").into()),
+                ("m7".into(), tr("app.minor7").into()),
+                ("5".into(), tr("app.power5").into()),
             ],
             progressions: vec![
-                ("".into(), "None".into()),
+                ("".into(), tr("common.none").into()),
                 ("i-VI-III-VII".into(), "i - VI - III - VII".into()),
-                ("I-V-vi-IV".into(), "I - V - vi - IV".into()),
-                ("12bar-blues".into(), "12-Bar Blues".into()),
+                ("I-V-vi-IV".into(), tr("app.iVViIv").into()),
+                ("12bar-blues".into(), tr("app.12BarBlues").into()),
                 ("ii-V-I".into(), "ii - V - I".into()),
             ],
             user_progressions: Vec::new(),
             tunings: vec![
-                ("standard".into(), "E Standard".into()),
-                ("drop_d".into(), "Drop D".into()),
-                ("eb_standard".into(), "Eb Standard".into()),
-                ("d_standard".into(), "D Standard".into()),
-                ("drop_c".into(), "Drop C".into()),
+                ("standard".into(), tr("app.eStandard").into()),
+                ("drop_d".into(), tr("app.dropD").into()),
+                ("eb_standard".into(), tr("app.ebStandard").into()),
+                ("d_standard".into(), tr("app.dStandard").into()),
+                ("drop_c".into(), tr("app.dropC").into()),
             ],
             string_labels: vec!["E", "A", "D", "G", "B", "e"]
                 .into_iter()
@@ -1391,14 +1396,50 @@ impl Default for InputLevellingState {
     }
 }
 
+/// A mode as the engine lists it (`core/src/controller/InputModePresentation.h`).
+#[derive(Clone, Debug, Default)]
+pub struct InputModeOption {
+    pub mode: String,
+    pub icon: String,
+    pub name: String,
+    pub description: String,
+    /// Why it cannot be had with this input and output; empty when it can.
+    pub unavailable: String,
+}
+
+/// The input mode control as `inputModeChanged` describes it, in the engine's words.
 #[derive(Clone, Debug)]
 pub struct InputModeState {
     pub mode: String, // "mono1"|"mono2"|"monoSum"|"stereo"|"dualMono"
     pub effective_mode: String,
     pub host_controlled: bool,
     pub input_channels: i32,
-    pub output_channels: i32,
     pub dual_mono_shared: i32,
+    pub options: Vec<InputModeOption>,
+    /// The listed mode that is ticked: in a DAW anything but dual mono is "as the track is".
+    pub shown_mode: String,
+    /// What runs, when that is not what the ticked mode would run; else empty.
+    pub fallback: String,
+    pub note: String,
+}
+
+impl InputModeState {
+    pub fn shown(&self) -> Option<&InputModeOption> {
+        self.options.iter().find(|o| o.mode == self.shown_mode)
+    }
+
+    /// In dual mono, the hosted plugins that still hear both inputs.
+    pub fn shares_plugins(&self) -> bool {
+        self.effective_mode == "dualMono" && self.dual_mono_shared > 0
+    }
+
+    /// Ticks a mode at once; the engine's answer brings the rest.
+    pub fn choose(&mut self, mode: &str) {
+        self.mode = mode.to_string();
+        if self.options.iter().any(|o| o.mode == mode) {
+            self.shown_mode = mode.to_string();
+        }
+    }
 }
 
 impl Default for InputModeState {
@@ -1408,8 +1449,11 @@ impl Default for InputModeState {
             effective_mode: "mono".to_string(),
             host_controlled: false,
             input_channels: 2,
-            output_channels: 2,
             dual_mono_shared: 0,
+            options: Vec::new(),
+            shown_mode: "mono1".to_string(),
+            fallback: String::new(),
+            note: String::new(),
         }
     }
 }
@@ -1515,7 +1559,7 @@ pub struct LoudnessReading {
 impl LoudnessReading {
     pub fn fmt_lufs(v: Option<f64>) -> String {
         match v {
-            Some(x) if x.is_finite() && x > -119.5 => format!("{x:.1} LUFS"),
+            Some(x) if x.is_finite() && x > -119.5 => tr_args("common.lufs", &[("value", &format!("{:.1}", x))]),
             _ => "—".to_string(),
         }
     }
@@ -2310,36 +2354,13 @@ impl ExtendedState {
             .to_string()
     }
 
-    /// Evaluates any of the 21 WebView feature flags (`core/ui/ts/featureFlags.ts`),
-    /// respecting Core defaults (`true`), Power defaults (`false`), and `legacyAdvanced` fallback.
+    /// Whether a feature (core/ui/data/features.json) is on: its setting, else the older Advanced
+    /// Options switch for the features that followed it, else its default.
     pub fn feature_enabled(&self, id: &str) -> bool {
-        let (key, default_on, legacy_advanced) = match id {
-            // 11 Core features (default true)
-            "factoryPresetPacks" => ("features.factoryPresetPacks.enabled", true, false),
-            "tone3000" => ("features.tone3000.enabled", true, false),
-            "resourceLibrary" => ("features.resourceLibrary.enabled", true, false),
-            "blendTools" => ("features.blendTools.enabled", true, false),
-            "riffLibrary" => ("features.riffLibrary.enabled", true, false),
-            "toneSharing" => ("features.toneSharing.enabled", true, false),
-            "jam" => ("features.jam.enabled", true, false),
-            "practiceTool" => ("features.practiceTool.enabled", true, false),
-            "practiceStems" => ("features.practiceStems.enabled", true, false),
-            "multiRig" => ("features.multiRig.enabled", true, false),
-            "looper" => ("features.looper.enabled", true, false),
-            // 10 Power features (default false; most fall back to ui.advancedOptionsEnabled)
-            "toneBuilder" => ("features.toneBuilder.enabled", false, false),
-            "experimentalEffects" => ("features.experimentalEffects.enabled", false, true),
-            "pickupMatch" => ("features.pickupMatch.enabled", false, false),
-            "customEffects" => ("features.customEffects.enabled", false, true),
-            "compositeEffects" => ("features.compositeEffects.enabled", false, true),
-            "effectLayouts" => ("features.effectLayouts.enabled", false, true),
-            "resourceCleanup" => ("features.resourceCleanup.enabled", false, true),
-            "factoryPresetArchives" => ("features.factoryPresetArchives.enabled", false, true),
-            "debugStateCapture" => ("features.debugStateCapture.enabled", false, true),
-            "effectsPerformancePads" => ("features.effectsPerformancePads.enabled", false, true),
-            _ => return true,
+        let Some(feature) = app_config::FEATURES.iter().find(|f| f.id == id) else {
+            return true;
         };
-        if let Some(v) = self.app_settings.get(key) {
+        if let Some(v) = self.app_settings.get(feature.key) {
             if let Some(b) = v.as_bool() {
                 return b;
             }
@@ -2347,12 +2368,12 @@ impl ExtendedState {
                 return s == "true";
             }
         }
-        if legacy_advanced {
-            if let Some(adv) = self.app_settings.get("ui.advancedOptionsEnabled").and_then(|v| v.as_bool()) {
+        if feature.legacy_advanced {
+            if let Some(adv) = self.app_settings.get(app_config::UI_ADVANCED_OPTIONS_ENABLED).and_then(|v| v.as_bool()) {
                 return adv;
             }
         }
-        default_on
+        feature.core
     }
 
     pub fn are_advanced_library_features_enabled(&self) -> bool {
@@ -2373,27 +2394,27 @@ impl ExtendedState {
 pub fn audio_device_alert(ad: &AudioDeviceState, error: &str) -> Option<(String, Option<(&'static str, &'static str)>)> {
     if ad.input_permission == "denied" {
         return Some((
-            "Microphone access is off, so the amp can't hear your instrument.".into(),
-            Some(("Allow Access", "requestInputPermission")),
+            tr("settings.microphoneAccessIsOffSo").into(),
+            Some((tr("common.allowAccess"), "requestInputPermission")),
         ));
     }
     if !error.is_empty() {
-        return Some((error.to_string(), Some(("Reset Device", "resetDevice"))));
+        return Some((error.to_string(), Some((tr("common.resetDevice"), "resetDevice"))));
     }
     if ad.input_device.is_empty() && ad.output_device.is_empty() {
-        return Some(("No audio device is selected.".into(), None));
+        return Some((tr("settings.noAudioDeviceIsSelected").into(), None));
     }
     if !ad.device_open {
         return Some((
-            "The audio device couldn't be opened. Plug it back in and retry, or choose another device.".into(),
-            Some(("Retry", "resetDevice")),
+            tr("settings.theAudioDeviceCouldntBe").into(),
+            Some((tr("common.retry"), "resetDevice")),
         ));
     }
     if ad.output_device.is_empty() || !ad.output_channels.iter().any(|c| c.active) {
-        return Some(("No output is selected, so nothing will be heard.".into(), None));
+        return Some((tr("settings.noOutputIsSelectedSo").into(), None));
     }
     if ad.input_device.is_empty() || !ad.input_channels.iter().any(|c| c.active) {
-        return Some(("No input is selected, so the amp hears nothing.".into(), None));
+        return Some((tr("settings.noInputIsSelectedSo").into(), None));
     }
     None
 }
@@ -2469,16 +2490,7 @@ pub fn normalise_licence_id(raw: &str) -> String {
 }
 
 fn creative_commons_url(licence: &str) -> Option<&'static str> {
-    Some(match licence {
-        "cc0" => "https://creativecommons.org/publicdomain/zero/1.0/",
-        "cc-by" => "https://creativecommons.org/licenses/by/4.0/",
-        "cc-by-sa" => "https://creativecommons.org/licenses/by-sa/4.0/",
-        "cc-by-nd" => "https://creativecommons.org/licenses/by-nd/4.0/",
-        "cc-by-nc" => "https://creativecommons.org/licenses/by-nc/4.0/",
-        "cc-by-nc-sa" => "https://creativecommons.org/licenses/by-nc-sa/4.0/",
-        "cc-by-nc-nd" => "https://creativecommons.org/licenses/by-nc-nd/4.0/",
-        _ => return None,
-    })
+    app_config::CREATIVE_COMMONS.iter().find(|(id, _)| *id == licence).map(|(_, url)| *url)
 }
 
 /// The `importRemoteResource` request for one TONE3000 model, shaped as the web UI's import
@@ -2500,7 +2512,7 @@ pub fn tone3000_import_request(tone: &Tone3000Tone, model: &Tone3000Model, resou
         sanitize_resource_file_name(if gear.is_empty() { "other" } else { gear }, "resource"),
         sanitize_resource_file_name(&tone.title, "tone"),
     );
-    let source_url = format!("https://www.tone3000.com/tones/{}", tone.id);
+    let source_url = format!("{}{}", app_config::LINK_TONE3000_TONES, tone.id);
     let licence = normalise_licence_id(&tone.license);
     let capture_scope = match gear {
         "amp" => "amp",

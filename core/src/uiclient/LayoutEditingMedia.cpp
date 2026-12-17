@@ -6,6 +6,8 @@
  * layoutImageCredits).
  */
 
+#include "config/AppConfig.generated.h"
+#include "i18n/Strings.h"
 #include "uiclient/LayoutEditing.h"
 #include "uiclient/LayoutEditingDetail.h"
 
@@ -113,9 +115,9 @@ void VisitImageRefs(json& layout,
             return;
         }
 
-        visitField(obj, "imageId", prefix + " face");
-        visitField(obj, "baseImageId", prefix + " base");
-        visitField(obj, "glareImageId", prefix + " glare");
+        visitField(obj, "imageId", Tr("layouts.face", {{"prefix", prefix}}));
+        visitField(obj, "baseImageId", Tr("layouts.base", {{"prefix", prefix}}));
+        visitField(obj, "glareImageId", Tr("layouts.glare", {{"prefix", prefix}}));
     };
 
     if (auto it = layout.find("backgrounds"); it != layout.end() && it->is_array())
@@ -127,24 +129,24 @@ void VisitImageRefs(json& layout,
             if (bg.is_object() && StringOr(bg, "type") == "image")
             {
                 const int layer = static_cast<int>(NumberOr(bg, "layerIndex", static_cast<double>(i)));
-                visitField(bg, "value", "Background " + std::to_string(layer + 1));
+                visitField(bg, "value", Tr("layouts.background2", {{"layerIndex", layer + 1}}));
             }
         }
     }
 
     if (auto it = layout.find("knobImage"); it != layout.end() && it->is_object())
     {
-        visitKnobObj(*it, "Layout knob");
+        visitKnobObj(*it, Tr("layouts.layoutKnob2"));
     }
 
     if (auto it = layout.find("switchImage"); it != layout.end() && it->is_object())
     {
-        visitField(*it, "offImageId", "Layout switch off");
-        visitField(*it, "onImageId", "Layout switch on");
+        visitField(*it, "offImageId", Tr("layouts.layoutSwitchOff"));
+        visitField(*it, "onImageId", Tr("layouts.layoutSwitchOn"));
 
         if (auto sit = it->find("strip"); sit != it->end() && sit->is_object())
         {
-            visitField(*sit, "imageId", "Layout switch strip");
+            visitField(*sit, "imageId", Tr("layouts.layoutSwitchStrip"));
         }
     }
 
@@ -166,7 +168,7 @@ void VisitImageRefs(json& layout,
 
             const std::string label = HasText(control, "labelOverride") ? StringOr(control, "labelOverride")
                                                                         : StringOr(control, "paramKey", "Control");
-            visitField(*sit, "knobImageId", label + " knob");
+            visitField(*sit, "knobImageId", Tr("layouts.knob", {{"label", label}}));
 
             if (auto kit = sit->find("knobImage"); kit != sit->end() && kit->is_object())
             {
@@ -175,23 +177,23 @@ void VisitImageRefs(json& layout,
 
             if (auto tit = sit->find("toggleImage"); tit != sit->end() && tit->is_object())
             {
-                visitField(*tit, "offImageId", label + " off");
-                visitField(*tit, "onImageId", label + " on");
+                visitField(*tit, "offImageId", Tr("layouts.off2", {{"label", label}}));
+                visitField(*tit, "onImageId", Tr("common.on3", {{"label", label}}));
 
                 if (auto stripIt = tit->find("strip"); stripIt != tit->end() && stripIt->is_object())
                 {
-                    visitField(*stripIt, "imageId", label + " strip");
+                    visitField(*stripIt, "imageId", Tr("layouts.strip", {{"label", label}}));
                 }
             }
 
             if (auto slit = sit->find("sliderImage"); slit != sit->end() && slit->is_object())
             {
-                visitField(*slit, "trackImageId", label + " track");
-                visitField(*slit, "thumbImageId", label + " thumb");
+                visitField(*slit, "trackImageId", Tr("layouts.track2", {{"label", label}}));
+                visitField(*slit, "thumbImageId", Tr("layouts.thumb2", {{"label", label}}));
 
                 if (auto stripIt = slit->find("strip"); stripIt != slit->end() && stripIt->is_object())
                 {
-                    visitField(*stripIt, "imageId", label + " strip");
+                    visitField(*stripIt, "imageId", Tr("layouts.strip", {{"label", label}}));
                 }
             }
         }
@@ -210,7 +212,7 @@ void VisitImageRefs(json& layout,
 
             if (auto sit = overlay.find("style"); sit != overlay.end() && sit->is_object())
             {
-                visitField(*sit, "imageId", "Rectangle " + std::to_string(i + 1));
+                visitField(*sit, "imageId", Tr("layouts.rectangle", {{"index", i + 1}}));
             }
         }
     }
@@ -546,25 +548,9 @@ void SetSliderStripFrames(json& style, int frames, const std::map<std::string, L
 
 // ── Licences, credits, categories & layout assets ───────────────────────────────────────
 
-const std::vector<ImageLicenseOption>& ImageLicenses()
-{
-    static const std::vector<ImageLicenseOption> kLicenses = {
-        {"CC0-1.0", "CC0 1.0 (Public Domain)"},
-        {"CC-BY-4.0", "CC BY 4.0"},
-        {"CC-BY-SA-4.0", "CC BY-SA 4.0"},
-        {"CC-BY-ND-4.0", "CC BY-ND 4.0"},
-        {"CC-BY-NC-4.0", "CC BY-NC 4.0"},
-        {"CC-BY-NC-SA-4.0", "CC BY-NC-SA 4.0"},
-        {"CC-BY-NC-ND-4.0", "CC BY-NC-ND 4.0"},
-        {"own", "Own work"},
-        {"other", "Other"},
-    };
-    return kLicenses;
-}
-
 bool IsValidImageLicense(const std::string& id)
 {
-    for (const auto& opt : ImageLicenses())
+    for (const auto& opt : licences::kImageLicences)
     {
         if (id == opt.id)
         {
@@ -788,7 +774,7 @@ std::vector<LayoutAssetEntry> CollectLayoutAssets(const json& layout,
 
         if (imgIt == images.end())
         {
-            entry.warnings.push_back("Not in the image library, so nothing is drawn for it.");
+            entry.warnings.push_back(Tr("layouts.notInTheImageLibrary"));
             continue;
         }
 
@@ -797,7 +783,8 @@ std::vector<LayoutAssetEntry> CollectLayoutAssets(const json& layout,
 
         if (entry.decodedBytes > kLargeDecodeBytes)
         {
-            std::string warn = "Decodes to " + FormatByteSize(entry.decodedBytes) + " at full size";
+            std::string warn =
+                Tr("layouts.decodesToAtFullSize2", {{"decodedBytes", FormatByteSize(entry.decodedBytes)}});
 
             if (longest > kRenditionMinSourceEdge)
             {
@@ -810,8 +797,7 @@ std::vector<LayoutAssetEntry> CollectLayoutAssets(const json& layout,
 
         if (filmstrips.count(entry.imageId) > 0 && img.height > kMaxTextureEdge)
         {
-            entry.warnings.push_back(
-                "Taller than 16,384 px, which many GPUs cannot draw in one piece: lay the frames out in columns.");
+            entry.warnings.push_back(Tr("layouts.tallerThan16384Px"));
         }
     }
 
@@ -868,7 +854,7 @@ PreparedImport PrepareImportedLayout(const json& rawImported, const std::string&
 
     if (StringOr(out.layout, "name").empty())
     {
-        out.layout["name"] = fallbackName.empty() ? "Imported Layout" : fallbackName;
+        out.layout["name"] = fallbackName.empty() ? Tr("common.importedLayout") : fallbackName;
     }
 
     if (!HasText(out.layout, "createdAt"))

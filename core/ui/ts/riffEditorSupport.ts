@@ -5,8 +5,10 @@
 import { getAppSetting, updateAppSetting } from "./appSettingsStore.js";
 import { SHARED_RENDER_SAMPLE_RATES } from "./generated/uiShared.js";
 import type { Preset, RiffEntry, RiffTake } from "./types.js";
+import { AppSetting } from "./generated/appConfig.js";
+import { tr, trText } from "./i18n.js";
 
-export const RIFF_USE_PRESET_SETTING_KEY = "riffLibrary.usePresetOnPlayback";
+export const RIFF_USE_PRESET_SETTING_KEY = AppSetting.riffLibraryUsePresetOnPlayback;
 export const MIN_TRIM_SPAN_RATIO = 0.001;
 export const TRIM_NUDGE_STEP_SEC = { fine: 0.01, coarse: 0.1 };
 export const REGION_SEND_DEBOUNCE_MS = 80;
@@ -100,7 +102,7 @@ export function computeBarsForDuration(durationSec: number, tempoBpm: number, ti
 
 export function populateRenderSampleRates(): void {
   byId<HTMLSelectElement>("riff-edit-export-rate")?.replaceChildren(
-    ...SHARED_RENDER_SAMPLE_RATES.map(({ value, label }) => new Option(label, String(value))),
+    ...SHARED_RENDER_SAMPLE_RATES.map(({ value, label }) => new Option(trText(label), String(value))),
   );
 }
 
@@ -134,7 +136,7 @@ export function populateRiffPresetSelect(
   select.innerHTML = "";
   const noneOpt = document.createElement("option");
   noneOpt.value = "";
-  noneOpt.textContent = "None (use active preset)";
+  noneOpt.textContent = tr("riffs.noneUseActivePreset");
   select.appendChild(noneOpt);
 
   const knownIds = new Set<string>();
@@ -144,7 +146,7 @@ export function populateRiffPresetSelect(
     const opt = document.createElement("option");
     opt.value = preset.id;
     const label = preset.name?.trim() || preset.id;
-    opt.textContent = preset.id === activePresetId ? `${label} (Active)` : label;
+    opt.textContent = preset.id === activePresetId ? tr("riffs.active", { label }) : label;
     select.appendChild(opt);
   }
 
@@ -152,8 +154,8 @@ export function populateRiffPresetSelect(
     const missingOpt = document.createElement("option");
     missingOpt.value = targetId;
     missingOpt.textContent = fallbackPresetName?.trim()
-      ? `${fallbackPresetName.trim()} (saved)`
-      : `${targetId} (saved)`;
+      ? tr("riffs.saved", { fallbackPresetName: fallbackPresetName.trim() })
+      : tr("riffs.saved", { fallbackPresetName: targetId });
     select.appendChild(missingOpt);
   }
 

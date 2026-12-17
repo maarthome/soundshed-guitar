@@ -5,8 +5,9 @@
  * and a flyout listing the modes with their routing icons. In the standalone app the
  * player picks it and it is stored in app settings; in a DAW the track's bus decides between mono
  * and stereo, and only dual mono, a per-instance choice for a stereo track, is left to pick. The
- * engine reports what its input and output can carry (inputModeChanged); a mode they cannot
- * deliver stays listed, greyed, with what it needs.
+ * engine says which modes to list, what each is called and what stands in its way
+ * (inputModeChanged, from core/src/controller/InputModePresentation.h, which Nano Q uses too);
+ * a mode that cannot be had stays listed, greyed, with what it needs.
  */
 import { appendLog } from "./logging.js";
 import { postMessage } from "./bridge.js";
@@ -20,48 +21,44 @@ import {
   type OtherInputSignalDetectedPayload,
 } from "./inputModeHint.js";
 import { getUiZoom } from "./pointerDrag.js";
+import { uiIcon } from "./uiIcon.js";
+import { AppSetting } from "./generated/appConfig.js";
+import { tr } from "./i18n.js";
 
 type InputModeName = "mono1" | "mono2" | "monoSum" | "stereo" | "dualMono";
-type EffectiveMode = "mono" | "stereo" | "dualMono";
 
-interface InputCapabilities {
-  hostControlled: boolean;
-  inputChannels: number;
-  outputChannels: number;
-  effectiveMode: EffectiveMode;
-  /** In dual mono, effects that still hear both sides: hosted plugins. */
-  dualMonoShared: number;
-}
-
-/**
- * How a mode is shown: the trigger has its name, and the flyout a row of icon, name and
- * description. One name for both, so what was picked reads the same once chosen.
- */
-interface ModePresentation {
+/** A mode as the engine lists it. One name for the trigger and the list, so what was picked reads the same once chosen. */
+interface InputModeOption {
+  mode: InputModeName;
   icon: InputModeIconName;
   name: string;
   description: string;
+  /** Why it cannot be had with this input and output; absent when it can. */
+  unavailable?: string;
 }
 
 let currentInputMode: InputModeName = "mono1";
-let inputCapabilities: InputCapabilities = {
-  hostControlled: false,
-  inputChannels: 2,
-  outputChannels: 2,
-  effectiveMode: "mono",
-  dualMonoShared: 0,
-};
+let hostControlledInput = false;
+let modeOptions: InputModeOption[] = [];
+/** The listed mode that is ticked: in a DAW anything but dual mono is "as the track is". */
+let shownMode: InputModeName = "mono1";
+/** What runs, when that is not what the ticked mode would run ("mono" for Stereo on a one-input device). */
+let fallbackName = "";
+/** In dual mono, the hosted plugins that still hear both inputs. */
+let sharedPluginCount = 0;
+/** The one thing worth saying about the input as it stands, or "". */
+let statusNote = "";
+let triggerTooltip = "";
 
 // Key names must match core/src/controller/internal/InputModeSettings.h.
-const INPUT_CHANNEL_SETTING = "inputChannel.mono";
-const MONO_MODE_SETTING = "inputChannel.monoMode";
-const DUAL_MONO_SETTING = "inputChannel.dualMono";
+const INPUT_CHANNEL_SETTING = AppSetting.inputChannelMono;
+const MONO_MODE_SETTING = AppSetting.inputChannelMonoMode;
+const DUAL_MONO_SETTING = AppSetting.inputChannelDualMono;
 
 const INPUT_MODE_NAMES: readonly InputModeName[] = ["mono1", "mono2", "monoSum", "stereo", "dualMono"];
 
 const CHECK_ICON =
-  '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" ' +
-  'fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  uiIcon("ui-check");
 
 const VIEWPORT_MARGIN = 8;
 const FLYOUT_GAP = 6;
@@ -120,104 +117,8 @@ function persistInputMode(mode: InputModeName): void {
   updateAppSetting(DUAL_MONO_SETTING, settings.dualMono);
 }
 
-// ── What can be had ──────────────────────────────────────────────────────────
-
-/** The modes worth listing: in a DAW the track stands in for the three mono modes and stereo. */
-function listedModes(): InputModeName[] {
-  return inputCapabilities.hostControlled ? ["stereo", "dualMono"] : [...INPUT_MODE_NAMES];
-}
-
-/** Why `mode` cannot be had with the input and output the engine reports, or null if it can. */
-function unavailableReason(mode: InputModeName): string | null {
-  const twoInputs = inputCapabilities.inputChannels >= 2;
-  const twoOutputs = inputCapabilities.outputChannels >= 2;
-
-  if (inputCapabilities.hostControlled) {
-    if (mode === "dualMono" && !(twoInputs && twoOutputs)) {
-      return twoInputs ? "Needs a stereo output" : "Needs a stereo track";
-    }
-    return null;
-  }
-
-  if (mode === "mono1") {
-    return null;
-  }
-
-  if (mode === "dualMono" && !(twoInputs && twoOutputs)) {
-    return twoInputs ? "Needs two outputs" : "Needs two inputs and two outputs";
-  }
-
-  return twoInputs ? null : "Needs a second input";
-}
-
-/** The mode the trigger shows: in a DAW anything but dual mono is "as the track is". */
-function displayedMode(): InputModeName {
-  return inputCapabilities.hostControlled && currentInputMode !== "dualMono" ? "stereo" : currentInputMode;
-}
-
-function presentMode(mode: InputModeName): ModePresentation {
-  switch (mode) {
-    case "mono1":
-      return { icon: "mono1", name: "Mono In 1", description: "Input 1 on both sides" };
-    case "mono2":
-      return { icon: "mono2", name: "Mono In 2", description: "Input 2 on both sides" };
-    case "monoSum":
-      return { icon: "monoSum", name: "Mono 1+2", description: "Inputs 1 and 2 summed" };
-    case "dualMono":
-      return { icon: "dualMono", name: "Dual mono", description: "A separate rig per input" };
-    case "stereo":
-      if (inputCapabilities.hostControlled) {
-        return inputCapabilities.inputChannels >= 2
-          ? { icon: "stereo", name: "Track", description: "Stereo, as the track is" }
-          : { icon: "mono", name: "Track", description: "Mono, as the track is" };
-      }
-      return { icon: "stereo", name: "Stereo", description: "Input 1 left, input 2 right" };
-  }
-}
-
-/** What `mode` runs as when nothing gets in its way. */
-function intendedEffectiveMode(mode: InputModeName): EffectiveMode {
-  if (mode === "dualMono") {
-    return "dualMono";
-  }
-  if (mode === "stereo") {
-    return inputCapabilities.hostControlled && inputCapabilities.inputChannels < 2 ? "mono" : "stereo";
-  }
-  return "mono";
-}
-
-function effectiveModeName(mode: EffectiveMode): string {
-  switch (mode) {
-    case "stereo": return "Stereo";
-    case "dualMono": return "Dual mono";
-    default: return "Mono";
-  }
-}
-
-function sharedPluginCount(): number {
-  return inputCapabilities.effectiveMode === "dualMono" ? inputCapabilities.dualMonoShared : 0;
-}
-
-/** The one thing worth saying about the input as it stands, or "" when the mode speaks for itself. */
-function statusNote(): string {
-  const shared = sharedPluginCount();
-  if (shared > 0) {
-    return `${shared} hosted plugin${shared === 1 ? "" : "s"} hear${shared === 1 ? "s" : ""} both inputs: a plugin cannot be doubled up for dual mono.`;
-  }
-
-  if (inputCapabilities.hostControlled) {
-    return "Your DAW track decides mono or stereo. Dual mono runs a stereo track as two separate rigs.";
-  }
-
-  if (inputCapabilities.inputChannels < 2) {
-    return "The audio device has one input, so the chain runs in mono.";
-  }
-
-  if (currentInputMode === "dualMono" && inputCapabilities.outputChannels < 2) {
-    return "Dual mono needs two outputs, so both inputs are summed to mono.";
-  }
-
-  return "";
+function optionFor(mode: InputModeName): InputModeOption | undefined {
+  return modeOptions.find((option) => option.mode === mode);
 }
 
 // ── Trigger ──────────────────────────────────────────────────────────────────
@@ -228,22 +129,18 @@ function renderTrigger(): void {
     return;
   }
 
-  const mode = displayedMode();
-  const presentation = presentMode(mode);
-  const fallback = intendedEffectiveMode(mode) !== inputCapabilities.effectiveMode;
-
+  const shown = optionFor(shownMode);
   const label = trigger.querySelector<HTMLElement>(".input-mode-trigger-label");
-  if (label) {
-    label.textContent = presentation.name;
+  if (label && shown) {
+    label.textContent = shown.name;
   }
 
-  trigger.classList.toggle("is-fallback", fallback);
-  trigger.classList.toggle("has-shared-plugins", sharedPluginCount() > 0);
-
-  const running = fallback ? ` Running in ${effectiveModeName(inputCapabilities.effectiveMode).toLowerCase()}.` : "";
-  const note = statusNote();
-  trigger.title = `Input: ${presentation.name}. ${presentation.description}.${running}${note ? ` ${note}` : ""}`;
-  trigger.setAttribute("aria-label", `Input mode: ${presentation.name}`);
+  trigger.classList.toggle("is-fallback", fallbackName !== "");
+  trigger.classList.toggle("has-shared-plugins", sharedPluginCount > 0);
+  if (shown) {
+    trigger.title = triggerTooltip;
+    trigger.setAttribute("aria-label", tr("audio.inputMode", { name: shown.name }));
+  }
 }
 
 // ── Flyout ───────────────────────────────────────────────────────────────────
@@ -253,10 +150,9 @@ function isFlyoutOpen(): boolean {
   return Boolean(flyout && !flyout.hidden);
 }
 
-function buildOption(mode: InputModeName, selected: InputModeName): HTMLButtonElement {
-  const presentation = presentMode(mode);
-  const reason = unavailableReason(mode);
-  const checked = mode === selected;
+function buildOption(presentation: InputModeOption): HTMLButtonElement {
+  const { mode, unavailable } = presentation;
+  const checked = mode === shownMode;
 
   const option = document.createElement("button");
   option.type = "button";
@@ -264,7 +160,7 @@ function buildOption(mode: InputModeName, selected: InputModeName): HTMLButtonEl
   option.dataset.mode = mode;
   option.setAttribute("role", "menuitemradio");
   option.setAttribute("aria-checked", String(checked));
-  option.disabled = reason !== null;
+  option.disabled = unavailable !== undefined;
   option.tabIndex = -1;
 
   const icon = document.createElement("span");
@@ -278,7 +174,7 @@ function buildOption(mode: InputModeName, selected: InputModeName): HTMLButtonEl
   name.textContent = presentation.name;
   const description = document.createElement("span");
   description.className = "input-mode-option-description";
-  description.textContent = reason ?? presentation.description;
+  description.textContent = unavailable ?? presentation.description;
   text.append(name, description);
 
   const check = document.createElement("span");
@@ -299,30 +195,26 @@ function renderFlyout(): void {
   header.className = "input-mode-flyout-header";
   const title = document.createElement("span");
   title.className = "input-mode-flyout-title";
-  title.textContent = "Input mode";
+  title.textContent = tr("common.inputMode");
   header.append(title);
 
   // Said only when it is not what the ticked mode would run: Stereo on a one-input device.
-  if (intendedEffectiveMode(displayedMode()) !== inputCapabilities.effectiveMode) {
+  if (fallbackName) {
     const running = document.createElement("span");
     running.className = "input-mode-flyout-running";
-    running.textContent = `Running ${effectiveModeName(inputCapabilities.effectiveMode).toLowerCase()}`;
+    running.textContent = tr("common.running", { effectiveMode: fallbackName });
     header.append(running);
   }
 
   const options = document.createElement("div");
   options.className = "input-mode-options";
-  const selected = displayedMode();
-  for (const mode of listedModes()) {
-    options.append(buildOption(mode, selected));
-  }
+  options.append(...modeOptions.map(buildOption));
 
   const parts: HTMLElement[] = [header, options];
-  const noteText = statusNote();
-  if (noteText) {
+  if (statusNote) {
     const note = document.createElement("p");
     note.className = "input-mode-note";
-    note.textContent = noteText;
+    note.textContent = statusNote;
     parts.push(note);
   }
 
@@ -460,7 +352,7 @@ function sendInputModeToPlugin(): void {
 }
 
 function chooseInputMode(mode: InputModeName): void {
-  if (unavailableReason(mode) !== null) {
+  if (optionFor(mode)?.unavailable !== undefined) {
     return;
   }
 
@@ -472,6 +364,8 @@ function chooseInputMode(mode: InputModeName): void {
   // In a DAW "stereo" is the track's own layout, which mono and stereo alike reach by not
   // asking for dual mono.
   currentInputMode = mode;
+  // Ticked at once; the engine's answer brings what it runs as and what there is to say of it.
+  shownMode = optionFor(mode) ? mode : shownMode;
 
   // In a DAW the choice belongs to this instance and is saved with the project, not in app
   // settings shared by every instance.
@@ -592,9 +486,12 @@ export interface InputModeChangedPayload {
   dualMono?: boolean;
   effectiveMode?: string;
   hostControlled?: boolean;
-  inputChannels?: number;
-  outputChannels?: number;
   dualMonoShared?: number;
+  options?: InputModeOption[];
+  shownMode?: string;
+  fallback?: string;
+  note?: string;
+  tooltip?: string;
 }
 
 export function handleInputModeChanged(payload: InputModeChangedPayload): void {
@@ -610,16 +507,13 @@ export function handleInputModeChanged(payload: InputModeChangedPayload): void {
   }
   hideOtherInputHint();
 
-  const effective = payload.effectiveMode === "stereo" || payload.effectiveMode === "dualMono"
-    ? payload.effectiveMode
-    : "mono";
-  inputCapabilities = {
-    hostControlled: payload.hostControlled ?? inputCapabilities.hostControlled,
-    inputChannels: typeof payload.inputChannels === "number" ? payload.inputChannels : inputCapabilities.inputChannels,
-    outputChannels: typeof payload.outputChannels === "number" ? payload.outputChannels : inputCapabilities.outputChannels,
-    effectiveMode: effective,
-    dualMonoShared: typeof payload.dualMonoShared === "number" ? payload.dualMonoShared : 0,
-  };
+  hostControlledInput = payload.hostControlled ?? hostControlledInput;
+  modeOptions = payload.options ?? modeOptions;
+  shownMode = isInputModeName(payload.shownMode) ? payload.shownMode : currentInputMode;
+  fallbackName = payload.fallback ?? "";
+  sharedPluginCount = payload.effectiveMode === "dualMono" ? payload.dualMonoShared ?? 0 : 0;
+  statusNote = payload.note ?? "";
+  triggerTooltip = payload.tooltip ?? "";
 
   renderInputModeControl();
 }
@@ -627,13 +521,13 @@ export function handleInputModeChanged(payload: InputModeChangedPayload): void {
 export type { OtherInputSignalDetectedPayload };
 
 export function handleOtherInputSignalDetected(payload: OtherInputSignalDetectedPayload): void {
-  if (inputCapabilities.hostControlled || !isStandaloneUi()) {
+  if (hostControlledInput || !isStandaloneUi()) {
     return;
   }
   showOtherInputHint(payload, {
     getCurrentMode: () => currentInputMode,
     isFlyoutOpen,
-    canSwitchTo: (mode) => unavailableReason(mode) === null,
+    canSwitchTo: (mode) => optionFor(mode)?.unavailable === undefined,
     onSwitch: (mode) => chooseInputMode(mode),
   });
 }

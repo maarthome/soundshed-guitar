@@ -21,11 +21,13 @@
 
 #include "PluginController.h"
 
+#include "config/AppConfig.generated.h"
 #include "controller/HostStateRelay.h"
 #include "controller/internal/ControllerUtils.h"
 #include "controller/internal/HostedPluginSupport.h"
 #include "dsp/EffectRegistry.h"
 #include "presets/PresetStorage.h"
+#include "i18n/Strings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -145,7 +147,7 @@ void PluginController::HandleNewPresetRequest(const nlohmann::json& payload)
 {
     if (payload.contains("configuration") && !payload["configuration"].is_string())
     {
-        ReportErrorToUI("Invalid preset configuration", "Expected \"empty\" or \"basic\"");
+        ReportErrorToUI(Tr("engine.invalidPresetConfiguration"), Tr("engine.expectedEmptyOrBasic"));
         return;
     }
 
@@ -153,7 +155,7 @@ void PluginController::HandleNewPresetRequest(const nlohmann::json& payload)
 
     if (configuration != "empty" && configuration != "basic")
     {
-        ReportErrorToUI("Unknown preset configuration", configuration);
+        ReportErrorToUI(Tr("engine.unknownPresetConfiguration"), configuration);
         return;
     }
 
@@ -374,7 +376,7 @@ void PluginController::HandleSetResourceFavoriteRequest(const nlohmann::json& pa
     }
 
     const bool favorite = payload.value("favorite", true);
-    auto favorites = mAppSettings.value("resources.favorites", nlohmann::json::array());
+    auto favorites = mAppSettings.value(settings::kResourcesFavorites, nlohmann::json::array());
 
     if (!favorites.is_array())
     {
@@ -397,12 +399,12 @@ void PluginController::HandleSetResourceFavoriteRequest(const nlohmann::json& pa
         favorites.erase(it);
     }
 
-    mAppSettings["resources.favorites"] = favorites;
+    mAppSettings[settings::kResourcesFavorites] = favorites;
     SaveAppSettings();
 
     nlohmann::json msg;
     msg["type"] = "appSettingChanged";
-    msg["key"] = "resources.favorites";
+    msg["key"] = settings::kResourcesFavorites;
     msg["value"] = favorites;
     SendMessageToUI(msg.dump());
 }

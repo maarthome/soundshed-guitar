@@ -10,6 +10,7 @@
 #   --skip-build       Skip CMake build step (only re-stage artifacts)
 #   --no-lv2           Skip building and staging the LV2 plugin bundle
 #   --standalone-only  Build and stage only the standalone app: no VST3, CLAP or LV2
+#   --no-rune          Leave out the Rune UI, the one part that needs Rust (https://rustup.rs)
 #   --no-zip           Skip creation of a .zip archive of the distribution
 #   --lv2, --zip       Accepted for older callers (CI, README); both are on by default
 #   --dist-dir <p>     Override the output staging directory (default: linux-dist-<arch>)
@@ -43,6 +44,7 @@ SKIP_TS=false
 SKIP_CONFIGURE=false
 SKIP_BUILD=false
 BUILD_LV2=true
+BUILD_RUNE=true
 BUILD_ZIP=true
 # Only the app itself. The plugin targets stay configured (so switching back and forth
 # does not reconfigure and rebuild everything); they are just not built or staged.
@@ -77,6 +79,7 @@ Usage: ./build_linux.sh [options]
     --no-lv2           Skip building and staging the LV2 plugin bundle
     --standalone-only  Build and stage only the standalone app: no VST3, CLAP or LV2
     --no-native-ui     Leave out Nano Q's native UI (and the packages only it needs)
+    --no-rune          Leave out the Rune UI, the one part that needs Rust (https://rustup.rs)
     --no-zip           Skip creation of a .zip archive of the distribution
     --dist-dir <p>     Override the output staging directory (default: linux-dist-<arch>)
     --build-dir <p>    Override the CMake build directory (default: juce/builds-linux-<arch>)
@@ -232,6 +235,7 @@ while [[ $# -gt 0 ]]; do
         --no-lv2)         BUILD_LV2=false ;;
         --standalone-only) STANDALONE_ONLY=true ;;
         --no-native-ui)   NATIVE_UI=false ;;
+        --no-rune)        BUILD_RUNE=false ;;
         --no-zip)         BUILD_ZIP=false ;;
         # The opt-in spellings from before LV2 and zip became the default; CI and the
         # README still pass them.
@@ -245,6 +249,13 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+
+# my_gui: the Rune UI needs Rust. Where it is not installed (as on a Raspberry Pi) the build goes
+# on without Rune instead of failing; the WebView UI is the one my_gui uses anyway.
+if [[ "$BUILD_RUNE" == true ]] && ! command -v cargo >/dev/null 2>&1; then
+    echo "ℹ Rust (cargo) not found: building without the Rune UI (install Rust from https://rustup.rs to include it)."
+    BUILD_RUNE=false
+fi
 
 HOST_ARCH="$(detect_host_arch)"
 
@@ -453,6 +464,8 @@ build_for_arch() {
     local vst3_dst="${dist_dir}/usr/lib/vst3"
     local clap_dst="${dist_dir}/usr/lib/clap"
     local lv2_dst="${dist_dir}/usr/lib/lv2"
+    local rune_dir="${build_dir}/rune-ui"
+    local rune_lib="libsoundshed_nano_rune_ui.so"
 
     echo "═══════════════════════════════════════════════════"
     echo "  Soundshed Guitar — Linux Distribution Build"
@@ -510,6 +523,8 @@ build_for_arch() {
             # Interface. Passed explicitly so a build tree that cached it flips with
             # --no-native-ui / --native-ui.
             -DSOUNDSHED_NANOQ_UI=$([[ "$NATIVE_UI" == true ]] && printf 'ON' || printf 'OFF')
+            # my_gui: the Rune UI is built only when Rust is there (see BUILD_RUNE above).
+            -DSOUNDSHED_RUNE_UI=$([[ "$BUILD_RUNE" == true ]] && printf 'ON' || printf 'OFF')
         )
 
         if [[ -n "$toolchain_file" ]]; then
@@ -561,6 +576,20 @@ build_for_arch() {
     fi
 
     if [[ "$SKIP_BUILD" == false ]]; then
+        # The optional Rust UI that the app and plugins load at run time (RuneUiEditor.cpp). It is
+        # shipped when it is found, so without it an earlier one must go.
+        echo ""
+        rm -rf "$rune_dir"
+        if [[ "$BUILD_RUNE" == true ]]; then
+            echo "▶ Building the Rune UI (${target_arch}; a first build takes several minutes)…"
+            if ! node "${SCRIPT_DIR}/tools/build-rune-ui.mjs" --platform "linux-${target_arch}" --out "$rune_dir"; then
+                echo "  ✗ Rune UI build failed. Pass --no-rune to build without it." >&2
+                exit 1
+            fi
+        else
+            echo "▶ Leaving out the Rune UI (--no-rune)"
+        fi
+
         echo ""
         echo "▶ Building Standalone (${target_arch})…"
         cmake --build "$build_dir" --target SoundshedGuitar_Standalone --parallel "$BUILD_JOBS"
@@ -622,6 +651,14 @@ build_for_arch() {
     cp -R "${standalone_src_dir}/." "$app_dst/"
     echo "  ✓ Standalone payload → ${app_dst#"$SCRIPT_DIR/"}"
     rename_staged_linux_executable "$app_dst" "$PRODUCT" "$LINUX_STANDALONE_EXECUTABLE_NAME"
+
+    # One copy beside the app, where the plugins look for it as well.
+    if [[ "$BUILD_RUNE" == true && -f "${rune_dir}/${rune_lib}" ]]; then
+        cp "${rune_dir}/${rune_lib}" "$app_dst/"
+        echo "  ✓ Rune UI → ${app_dst#"$SCRIPT_DIR/"} ($(du -sh "${app_dst}/${rune_lib}" | cut -f1))"
+    else
+        echo "  ⚠ The Rune UI was not built, so it is left out."
+    fi
 
     # Plugins left in the build folder by an earlier full build are older than this app:
     # a standalone-only run does not stage them.

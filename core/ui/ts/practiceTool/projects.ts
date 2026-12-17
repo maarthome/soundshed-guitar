@@ -20,10 +20,12 @@ import { uiState } from "../state.js";
 import type { AppSettingValue, PracticeToolLoopRegion, PracticeToolProject, PracticeToolProjectLink } from "../types.js";
 import { sanitizePracticeToolEq } from "./eq.js";
 import { parseTabBinding, parseYouTubeReference } from "./tab/tabState.js";
+import { AppSetting } from "../generated/appConfig.js";
+import { tr } from "../i18n.js";
 
-const LOOPS_SETTING_KEY = "practiceTool.loops";
-const PROJECTS_SETTING_KEY = "practiceTool.projects";
-const LAST_PROJECT_ID_SETTING_KEY = "practiceTool.lastProjectId";
+const LOOPS_SETTING_KEY = AppSetting.practiceToolLoops;
+const PROJECTS_SETTING_KEY = AppSetting.practiceToolProjects;
+const LAST_PROJECT_ID_SETTING_KEY = AppSetting.practiceToolLastProjectId;
 
 /** Nothing enforces this in the UI beyond refusing to add the next one — it
  * exists so a runaway caller can't grow the settings blob without bound. */
@@ -183,7 +185,7 @@ export function parsePracticeToolProject(value: unknown): PracticeToolProject | 
     filePath,
     fileTitle: typeof record.fileTitle === "string" && record.fileTitle
       ? record.fileTitle
-      : (filePath.split(/[\\/]/).pop() || youtube?.title || "YouTube video"),
+      : (filePath.split(/[\\/]/).pop() || youtube?.title || tr("common.youtubeVideo")),
     durationSec: Math.max(0, readNumber(record.durationSec, 0)),
     loops,
     activeLoopId,
@@ -263,7 +265,7 @@ export function capturePracticeToolProject(
     id: options.projectId ?? generateProjectId(),
     name: trimmedName,
     filePath: player.filePath,
-    fileTitle: player.title || player.filePath.split(/[\\/]/).pop() || tabView.youtube?.title || "YouTube video",
+    fileTitle: player.title || player.filePath.split(/[\\/]/).pop() || tabView.youtube?.title || tr("common.youtubeVideo"),
     durationSec: player.durationSec,
     loops: player.loops.map((loop) => ({ ...loop })),
     activeLoopId: player.activeLoopId,

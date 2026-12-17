@@ -7,16 +7,17 @@ import { bypassTargetLabel } from "./midiMapping.js";
 import type { AutomationTargetOption } from "./midiMapping.js";
 import { BUILTIN_EFFECTS, EffectTypeRegistry } from "./presetV2.js";
 import type { AutomationRegistryEntry } from "./types.js";
+import { tr } from "./i18n.js";
 
 /** Every address a custom slot can point at, grouped for the picker's optgroups. */
 export function buildTargetOptions(registry: AutomationRegistryEntry[]): AutomationTargetOption[] {
   const opts: AutomationTargetOption[] = [];
 
   for (const e of registry) {
-    let group = "Other";
-    if (e.address.startsWith("global.")) group = "Global";
-    else if (e.address.startsWith("setlist.")) group = "Setlist";
-    else if (e.address.startsWith("preset.")) group = "Presets";
+    let group = tr("common.other");
+    if (e.address.startsWith("global.")) group = tr("midi.global");
+    else if (e.address.startsWith("setlist.")) group = tr("common.setlist");
+    else if (e.address.startsWith("preset.")) group = tr("common.presets");
     opts.push({ address: e.address, label: e.label, group });
   }
 
@@ -29,7 +30,7 @@ export function buildTargetOptions(registry: AutomationRegistryEntry[]): Automat
       opts.push({
         address: `node.${routing.type}.${param.key}`,
         label: `${routing.displayName || routing.type}: ${param.name || param.key}`,
-        group: "Signal Chain",
+        group: tr("common.signalChain"),
       });
     }
   }
@@ -43,7 +44,7 @@ export function buildTargetOptions(registry: AutomationRegistryEntry[]): Automat
   });
 
   for (const eff of effects) {
-    const group = eff.category || "Effects";
+    const group = eff.category || tr("common.effects");
     const effLabel = eff.displayName || eff.type;
     // Both senses of on/off: "enabled" turns the effect on with 127, "bypassed" turns it off.
     opts.push({ address: `node.${eff.type}.enabled`, label: bypassTargetLabel(effLabel, "enabled"), group });
@@ -74,5 +75,5 @@ export function deriveLabel(address: string, registry: AutomationRegistryEntry[]
     const paramName = param?.name || nodeMatch[2];
     return `${effName}: ${paramName}`;
   }
-  return "Custom";
+  return tr("common.custom");
 }

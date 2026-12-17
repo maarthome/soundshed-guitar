@@ -1,4 +1,5 @@
 #include "controller/UiBackendService.h"
+#include "config/AppConfig.generated.h"
 
 #include "MessageHandlerRegistry.h"
 #include "automation/AutomationSlotTable.h"
@@ -6,6 +7,7 @@
 #include "controller/internal/ResourceTagSupport.h"
 #include "presets/PresetInspect.h"
 #include "presets/PresetStorage.h"
+#include "i18n/Strings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -21,10 +23,10 @@ namespace guitarfx
 {
 namespace
 {
-constexpr const char* kSavedFiltersSettingKey = "resources.savedFilters";
-constexpr const char* kPracticeProjectsSettingKey = "practiceTool.projects";
-constexpr const char* kPracticeLoopsSettingKey = "practiceTool.loops";
-constexpr const char* kScaleProgressionsSettingKey = "scaleGuide.progressions";
+constexpr const char* kSavedFiltersSettingKey = settings::kResourcesSavedFilters;
+constexpr const char* kPracticeProjectsSettingKey = settings::kPracticeToolProjects;
+constexpr const char* kPracticeLoopsSettingKey = settings::kPracticeToolLoops;
+constexpr const char* kScaleProgressionsSettingKey = settings::kScaleGuideProgressions;
 constexpr int kBackendMaxCustomSlots = 16;
 constexpr int kBackendMaxPresetSlots = 16;
 constexpr int kMaxPracticeProjects = 200;
@@ -217,7 +219,7 @@ void UiBackendService::HandleDuplicatePreset(const nlohmann::json& msg)
     {
         if (mCallbacks.reportError)
         {
-            mCallbacks.reportError("Duplicate preset failed", "Missing preset id");
+            mCallbacks.reportError(Tr("engine.duplicatePresetFailed"), Tr("presets.missingPresetId"));
         }
 
         return;
@@ -229,7 +231,8 @@ void UiBackendService::HandleDuplicatePreset(const nlohmann::json& msg)
     {
         if (mCallbacks.reportError)
         {
-            mCallbacks.reportError("Duplicate preset failed", "Preset not found: " + sourceId);
+            mCallbacks.reportError(Tr("engine.duplicatePresetFailed"),
+                                   Tr("engine.presetNotFound2", {{"value", sourceId}}));
         }
 
         return;
@@ -245,7 +248,7 @@ void UiBackendService::HandleDuplicatePreset(const nlohmann::json& msg)
     {
         if (mCallbacks.reportError)
         {
-            mCallbacks.reportError("Duplicate preset failed", "Could not save duplicated preset");
+            mCallbacks.reportError(Tr("engine.duplicatePresetFailed"), Tr("engine.couldNotSaveDuplicatedPreset"));
         }
 
         return;

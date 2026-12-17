@@ -37,6 +37,7 @@ import type {
   ResourceType,
 } from "./types.js";
 import type { VirtualList } from "./virtualList.js";
+import { tr, trHtml } from "../i18n.js";
 
 export interface PickerRenderContext {
   list: HTMLElement;
@@ -133,8 +134,8 @@ export function renderPickerLibraryList(ctx: PickerRenderContext): void {
 
   if (empty) {
     list.innerHTML = empty === "no-match"
-      ? `<div class="results-empty resource-browser-empty">Nothing matches. Clear the search or the filters above.</div>`
-      : `<div class="results-empty resource-browser-empty">Nothing in your library yet. Add a folder on the left, or click File… to add one file.</div>`;
+      ? `<div class="results-empty resource-browser-empty">${trHtml("library.nothingMatchesClearTheSearch")}</div>`
+      : `<div class="results-empty resource-browser-empty">${trHtml("library.nothingInYourLibraryYet")}</div>`;
     return;
   }
 
@@ -201,7 +202,7 @@ export function renderPickerFolderEntry(
   const lastVisited = Boolean(rowState.lastVisitedDirPath && normalizeFolderPath(entry.dir.path) === rowState.lastVisitedDirPath);
   return `<div class="resource-browser-folder-entry${lastVisited ? " is-last-visited" : ""}" data-kind="dir" data-path="${escapeHtml(entry.dir.path)}">`
     + `<div class="results-item resource-browser-item resource-browser-folder-dir-row"><div class="results-item-main resource-browser-item-info">`
-    + `<div class="results-item-title resource-browser-item-title">${renderIcon("folder", "resource-browser-icon")}<span>${escapeHtml(entry.dir.name)}</span></div>`
+    + `<div class="results-item-title resource-browser-item-title">${renderIcon("ui-folder", "resource-browser-icon")}<span>${escapeHtml(entry.dir.name)}</span></div>`
     + `</div></div></div>`;
 }
 
@@ -251,7 +252,7 @@ export function renderPickerAllList(
     }
   }
   if (merged.hasMore || (loading && entries.length > 0)) {
-    entries.push({ key: "foot", kind: "foot", text: "Loading more…" });
+    entries.push({ key: "foot", kind: "foot", text: tr("library.loadingMore") });
   }
 
   ctx.setListedFolderFiles(listedFiles);
@@ -276,8 +277,8 @@ export function renderPickerAllList(
     list.innerHTML = empty === "loading"
       ? renderEmpty("loading")
       : empty === "no-match"
-        ? `<div class="results-empty resource-browser-empty">Nothing matches. Clear the search or the filters above.</div>`
-        : `<div class="results-empty resource-browser-empty">Nothing in your library yet. Add a folder on the left, or click File… to add one file.</div>`;
+        ? `<div class="results-empty resource-browser-empty">${trHtml("library.nothingMatchesClearTheSearch")}</div>`
+        : `<div class="results-empty resource-browser-empty">${trHtml("library.nothingInYourLibraryYet")}</div>`;
     return;
   }
 

@@ -4,8 +4,10 @@ import { appendLog } from "./logging.js";
 import { showNotification } from "./notifications.js";
 import { refreshSettingsUpdateBanner } from "./settings/updateBanner.js";
 import { escapeHtml } from "./utils.js";
+import { AppSetting } from "./generated/appConfig.js";
+import { tr } from "./i18n.js";
 
-const UPDATE_CHECK_ENABLED_SETTING = "app.updateCheckEnabled";
+const UPDATE_CHECK_ENABLED_SETTING = AppSetting.appUpdateCheckEnabled;
 
 let hasCheckedForUpdates = false;
 
@@ -113,7 +115,7 @@ function showUpdateAvailable(data: UpdateCheckResult): void {
   refreshSettingsUpdateBanner();
   showHeaderUpdateButton(data.latest_version);
 
-  showNotification("Update Available", `Version ${data.latest_version} is available.`);
+  showNotification(tr("common.updateAvailable"), tr("settings.versionIsAvailable", { latestVersion: data.latest_version }));
 }
 
 /** Reveals the header's update button; it stays up for the rest of the session. */
@@ -125,7 +127,7 @@ function showHeaderUpdateButton(version: string): void {
   if (versionEl) {
     versionEl.textContent = version;
   }
-  const label = `Soundshed Guitar ${version} is available`;
+  const label = tr("settings.soundshedGuitarIsAvailable", { version });
   button.title = label;
   button.setAttribute("aria-label", label);
   button.hidden = false;
@@ -177,11 +179,11 @@ function openUpdateModal(): void {
   }
   const currentEl = document.getElementById("update-modal-current");
   if (currentEl) {
-    currentEl.textContent = uiState.environment?.version ?? "an older version";
+    currentEl.textContent = uiState.environment?.version ?? tr("app.anOlderVersion");
   }
   const notesEl = document.getElementById("update-modal-notes");
   if (notesEl) {
-    notesEl.innerHTML = renderMarkdown(update.releaseNotes || "No release notes provided.");
+    notesEl.innerHTML = renderMarkdown(update.releaseNotes || tr("settings.noReleaseNotesProvided"));
   }
   const download = document.getElementById("update-modal-download") as HTMLAnchorElement | null;
   if (download) {

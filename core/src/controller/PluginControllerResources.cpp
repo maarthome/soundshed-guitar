@@ -29,6 +29,7 @@
 #include "util/LongPath.h"
 #include "util/PathEncoding.h"
 #include "util/PathSanitizer.h"
+#include "i18n/Strings.h"
 
 #include <miniz.h>
 
@@ -97,27 +98,32 @@ std::string ResourceUseLabel(const std::string& kind)
 {
     if (kind == "effectPreset")
     {
-        return "effect preset";
+        return Tr("engine.useEffectPreset");
     }
 
     if (kind == "customEffect")
     {
-        return "custom effect";
+        return Tr("engine.useCustomEffect");
     }
 
     if (kind == "globalChain")
     {
-        return "global chain";
+        return Tr("engine.useGlobalChain");
     }
 
-    return kind;
+    if (kind == "blend")
+    {
+        return Tr("engine.useBlend");
+    }
+
+    return kind == "preset" ? Tr("toneSharing.presetLower") : kind;
 }
 
 /// What uses a resource, as a delete refusal and a usage answer both report it. presetName and
 /// blendName were the only fields before the other kinds were checked, and older UIs read them.
 void AddResourceUseFields(nlohmann::json& msg, const std::string& kind, const std::string& name)
 {
-    msg["detail"] = "Used by " + ResourceUseLabel(kind) + ": " + name;
+    msg["detail"] = Tr("engine.usedBy", {{"kind", ResourceUseLabel(kind)}, {"name", name}});
     msg["usageKind"] = kind;
     msg["usageName"] = name;
 
@@ -181,11 +187,11 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
     const nlohmann::json tagsPayload = payload.value("tags", nlohmann::json::array());
 
     const auto fail = [&](const std::string& detail) {
-        ReportErrorToUI("Import failed", detail);
+        ReportErrorToUI(Tr("common.importFailed"), detail);
         SendMessageToUI(nlohmann::json{
             {"type", "resourceImportFailed"},
             {"requestId", requestId},
-            {"message", "Import failed"},
+            {"message", Tr("common.importFailed")},
             {"detail",
              detail}}.dump());
     };
@@ -196,7 +202,7 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
     {
         if (!IsShareableResourceType(resourceType))
         {
-            fail("Only models and IRs can be imported from a remote URL");
+            fail(Tr("engine.onlyModelsAndIrsCan"));
             return;
         }
 
@@ -206,12 +212,12 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
             if (res.status < 200 || res.status >= 300 || res.bytes.empty())
             {
                 const std::string err =
-                    res.error.empty() ? ("Download failed (HTTP " + std::to_string(res.status) + ")") : res.error;
-                ReportErrorToUI("Import failed", err);
+                    res.error.empty() ? (Tr("engine.downloadFailedHttp", {{"status", res.status}})) : res.error;
+                ReportErrorToUI(Tr("common.importFailed"), err);
                 SendMessageToUI(nlohmann::json{
                     {"type", "resourceImportFailed"},
                     {"requestId", requestId},
-                    {"message", "Import failed"},
+                    {"message", Tr("common.importFailed")},
                     {"detail", err}}.dump());
                 return;
             }
@@ -243,7 +249,7 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
 
                 if (!mz_zip_reader_init_mem(&zip, res.bytes.data(), res.bytes.size(), 0))
                 {
-                    ReportErrorToUI("Import failed", "Downloaded archive could not be opened");
+                    ReportErrorToUI(Tr("common.importFailed"), Tr("engine.downloadedArchiveCouldNotBe"));
                     return;
                 }
 
@@ -305,8 +311,8 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
 
                 if (importedAny == 0)
                 {
-                    ReportErrorToUI("Import failed",
-                                    resourceType == "ir" ? "No IR found in archive" : "No NAM found in archive");
+                    ReportErrorToUI(Tr("common.importFailed"), resourceType == "ir" ? Tr("engine.noIrFoundInArchive")
+                                                                                    : Tr("engine.noNamFoundInArchive"));
                 }
 
                 return;
@@ -329,7 +335,7 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
 
     if (resourceType.empty() || resourceId.empty() || data.empty())
     {
-        fail("Missing resource metadata");
+        fail(Tr("engine.missingResourceMetadata"));
         return;
     }
 
@@ -337,7 +343,7 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
     // Effect module would be code installed from it, so only models and IRs are taken.
     if (!IsShareableResourceType(resourceType))
     {
-        fail("Only models and IRs can be imported from a shared file; \"" + resourceType + "\" was skipped");
+        fail(Tr("engine.onlyModelsAndIrsCanBeImported", {{"name", resourceType}}));
         return;
     }
 
@@ -345,7 +351,7 @@ void PluginController::HandleImportRemoteResourceRequest(const nlohmann::json& p
 
     if (bytes.empty())
     {
-        fail("Invalid base64 payload");
+        fail(Tr("engine.invalidBase64Payload"));
         return;
     }
 
@@ -506,7 +512,7 @@ std::optional<LibraryResource> PluginController::ImportResourceFile(
 
     if (!WriteFile(targetPath, bytes))
     {
-        error = "Failed to write file";
+        error = Tr("engine.failedToWriteFile");
         return std::nullopt;
     }
 
@@ -550,7 +556,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
 
     if (resourceType.empty())
     {
-        error = "Missing resource type";
+        error = Tr("engine.missingResourceType");
         return std::nullopt;
     }
 
@@ -559,7 +565,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
 
     if (!hasFilePath && !hasInlineData)
     {
-        error = "Missing local file path or file data";
+        error = Tr("engine.missingLocalFilePathOr");
         return std::nullopt;
     }
 
@@ -574,7 +580,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
 
         if (storedBytes.empty())
         {
-            error = "Could not read the file from the disk";
+            error = Tr("engine.couldNotReadTheFile");
             return std::nullopt;
         }
 
@@ -652,7 +658,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
 
         if (!util::PathExists(resolvedPath))
         {
-            error = "Selected file does not exist";
+            error = Tr("engine.selectedFileDoesNotExist");
             return std::nullopt;
         }
 
@@ -667,7 +673,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
 
         if (decodedBytes.empty())
         {
-            error = "Invalid file data";
+            error = Tr("engine.invalidFileData");
             return std::nullopt;
         }
 
@@ -770,7 +776,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
 
         if (!WriteFile(resolvedPath, decodedBytes))
         {
-            error = "Failed to write local resource file";
+            error = Tr("engine.failedToWriteLocalResource");
             return std::nullopt;
         }
 
@@ -882,7 +888,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
     {
         if (!allowCreate)
         {
-            error = "Resource not found";
+            error = Tr("engine.resourceNotFound");
             return std::nullopt;
         }
 
@@ -927,7 +933,7 @@ std::optional<LibraryResource> PluginController::SaveLocalLibraryResource(const 
     }
     else if (!allowCreate)
     {
-        error = "Resource not found";
+        error = Tr("engine.resourceNotFound");
         return std::nullopt;
     }
 
@@ -1101,9 +1107,9 @@ void PluginController::AnnounceSavedLocalResource(const LibraryResource& saved, 
 
 void PluginController::AnnounceLocalResourceSaveFailure(const std::string& error, const std::string& requestId)
 {
-    ReportErrorToUI("Local resource save failed", error);
+    ReportErrorToUI(Tr("engine.localResourceSaveFailed"), error);
     nlohmann::json msg = {
-        {"type", "resourceImportFailed"}, {"message", "Local resource save failed"}, {"detail", error}};
+        {"type", "resourceImportFailed"}, {"message", Tr("engine.localResourceSaveFailed")}, {"detail", error}};
 
     if (!requestId.empty())
     {
@@ -1120,8 +1126,9 @@ void PluginController::HandleDeleteLibraryResourceRequest(const nlohmann::json& 
 
     if (resourceType.empty() || resourceId.empty())
     {
-        SendMessageToUI(nlohmann::json{
-            {"type", "resourceDeleteFailed"}, {"message", "Resource delete failed"}, {"detail", "Missing resource id"}}
+        SendMessageToUI(nlohmann::json{{"type", "resourceDeleteFailed"},
+                                       {"message", Tr("library.resourceDeleteFailed")},
+                                       {"detail", Tr("engine.missingResourceId")}}
                             .dump());
         return;
     }
@@ -1134,8 +1141,9 @@ void PluginController::HandleDeleteLibraryResourceRequest(const nlohmann::json& 
 
     if (!resourceOpt || resourceOpt->id != resourceId)
     {
-        SendMessageToUI(nlohmann::json{
-            {"type", "resourceDeleteFailed"}, {"message", "Resource delete failed"}, {"detail", "Resource not found"}}
+        SendMessageToUI(nlohmann::json{{"type", "resourceDeleteFailed"},
+                                       {"message", Tr("library.resourceDeleteFailed")},
+                                       {"detail", Tr("engine.resourceNotFound")}}
                             .dump());
         return;
     }
@@ -1145,7 +1153,7 @@ void PluginController::HandleDeleteLibraryResourceRequest(const nlohmann::json& 
     if (const auto use = FindFirstResourceUse(resourceType, resourceId, StoredUseSource::Fresh))
     {
         nlohmann::json msg = {{"type", "resourceDeleteFailed"},
-                              {"message", "Resource is in use"},
+                              {"message", Tr("engine.resourceIsInUse")},
                               {"resourceType", resourceType},
                               {"id", resourceId}};
         AddResourceUseFields(msg, use->kind, use->name);
@@ -1194,11 +1202,11 @@ void PluginController::HandleDeleteLibraryResourceRequest(const nlohmann::json& 
 
         if (ec)
         {
-            SendMessageToUI(
-                nlohmann::json{{"type", "resourceDeleteFailed"},
-                               {"message", "Resource delete failed"},
-                               {"detail", "Failed to delete stored file: " + util::PathToUtf8(resourcePath)}}
-                    .dump());
+            SendMessageToUI(nlohmann::json{
+                {"type", "resourceDeleteFailed"},
+                {"message", Tr("library.resourceDeleteFailed")},
+                {"detail", Tr("engine.failedToDeleteStoredFile", {{"resourcePath", util::PathToUtf8(resourcePath)}})}}
+                                .dump());
             return;
         }
     }
@@ -1458,7 +1466,7 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
 
     if (resourceType.empty() || resourceId.empty())
     {
-        ReportErrorToUI("Resource update failed", "Missing resource id");
+        ReportErrorToUI(Tr("engine.resourceUpdateFailed"), Tr("engine.missingResourceId"));
         return;
     }
 
@@ -1466,7 +1474,7 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
 
     if (!existing)
     {
-        ReportErrorToUI("Resource update failed", "Resource not found");
+        ReportErrorToUI(Tr("engine.resourceUpdateFailed"), Tr("engine.resourceNotFound"));
         return;
     }
 
@@ -1618,7 +1626,7 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
 
             if (!std::filesystem::exists(updatedPath))
             {
-                ReportErrorToUI("Resource update failed", "Selected file does not exist");
+                ReportErrorToUI(Tr("engine.resourceUpdateFailed"), Tr("engine.selectedFileDoesNotExist"));
                 return;
             }
 
@@ -1634,7 +1642,7 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
 
         if (decodedBytes.empty())
         {
-            ReportErrorToUI("Resource update failed", "Invalid file data");
+            ReportErrorToUI(Tr("engine.resourceUpdateFailed"), Tr("engine.invalidFileData"));
             return;
         }
 
@@ -1643,7 +1651,7 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
 
         if (!hasExistingPath)
         {
-            ReportErrorToUI("Resource update failed", "Existing resource file path is missing");
+            ReportErrorToUI(Tr("engine.resourceUpdateFailed"), Tr("engine.existingResourceFilePathIs"));
             return;
         }
 
@@ -1687,7 +1695,7 @@ void PluginController::HandleUpdateLibraryResourceRequest(const nlohmann::json& 
 
         if (!WriteFile(targetPath, decodedBytes))
         {
-            ReportErrorToUI("Resource update failed", "Failed to write replacement file");
+            ReportErrorToUI(Tr("engine.resourceUpdateFailed"), Tr("engine.failedToWriteReplacementFile"));
             return;
         }
 
@@ -2015,7 +2023,7 @@ void PluginController::HandleRevealFileInFolderRequest(const nlohmann::json& pay
 
     if (!exists && !parentExists)
     {
-        ReportErrorToUI("Reveal in Folder", "File or folder does not exist on disk.");
+        ReportErrorToUI(Tr("engine.revealInFolder"), Tr("engine.fileOrFolderDoesNot"));
         return;
     }
 
@@ -2072,7 +2080,7 @@ void PluginController::HandleBrowseLibraryResourcePathRequest(const nlohmann::js
         return;
     }
 
-    mHost.BrowseFileAsync(ResolveBrowseFileType(resourceType), "Select Local Resource",
+    mHost.BrowseFileAsync(ResolveBrowseFileType(resourceType), Tr("engine.selectLocalResource"),
                           [this, payload, resourceType, resourceId](const BrowseFileResult& result) {
                               if (!result.success)
                               {
@@ -2089,25 +2097,26 @@ void PluginController::HandleBrowseLibraryResourcePathRequest(const nlohmann::js
 
 void PluginController::HandleBrowseResourceFolderRequest()
 {
-    mHost.BrowseFileAsync(BrowseFileType::Folder, "Select Resource Folder", [this](const BrowseFileResult& result) {
-        nlohmann::json msg;
-        msg["type"] = "resourceFolderPicked";
-        std::error_code ec;
+    mHost.BrowseFileAsync(BrowseFileType::Folder, Tr("engine.selectResourceFolder"),
+                          [this](const BrowseFileResult& result) {
+                              nlohmann::json msg;
+                              msg["type"] = "resourceFolderPicked";
+                              std::error_code ec;
 
-        if (result.success && std::filesystem::is_directory(result.path, ec) && !ec)
-        {
-            msg["success"] = true;
-            msg["path"] = util::PathToUtf8(result.path);
-            const auto leaf = result.path.filename();
-            msg["name"] = leaf.empty() ? util::PathToUtf8(result.path) : util::PathToUtf8(leaf);
-        }
-        else
-        {
-            msg["success"] = false;
-        }
+                              if (result.success && std::filesystem::is_directory(result.path, ec) && !ec)
+                              {
+                                  msg["success"] = true;
+                                  msg["path"] = util::PathToUtf8(result.path);
+                                  const auto leaf = result.path.filename();
+                                  msg["name"] = leaf.empty() ? util::PathToUtf8(result.path) : util::PathToUtf8(leaf);
+                              }
+                              else
+                              {
+                                  msg["success"] = false;
+                              }
 
-        SendMessageToUI(msg.dump());
-    });
+                              SendMessageToUI(msg.dump());
+                          });
 }
 
 void PluginController::HandleDeleteImportedToneSharingPackRequest(const nlohmann::json& payload)
@@ -2117,7 +2126,7 @@ void PluginController::HandleDeleteImportedToneSharingPackRequest(const nlohmann
     if (rawPath.empty())
     {
         SendMessageToUI(
-            nlohmann::json{{"type", "toneSharingPackDeleteFailed"}, {"message", "Missing pack path"}}.dump());
+            nlohmann::json{{"type", "toneSharingPackDeleteFailed"}, {"message", Tr("engine.missingPackPath")}}.dump());
         return;
     }
 
@@ -2130,9 +2139,9 @@ void PluginController::HandleDeleteImportedToneSharingPackRequest(const nlohmann
 
     if (ec)
     {
-        SendMessageToUI(
-            nlohmann::json{{"type", "toneSharingPackDeleteFailed"}, {"message", "Unable to resolve import directory"}}
-                .dump());
+        SendMessageToUI(nlohmann::json{{"type", "toneSharingPackDeleteFailed"},
+                                       {"message", Tr("engine.unableToResolveImportDirectory")}}
+                            .dump());
         return;
     }
 
@@ -2142,7 +2151,7 @@ void PluginController::HandleDeleteImportedToneSharingPackRequest(const nlohmann
     if (ec)
     {
         SendMessageToUI(
-            nlohmann::json{{"type", "toneSharingPackDeleteFailed"}, {"message", "Imported pack path is invalid"}}
+            nlohmann::json{{"type", "toneSharingPackDeleteFailed"}, {"message", Tr("engine.importedPackPathIsInvalid")}}
                 .dump());
         return;
     }
@@ -2164,7 +2173,7 @@ void PluginController::HandleDeleteImportedToneSharingPackRequest(const nlohmann
     if (!insideImports)
     {
         SendMessageToUI(nlohmann::json{{"type", "toneSharingPackDeleteFailed"},
-                                       {"message", "Refusing to delete outside tone-sharing imports"}}
+                                       {"message", Tr("engine.refusingToDeleteOutsideTone")}}
                             .dump());
         return;
     }
@@ -2174,9 +2183,9 @@ void PluginController::HandleDeleteImportedToneSharingPackRequest(const nlohmann
 
     if (ec)
     {
-        SendMessageToUI(
-            nlohmann::json{{"type", "toneSharingPackDeleteFailed"}, {"message", "Failed to delete imported pack"}}
-                .dump());
+        SendMessageToUI(nlohmann::json{{"type", "toneSharingPackDeleteFailed"},
+                                       {"message", Tr("engine.failedToDeleteImportedPack")}}
+                            .dump());
         return;
     }
 
@@ -2207,10 +2216,9 @@ void PluginController::HandlePreviewRemoteResourceRequest(const nlohmann::json& 
                                                      resourceType](RemoteContentService::FetchResult res) mutable {
             if (res.status < 200 || res.status >= 300 || res.bytes.empty())
             {
-                const std::string err = res.error.empty()
-                                            ? ("Preview download failed (HTTP " + std::to_string(res.status) + ")")
-                                            : res.error;
-                ReportErrorToUI("Preview failed", err);
+                const std::string err =
+                    res.error.empty() ? (Tr("engine.previewDownloadFailedHttp", {{"status", res.status}})) : res.error;
+                ReportErrorToUI(Tr("common.previewFailed"), err);
                 return;
             }
 
@@ -2271,8 +2279,8 @@ void PluginController::HandlePreviewRemoteResourceRequest(const nlohmann::json& 
         if (!ExtractFirstResourceFromZip(bytes, resourceType, tempPath))
         {
             AppendSessionLog("Preview failed: no matching resource in zip");
-            ReportErrorToUI("Preview failed",
-                            resourceType == "ir" ? "No IR in the archive" : "No NAM model in the archive");
+            ReportErrorToUI(Tr("common.previewFailed"),
+                            resourceType == "ir" ? Tr("tone3000.noIrInTheArchive") : Tr("tone3000.noNamModelInThe"));
             return;
         }
     }
@@ -2464,8 +2472,9 @@ void PluginController::HandleRequestResourceDataRequest(const nlohmann::json& pa
 
     if (requestId.empty() || resourceType.empty() || resourceId.empty())
     {
-        SendMessageToUI(nlohmann::json{
-            {"type", "resourceDataFailed"}, {"requestId", requestId}, {"message", "Missing resource request info"}}
+        SendMessageToUI(nlohmann::json{{"type", "resourceDataFailed"},
+                                       {"requestId", requestId},
+                                       {"message", Tr("engine.missingResourceRequestInfo")}}
                             .dump());
         return;
     }
@@ -2477,9 +2486,9 @@ void PluginController::HandleRequestResourceDataRequest(const nlohmann::json& pa
 
     if (!resolvedPath || resolvedPath->empty())
     {
-        SendMessageToUI(
-            nlohmann::json{{"type", "resourceDataFailed"}, {"requestId", requestId}, {"message", "Resource not found"}}
-                .dump());
+        SendMessageToUI(nlohmann::json{
+            {"type", "resourceDataFailed"}, {"requestId", requestId}, {"message", Tr("engine.resourceNotFound")}}
+                            .dump());
         return;
     }
 
@@ -2488,8 +2497,9 @@ void PluginController::HandleRequestResourceDataRequest(const nlohmann::json& pa
 
     if (data.empty())
     {
-        SendMessageToUI(nlohmann::json{
-            {"type", "resourceDataFailed"}, {"requestId", requestId}, {"message", "Failed to read resource file"}}
+        SendMessageToUI(nlohmann::json{{"type", "resourceDataFailed"},
+                                       {"requestId", requestId},
+                                       {"message", Tr("engine.failedToReadResourceFile")}}
                             .dump());
         return;
     }
@@ -2512,16 +2522,19 @@ void PluginController::HandleSaveLibraryArchiveRequest(const nlohmann::json& pay
 
     if (dataEncoded.empty())
     {
-        SendMessageToUI(nlohmann::json{{"type", "libraryExportFailed"}, {"message", "Missing export data"}}.dump());
+        SendMessageToUI(
+            nlohmann::json{{"type", "libraryExportFailed"}, {"message", Tr("engine.missingExportData")}}.dump());
         return;
     }
 
     mHost.SaveFileAsync(
-        BrowseFileType::ArchiveFile, "Save Library Export", suggestedName,
+        BrowseFileType::ArchiveFile, Tr("engine.saveLibraryExport"), suggestedName,
         [this, dataEncoded](const BrowseFileResult& result) {
             if (!result.success)
             {
-                SendMessageToUI(nlohmann::json{{"type", "libraryExportFailed"}, {"message", "Save cancelled"}}.dump());
+                SendMessageToUI(nlohmann::json{
+                    {"type", "libraryExportFailed"}, {"message", Tr("engine.saveCancelled")}, {"canceled", true}}
+                                    .dump());
                 return;
             }
 
@@ -2530,14 +2543,15 @@ void PluginController::HandleSaveLibraryArchiveRequest(const nlohmann::json& pay
             if (decodedBytes.empty())
             {
                 SendMessageToUI(
-                    nlohmann::json{{"type", "libraryExportFailed"}, {"message", "Invalid export data"}}.dump());
+                    nlohmann::json{{"type", "libraryExportFailed"}, {"message", Tr("engine.invalidExportData")}}
+                        .dump());
                 return;
             }
 
             if (!WriteFile(result.path, decodedBytes))
             {
                 SendMessageToUI(
-                    nlohmann::json{{"type", "libraryExportFailed"}, {"message", "Failed to save file"}}.dump());
+                    nlohmann::json{{"type", "libraryExportFailed"}, {"message", Tr("engine.failedToSaveFile")}}.dump());
                 return;
             }
 
@@ -2555,7 +2569,7 @@ void PluginController::HandleCleanupResourceLibraryRequest(const nlohmann::json&
 
     if (!resources.is_array())
     {
-        ReportErrorToUI("Cleanup failed", "Missing resource list");
+        ReportErrorToUI(Tr("engine.cleanupFailed"), Tr("engine.missingResourceList"));
         return;
     }
 

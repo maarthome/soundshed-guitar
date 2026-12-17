@@ -14,6 +14,8 @@
  * hear. See docs/fx-library.md.
  */
 
+import { tr } from "./i18n.js";
+
 export const SPATIAL_AZIMUTH_MIN = -180;
 export const SPATIAL_AZIMUTH_MAX = 180;
 export const SPATIAL_ELEVATION_MIN = -90;
@@ -389,9 +391,9 @@ export class SpatialPannerInteraction {
     ctx.font = "9px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.fillText("FRONT", layout.radarCx, layout.radarCy - layout.radarOuter - 1);
+    ctx.fillText(tr("common.front"), layout.radarCx, layout.radarCy - layout.radarOuter - 1);
     ctx.textBaseline = "bottom";
-    ctx.fillText(this.speakerMode ? "BEHIND *" : "BEHIND", layout.radarCx, layout.radarCy + layout.radarOuter + 1);
+    ctx.fillText(this.speakerMode ? tr("common.behind") : tr("common.behindCaps"), layout.radarCx, layout.radarCy + layout.radarOuter + 1);
     ctx.textBaseline = "middle";
     ctx.textAlign = "right";
     ctx.fillText("L", layout.radarCx - layout.radarOuter - 2, layout.radarCy);
@@ -497,7 +499,7 @@ export class SpatialPannerInteraction {
     ctx.textBaseline = "bottom";
     ctx.fillText("UP", layout.arcX + 6, layout.arcCy - layout.arcR - 2);
     ctx.textBaseline = "top";
-    ctx.fillText("DOWN", layout.arcX + 6, layout.arcCy + layout.arcR + 2);
+    ctx.fillText(tr("effects.down"), layout.arcX + 6, layout.arcCy + layout.arcR + 2);
 
     ctx.strokeStyle = theme.head;
     ctx.lineWidth = 1.5;
@@ -551,8 +553,8 @@ export class SpatialPannerInteraction {
       `${shown.distance.toFixed(2)} m`,
     ];
     if (this.live) {
-      lines.push(`ITD ${Math.round(this.live.itdUs)} \u00b5s`);
-      lines.push(`ILD ${this.live.ildDb >= 0 ? "+" : ""}${this.live.ildDb.toFixed(1)} dB`);
+      lines.push(tr("app.itdS", { itdUs: Math.round(this.live.itdUs) }));
+      lines.push(tr("app.ildDb", { ildDb: this.live.ildDb >= 0 ? "+" : "", ildDb2: this.live.ildDb.toFixed(1) }));
     }
     lines.forEach((line, index) => {
       ctx.fillText(line, 4, 4 + index * 11);
@@ -734,14 +736,12 @@ export class SpatialPannerInteraction {
 
   private updateAccessibleLabel(): void {
     const p = this.position;
-    const side = Math.abs(p.azimuth) < 1 ? "centre" : p.azimuth > 0 ? "right" : "left";
-    const depth = Math.abs(p.azimuth) > 90 ? "behind" : "in front";
-    const height = Math.abs(p.elevation) < 1 ? "at ear level" : p.elevation > 0 ? "above" : "below";
+    const side = Math.abs(p.azimuth) < 1 ? tr("effects.centreLower") : p.azimuth > 0 ? tr("effects.rightLower") : tr("effects.leftLower");
+    const depth = Math.abs(p.azimuth) > 90 ? tr("effects.behind") : tr("effects.inFront");
+    const height = Math.abs(p.elevation) < 1 ? tr("effects.atEarLevel") : p.elevation > 0 ? tr("effects.above") : tr("effects.below");
     this.canvas.setAttribute(
       "aria-label",
-      `Spatial position: ${Math.round(Math.abs(p.azimuth))} degrees ${side}, ${depth}, ` +
-        `${height} by ${Math.round(Math.abs(p.elevation))} degrees, ${p.distance.toFixed(2)} metres away. ` +
-        `Arrow keys pan and tilt, Alt with up or down changes distance, Home re-centres.`
+      tr("app.spatialPositionDegreesByDegrees", { azimuth: Math.round(Math.abs(p.azimuth)), side, depth, height, elevation: Math.round(Math.abs(p.elevation)), distance: p.distance.toFixed(2) })
     );
   }
 

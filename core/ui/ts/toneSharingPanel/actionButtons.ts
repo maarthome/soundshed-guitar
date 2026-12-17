@@ -5,29 +5,31 @@
 
 import { escapeHtml } from "../utils.js";
 import type { ToneActionIcon } from "./types.js";
+import { uiIcon } from "../uiIcon.js";
+import { tr, trHtml } from "../i18n.js";
 
 export function toneActionIconMarkup(icon: ToneActionIcon): string {
   switch (icon) {
     case "preview":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><polygon points="3,2 14,8 3,14"/></svg>`;
+      return uiIcon("ui-play", { className: "tone-sharing-btn-icon" });
     case "download":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a1 1 0 011 1v6.172l1.586-1.586a1 1 0 111.414 1.414l-3.293 3.293a1 1 0 01-1.414 0L3.999 8.001a1 1 0 111.414-1.414L7.001 8.172V2A1 1 0 018 1z"/><rect x="2" y="12.5" width="12" height="2" rx="1"/></svg>`;
+      return uiIcon("ui-download", { className: "tone-sharing-btn-icon" });
     case "share":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12.5" cy="3.5" r="1.8"/><circle cx="3.5" cy="8" r="1.8"/><circle cx="12.5" cy="12.5" r="1.8"/><path d="M5.2 7l5.6-2.7M5.2 9l5.6 2.7"/></svg>`;
+      return uiIcon("ui-share", { className: "tone-sharing-btn-icon" });
     case "view":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1.3 8s2.3-4.2 6.7-4.2S14.7 8 14.7 8s-2.3 4.2-6.7 4.2S1.3 8 1.3 8z"/><circle cx="8" cy="8" r="2.1"/></svg>`;
+      return uiIcon("ui-eye", { className: "tone-sharing-btn-icon" });
     case "approve":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.2 8.3 2.7 2.8 6-6.2"/></svg>`;
+      return uiIcon("ui-check", { className: "tone-sharing-btn-icon" });
     case "reject":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5 12.5 12.5M12.5 3.5l-9 9"/></svg>`;
+      return uiIcon("ui-close", { className: "tone-sharing-btn-icon" });
     case "edit":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 11.8V13.8h2l6.7-6.7-2-2z"/><path d="m9.7 3.1 2 2"/></svg>`;
+      return uiIcon("ui-pencil", { className: "tone-sharing-btn-icon" });
     case "feature":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>`;
+      return uiIcon("ui-star", { className: "tone-sharing-btn-icon" });
     case "delete":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.2h11"/><path d="M6 4.2V2.8h4v1.4"/><path d="M4.5 4.2l.7 8.5h5.6l.7-8.5"/></svg>`;
+      return uiIcon("ui-trash", { className: "tone-sharing-btn-icon" });
     case "more":
-      return `<svg class="tone-sharing-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.2" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.8" cy="8" r="1.4"/></svg>`;
+      return uiIcon("ui-more", { className: "tone-sharing-btn-icon" });
   }
 }
 
@@ -37,7 +39,7 @@ export function featureToggleButton(kind: "action" | "pack-action", featured: bo
     kind,
     value: "feature",
     icon: "feature",
-    label: featured ? "Featured (click to unfeature)" : "Feature on the home page",
+    label: featured ? tr("toneSharing.featuredClickToUnfeature") : tr("toneSharing.featureOnTheHomePage"),
     active: featured,
     attrs: { "data-featured": featured ? "true" : "false" },
   });
@@ -47,12 +49,12 @@ export function featureToggleButton(kind: "action" | "pack-action", featured: bo
 export function syncFeatureToggleButton(button: HTMLButtonElement, featured: boolean): void {
   button.classList.toggle("is-active", featured);
   button.dataset.featured = featured ? "true" : "false";
-  const label = featured ? "Featured (click to unfeature)" : "Feature on the home page";
+  const label = featured ? tr("toneSharing.featuredClickToUnfeature") : tr("toneSharing.featureOnTheHomePage");
   button.setAttribute("title", label);
   button.setAttribute("aria-label", label);
   const text = button.querySelector<HTMLElement>(".tone-sharing-admin-menu-label");
   if (text) {
-    text.textContent = featured ? "Unfeature" : "Feature";
+    text.textContent = featured ? tr("toneSharing.unfeature") : tr("toneSharing.feature");
   }
 }
 
@@ -65,19 +67,19 @@ export function renderAdminActionMenu(options: {
 }): string {
   const items: string[] = [];
   if (options.canFeature) {
-    const label = options.featured ? "Featured (click to unfeature)" : "Feature on the home page";
+    const label = options.featured ? tr("toneSharing.featuredClickToUnfeature") : tr("toneSharing.featureOnTheHomePage");
     items.push(
-      `<button class="tone-sharing-admin-menu-item${options.featured ? " is-active" : ""}" type="button" role="menuitem" data-action="feature" data-featured="${options.featured ? "true" : "false"}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${toneActionIconMarkup("feature")}<span class="tone-sharing-admin-menu-label">${options.featured ? "Unfeature" : "Feature"}</span></button>`,
+      `<button class="tone-sharing-admin-menu-item${options.featured ? " is-active" : ""}" type="button" role="menuitem" data-action="feature" data-featured="${options.featured ? "true" : "false"}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${toneActionIconMarkup("feature")}<span class="tone-sharing-admin-menu-label">${options.featured ? trHtml("toneSharing.unfeature") : trHtml("toneSharing.feature")}</span></button>`,
     );
   }
   if (options.canEdit) {
     items.push(
-      `<button class="tone-sharing-admin-menu-item" type="button" role="menuitem" data-action="admin-edit" aria-label="Edit (admin)" title="Edit (admin)">${toneActionIconMarkup("edit")}<span class="tone-sharing-admin-menu-label">Edit</span></button>`,
+      `<button class="tone-sharing-admin-menu-item" type="button" role="menuitem" data-action="admin-edit" aria-label="${trHtml("toneSharing.editAdmin")}" title="${trHtml("toneSharing.editAdmin")}">${toneActionIconMarkup("edit")}<span class="tone-sharing-admin-menu-label">${trHtml("common.edit")}</span></button>`,
     );
   }
   if (options.canDelete) {
     items.push(
-      `<button class="tone-sharing-admin-menu-item tone-sharing-admin-menu-item--danger" type="button" role="menuitem" data-action="admin-delete" aria-label="Delete (admin)" title="Delete (admin)">${toneActionIconMarkup("delete")}<span class="tone-sharing-admin-menu-label">Delete</span></button>`,
+      `<button class="tone-sharing-admin-menu-item tone-sharing-admin-menu-item--danger" type="button" role="menuitem" data-action="admin-delete" aria-label="${trHtml("toneSharing.deleteAdmin")}" title="${trHtml("toneSharing.deleteAdmin")}">${toneActionIconMarkup("delete")}<span class="tone-sharing-admin-menu-label">${trHtml("common.delete")}</span></button>`,
     );
   }
   if (!items.length) {
@@ -85,7 +87,7 @@ export function renderAdminActionMenu(options: {
   }
   return `
     <div class="tone-sharing-admin-menu">
-      <button class="btn btn-secondary tone-sharing-card-btn tone-sharing-card-btn--icon tone-sharing-admin-menu-trigger" type="button" data-admin-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Admin actions" title="Admin actions">${toneActionIconMarkup("more")}</button>
+      <button class="btn btn-secondary tone-sharing-card-btn tone-sharing-card-btn--icon tone-sharing-admin-menu-trigger" type="button" data-admin-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-label="${trHtml("toneSharing.adminActions")}" title="${trHtml("toneSharing.adminActions")}">${toneActionIconMarkup("more")}</button>
       <div class="tone-sharing-admin-menu-list" role="menu" hidden>${items.join("")}</div>
     </div>
   `;
@@ -167,7 +169,7 @@ export function syncPackPreviewButtons(presetsEl: HTMLElement, activeItemId: str
   presetsEl.querySelectorAll<HTMLButtonElement>("[data-pack-action='preview']").forEach((btn) => {
     const isThis = btn.dataset.itemId === activeItemId;
     btn.innerHTML = toneActionIconMarkup("preview");
-    const label = isThis ? "Previewing preset" : "Preview preset";
+    const label = isThis ? tr("common.previewingPreset") : tr("common.previewPreset");
     btn.setAttribute("title", label);
     btn.setAttribute("aria-label", label);
     btn.classList.toggle("is-active", isThis);
@@ -185,7 +187,7 @@ export function syncFeedPreviewButton(card: HTMLElement, isPreviewing: boolean):
     return;
   }
   btn.innerHTML = toneActionIconMarkup("preview");
-  const label = isPreviewing ? "Previewing preset" : "Preview preset";
+  const label = isPreviewing ? tr("common.previewingPreset") : tr("common.previewPreset");
   btn.setAttribute("title", label);
   btn.setAttribute("aria-label", label);
   btn.classList.toggle("is-active", isPreviewing);

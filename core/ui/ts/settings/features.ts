@@ -13,6 +13,7 @@ import { advancedTabButton, blendsTabButton, blendsTabPanel, compositeTabButton,
 import { syncUserInputCalibrationToolbarTabs } from "./inputCalibration.js";
 import { refreshLibraryView } from "./libraryView.js";
 import { activateAdvancedSubTab, activateEquipmentTab, activateLibraryTab, resolveAdvancedSubTabId, resolveEquipmentTabId, resolveLibraryTabId } from "./tabs.js";
+import { trText } from "../i18n.js";
 
 export function initFeatureToggles(): void {
   if (!featureGroupsContainer) {
@@ -21,28 +22,21 @@ export function initFeatureToggles(): void {
 
   if (!featureGroupsContainer.innerHTML.trim()) {
     featureGroupsContainer.innerHTML = FEATURE_GROUPS.map((group) => {
-      const featureRows = group.featureIds.map((featureId) => {
-        const feature = FEATURE_DEFINITIONS.find((entry) => entry.id === featureId);
-        if (!feature) {
-          return "";
-        }
-
-        return `
+      const featureRows = group.features.map((feature) => `
           <div class="settings-row" data-feature-row="${feature.id}">
-            <label for="feature-toggle-${feature.id}">${escapeHtml(feature.label)}</label>
+            <label for="feature-toggle-${feature.id}">${escapeHtml(trText(feature.label))}</label>
             <label class="toggle-switch">
               <input type="checkbox" id="feature-toggle-${feature.id}" data-feature-id="${feature.id}" />
               <span class="toggle-slider"></span>
             </label>
           </div>
-          <div class="settings-hint" data-feature-hint="${feature.id}">${escapeHtml(feature.description)}</div>
-        `;
-      }).join("");
+          <div class="settings-hint" data-feature-hint="${feature.id}">${escapeHtml(trText(feature.description))}</div>
+        `).join("");
 
       return `
         <div class="settings-section" data-feature-group="${group.id}">
-          <h3>${escapeHtml(group.title)}</h3>
-          <div class="settings-hint">${escapeHtml(group.description)}</div>
+          <h3>${escapeHtml(trText(group.title))}</h3>
+          <div class="settings-hint">${escapeHtml(trText(group.description))}</div>
           ${featureRows}
         </div>
       `;
@@ -171,8 +165,8 @@ export function syncFeatureVisibility(): void {
   setElementVisibility(compositeTabPanel, isFeatureEnabled(Features.CompositeEffects));
   setElementVisibility(blendsTabButton, isFeatureEnabled(Features.BlendTools));
   setElementVisibility(blendsTabPanel, isFeatureEnabled(Features.BlendTools));
-  setElementVisibility(layoutsTabButton, isFeatureEnabled(Features.EffectLayout));
-  setElementVisibility(layoutsTabPanel, isFeatureEnabled(Features.EffectLayout));
+  setElementVisibility(layoutsTabButton, isFeatureEnabled(Features.EffectLayouts));
+  setElementVisibility(layoutsTabPanel, isFeatureEnabled(Features.EffectLayouts));
 
   setElementVisibility(equipmentLibraryTabButton, advancedLibraryEnabled);
   // Tones stays whatever is switched off: its Community Presets and Tone 3000 tabs follow

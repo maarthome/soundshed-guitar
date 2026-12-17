@@ -14,6 +14,7 @@
  * the undo history and the gestures.
  */
 
+#include "i18n/Strings.h"
 #include "uiclient/ClientState.h"
 #include "uiclient/EffectLayoutTypes.h"
 
@@ -152,7 +153,7 @@ bool SetSize(nlohmann::json& layout, const Ref& ref, double width, double height
 bool Remove(nlohmann::json& layout, const Ref& ref);
 
 /// The new label's or rectangle's ref; `at` is its top-left corner.
-Ref AddLabel(nlohmann::json& layout, LayoutPoint at, const std::string& text = "New Label");
+Ref AddLabel(nlohmann::json& layout, LayoutPoint at, const std::string& text = Tr("layouts.newLabel"));
 Ref AddOverlay(nlohmann::json& layout, LayoutPoint at);
 /// A colour layer on the next free layer; an empty ref when both are taken.
 Ref AddColourBackground(nlohmann::json& layout, const std::string& colour = "#1a1a2e");
@@ -268,13 +269,6 @@ void SetSliderImageField(nlohmann::json& style, const std::string& field, const 
                          const std::map<std::string, LayoutImageRef>& images, int defaultFrames = 64);
 void SetSliderStripFrames(nlohmann::json& style, int frames, const std::map<std::string, LayoutImageRef>& images);
 
-struct ImageLicenseOption
-{
-    const char* id;
-    const char* label;
-};
-
-[[nodiscard]] const std::vector<ImageLicenseOption>& ImageLicenses();
 [[nodiscard]] bool IsValidImageLicense(const std::string& id);
 /// Single-line, collapsed spaces, trimmed, <= 300 UTF-8 bytes (layoutImageCredits.ts cleanCredit).
 [[nodiscard]] std::string CleanCredit(const std::string& text);

@@ -1,5 +1,6 @@
 #include "uiclient/TonesBrowse.h"
 
+#include "i18n/Strings.h"
 #include "uiclient/PresetBrowse.h"
 
 #include <algorithm>
@@ -218,20 +219,16 @@ std::string PresetInitials(const std::string& name)
 
 std::string DescribePresetCount(std::size_t shown, std::size_t inFolder)
 {
-    const char* noun = inFolder == 1 ? "preset" : "presets";
-    return shown == inFolder ? std::to_string(inFolder) + " " + noun
-                             : std::to_string(shown) + " of " + std::to_string(inFolder) + " " + noun;
+    return shown == inFolder ? Tr("mixer.presets", {{"count", inFolder}})
+                             : Tr("tones.presetsShown", {{"shown", shown}, {"count", inFolder}});
 }
 
 const std::vector<Tone3000Category>& Tone3000Categories()
 {
     static const std::vector<Tone3000Category> categories{
-        {"pedal", "Pedals (FX)", "pedal", "nam"},
-        {"preamp", "Preamps", "outboard", "nam"},
-        {"amp", "Amps", "amp", "nam"},
-        {"full-rig", "Full Rigs", "full-rig", "nam"},
-        {"cab", "Cab IRs", "cab", "ir"},
-        {"space", "Room & Reverb IRs", "space", "ir"},
+        {"pedal", Tr("common.pedalsFx"), "pedal", "nam"}, {"preamp", Tr("common.preamps"), "outboard", "nam"},
+        {"amp", Tr("common.amps"), "amp", "nam"},         {"full-rig", Tr("common.fullRigs"), "full-rig", "nam"},
+        {"cab", Tr("common.cabIrs"), "cab", "ir"},        {"space", Tr("common.roomReverbIrs"), "space", "ir"},
     };
     return categories;
 }
@@ -246,10 +243,10 @@ const Tone3000Category& Tone3000CategoryById(const std::string& id)
 const std::vector<Tone3000SortOption>& Tone3000SortOptions()
 {
     static const std::vector<Tone3000SortOption> options{
-        {"popular", "Most Popular", "downloads-all-time"},
-        {"recent", "Most Recent", "newest"},
-        {"trending", "Trending", "trending"},
-        {"name", "Name A-Z", "best-match"},
+        {"popular", Tr("common.mostPopular"), "downloads-all-time"},
+        {"recent", Tr("common.mostRecent"), "newest"},
+        {"trending", Tr("common.trending"), "trending"},
+        {"name", Tr("common.nameAZ2"), "best-match"},
     };
     return options;
 }
@@ -478,10 +475,10 @@ std::string DescribeTone3000ResultsAge(std::chrono::system_clock::time_point fet
 
     if (minutes < 60)
     {
-        return std::to_string(minutes) + " min ago";
+        return Tr("common.minAgo", {{"minutes", minutes}});
     }
 
     const auto hours = minutes / 60;
-    return hours == 1 ? std::string("over an hour ago") : std::to_string(hours) + " hours ago";
+    return Tr("common.hoursAgo", {{"count", hours}});
 }
 } // namespace guitarfx::uiclient

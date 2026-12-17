@@ -1,9 +1,11 @@
 // The folder half of ModelsIrs.h: the saved folders, paths compared and walked, the order a
 // folder's files are listed in, and what the chain holds.
 
+#include "config/AppConfig.generated.h"
 #include "uiclient/ModelsIrs.h"
 #include "uiclient/NameOrder.h"
 
+#include "i18n/Strings.h"
 #include "uiclient/ResourceIndex.h"
 #include "util/PathEncoding.h"
 
@@ -35,7 +37,7 @@ std::string Trim(const std::string& text)
 std::vector<SavedFolder> SavedFolders(const nlohmann::json& appSettings)
 {
     std::vector<SavedFolder> out;
-    const auto it = appSettings.find("resources.folderBrowser.roots");
+    const auto it = appSettings.find(settings::kResourcesFolderBrowserRoots);
 
     if (it == appSettings.end() || !it->is_array())
     {
@@ -355,8 +357,8 @@ std::string Grouped(std::int64_t count)
 
 std::string ShowMoreLabel(std::size_t shown, std::size_t total)
 {
-    return "Show more (" + Grouped(static_cast<std::int64_t>(shown)) + " of " +
-           Grouped(static_cast<std::int64_t>(total)) + ")";
+    return Tr("library.showMoreOf", {{"shown", Grouped(static_cast<std::int64_t>(shown))},
+                                     {"total", Grouped(static_cast<std::int64_t>(total))}});
 }
 
 std::vector<KindOption> AggregatedKindOptions(const ClientState& state, const std::string& filterType)

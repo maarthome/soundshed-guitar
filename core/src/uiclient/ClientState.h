@@ -12,6 +12,7 @@
  * serialisers, so the two UIs cannot read a preset differently.
  */
 
+#include "controller/InputModePresentation.h"
 #include "presets/PresetTypes.h"
 #include "uiclient/EffectLayoutTypes.h"
 #include "uiclient/ScaleGuide.h"
@@ -875,6 +876,12 @@ struct PracticeToolTrack
     PracticeToolTabState tab;
 };
 
+struct Language
+{
+    std::string code;
+    std::string name;
+};
+
 struct Environment
 {
     bool standalone = true;
@@ -885,6 +892,8 @@ struct Environment
     bool nativeEditorOnly = false;
     /// Host supports the experimental Rust + Rune native editor DLL.
     bool runeNativeEditor = false;
+    std::string language = "en";     // what the engine chose when it started
+    std::vector<Language> languages; // to offer in Settings
     std::string version;
     std::string os;
     std::string cpu;
@@ -1002,7 +1011,7 @@ struct ResourceCleanupResult
 };
 
 /// What the engine's input and output can carry ("inputModeChanged"), for the input mode control
-/// (InputMode.h): a mode they cannot deliver is greyed, and a fallback is said.
+/// (InputModePresentation.h): a mode they cannot deliver is greyed, and a fallback is said.
 struct LocalIndexCategoryCount
 {
     std::string resourceType; // "nam" | "ir"
@@ -1035,15 +1044,7 @@ struct LocalIndexStatus
     LocalIndexFacets facets;
 };
 
-struct InputCapabilities
-{
-    bool known = false;          // heard from the engine
-    bool hostControlled = false; // a DAW's track decides mono or stereo
-    int inputChannels = 2;
-    int outputChannels = 2;
-    std::string effectiveMode = "mono"; // what runs: "mono", "stereo" or "dualMono"
-    int dualMonoShared = 0;             // in dual mono, hosted plugins that still hear both sides
-};
+using InputCapabilities = input_mode::Capabilities;
 
 /// Sustained audio noticed on the unselected mono input channel ("otherInputSignalDetected").
 struct OtherInputHint

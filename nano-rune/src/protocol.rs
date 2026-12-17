@@ -1,8 +1,11 @@
 #![allow(dead_code)]
 
+use crate::i18n::tr;
+use crate::app_config;
 use crate::bridge::EngineTransport;
 use crate::model::*;
 use crate::protocol_ext;
+use crate::saved_filters::resource_origin;
 use serde_json::{Value, json};
 
 pub struct ProtocolClient {
@@ -485,8 +488,8 @@ impl ProtocolClient {
             }
             "runeHttpResponse" => {
                 if let Some(new_sid) = m.get("sessionId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                    if state.ext.setting_str("toneSharing.sessionId", "") != new_sid {
-                        self.set_app_setting(state, "toneSharing.sessionId", json!(new_sid));
+                    if state.ext.setting_str(app_config::TONE_SHARING_SESSION_ID, "") != new_sid {
+                        self.set_app_setting(state, app_config::TONE_SHARING_SESSION_ID, json!(new_sid));
                     }
                 }
                 let changed = protocol_ext::apply_extended_message(msg_type, m, state);
@@ -608,7 +611,7 @@ impl ProtocolClient {
             if let Some(theme) = settings.get("theme").and_then(|v| v.as_str()) {
                 state.theme = normalize_theme(theme);
             }
-            if let Some(density) = settings.get("ui.density").and_then(|v| v.as_str()) {
+            if let Some(density) = settings.get(app_config::UI_DENSITY).and_then(|v| v.as_str()) {
                 state.density = match density {
                     "full" => DensityMode::Full,
                     "compact" => DensityMode::Compact,
@@ -885,7 +888,7 @@ impl ProtocolClient {
             .and_then(|p| p.graph.find_node(node_id))
             .is_some_and(|n| crate::model::is_splitter_type(&n.node_type) || crate::model::is_mixer_type(&n.node_type));
         if protected {
-            state.set_toast("A splitter or mixer can't be replaced; remove the split instead.");
+            state.set_toast(tr("app.aSplitterOrMixerCant"));
             return;
         }
         if let Some(p) = &state.active_preset {
@@ -1329,7 +1332,7 @@ impl ProtocolClient {
             .active_preset
             .as_ref()
             .map(|p| p.name.as_str())
-            .unwrap_or("Preset");
+            .unwrap_or(tr("common.preset"));
         let sel = if state.active_demo_clip_id.is_empty() {
             state
                 .demo_clips
@@ -1594,7 +1597,7 @@ pub(crate) fn parse_preset(v: &Value) -> Preset {
                 .get("title")
                 .or_else(|| sv.get("name"))
                 .and_then(|x| x.as_str())
-                .unwrap_or("Scene")
+                .unwrap_or(tr("app.scene"))
                 .to_string();
             let sgraph = sv.get("graph").map(parse_graph).unwrap_or_default();
             if !sid.is_empty() {
@@ -1757,7 +1760,7 @@ fn parse_effect_type(v: &Value) -> Option<EffectTypeInfo> {
                     let ro = rv.as_object()?;
                     Some(ExposedResourceInfo {
                         resource_id: ro.get("resourceId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        display_name: ro.get("displayName").and_then(|x| x.as_str()).unwrap_or("Resource").to_string(),
+                        display_name: ro.get("displayName").and_then(|x| x.as_str()).unwrap_or(tr("common.resource")).to_string(),
                         resource_type: ro.get("resourceType").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                         resource_index: ro.get("resourceIndex").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
                     })
@@ -1811,6 +1814,16 @@ fn parse_library_resource(rtype: &str, v: &Value) -> Option<LibraryResource> {
             (format!("archive:{archive}"), title)
         }
     };
+    let in_app_data = obj.get("inAppData").and_then(|x| x.as_bool());
+    let provider = ["provider", "archiveProvider", "source"].iter().map(|k| meta_str(k)).find(|p| !p.is_empty()).unwrap_or_default();
+    let origin = resource_origin(&provider, &meta_str("origin"), &str_field("filePath"), in_app_data.unwrap_or(false)).to_string();
+    // Who made it (`ResourceCreator` in ResourceIndex.cpp): a provider only when it is somebody.
+    let creator = ["creatorName", "authorUsername", "modeledBy", "creator"]
+        .iter()
+        .map(|k| str_field(k).trim().to_string())
+        .find(|c| !c.is_empty())
+        .or_else(|| Some(meta_str("provider")).filter(|p| !matches!(p.to_lowercase().as_str(), "local" | "built-in" | "builtin" | "factory")))
+        .unwrap_or_default();
     Some(LibraryResource {
         pack_key,
         pack_title,
@@ -1822,7 +1835,7 @@ fn parse_library_resource(rtype: &str, v: &Value) -> Option<LibraryResource> {
             .unwrap_or(rtype)
             .to_string(),
         category: str_field("category"),
-        creator: str_field("creator"),
+        creator,
         architecture: str_field("architecture"),
         architecture_version: str_field("architectureVersion"),
         gear: str_field("gear"),
@@ -1872,7 +1885,9 @@ fn parse_library_resource(rtype: &str, v: &Value) -> Option<LibraryResource> {
             .get("esr")
             .and_then(|x| x.as_f64())
             .or_else(|| meta.and_then(|m| m.get("esr")).and_then(|x| x.as_f64())),
-        in_app_data: obj.get("inAppData").and_then(|x| x.as_bool()),
+        in_app_data,
+        in_use: obj.get("inUse").and_then(|x| x.as_bool()).unwrap_or(false),
+        origin,
     })
 }
 
@@ -1965,6 +1980,26 @@ fn parse_global_chain(v: &Value, gc: &mut GlobalChainConfig) {
                     _ => {}
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod library_resource_tests {
+    use super::*;
+
+    #[test]
+    fn creator_and_origin_read_as_in_the_other_uis() {
+        for (metadata, creator, origin) in [
+            (json!({"creatorName": "Sam", "creator": "x", "provider": "tone3000"}), "Sam", "tone3000"),
+            (json!({"modeledBy": " Ann "}), "Ann", "local"),
+            (json!({"provider": "factory-archives"}), "factory-archives", "imported"),
+            (json!({"provider": "built-in"}), "", "built-in"),
+            (json!({"origin": "folder-browser"}), "", "local"),
+        ] {
+            let entry = json!({"id": "a", "filePath": "C:/amps/a.nam", "inUse": true, "metadata": metadata});
+            let r = parse_library_resource("nam", &entry).unwrap();
+            assert_eq!((r.creator.as_str(), r.origin.as_str(), r.in_use), (creator, origin, true), "{metadata}");
         }
     }
 }

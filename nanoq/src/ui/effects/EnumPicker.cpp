@@ -8,6 +8,7 @@
 
 #include "ui/shell/Shell.h"
 
+#include "ui/UiText.h"
 #include "uiclient/ParamFormat.h"
 
 #include <algorithm>
@@ -20,20 +21,7 @@ using namespace guitarfx::uiclient;
 
 namespace
 {
-/// The view box the pictures are drawn in (pickerIcons.ts), wider than tall like the pickups.
-constexpr float kIconBoxW = 32.0f, kIconBoxH = 20.0f;
 constexpr float kFlyoutWidth = 420.0f, kFlyoutPreferredHeight = 480.0f;
-
-/// Six pole pieces across the pickup at height `y`, in view-box units.
-void Poles(artist::canvas& cnv, const std::function<el::point(float, float)>& at, float scale, float y, float radius)
-{
-    for (const float x : {6.5f, 10.3f, 14.1f, 17.9f, 21.7f, 25.5f})
-    {
-        cnv.begin_path();
-        cnv.add_circle(el::circle{at(x, y), radius * scale});
-        cnv.fill();
-    }
-}
 
 std::string Lower(std::string text)
 {
@@ -133,8 +121,9 @@ void DrawAllIcon(artist::canvas& cnv, el::rect r, el::color colour)
 class GroupTile final : public Pressable
 {
   public:
-    GroupTile(const Theme& theme, std::string name, std::string icon, int count, bool chosen, bool all)
-        : mTheme(theme), mName(std::move(name)), mIcon(std::move(icon)), mCount(count), mChosen(chosen), mAll(all)
+    GroupTile(const Theme& theme, Icons& icons, std::string name, std::string icon, int count, bool chosen, bool all)
+        : mTheme(theme), mIcons(icons), mName(std::move(name)), mIcon(std::move(icon)), mCount(count), mChosen(chosen),
+          mAll(all)
     {
     }
 
@@ -171,7 +160,7 @@ class GroupTile final : public Pressable
         }
         else
         {
-            DrawPickerIcon(cnv, icon, mIcon, mTheme.Accent());
+            DrawPickerIcon(cnv, mIcons, icon, mIcon, mTheme.Accent());
         }
 
         const auto nameFont = Font(Weight::SemiBold).size(10.0f);
@@ -184,6 +173,7 @@ class GroupTile final : public Pressable
 
   private:
     const Theme& mTheme;
+    Icons& mIcons;
     std::string mName, mIcon;
     int mCount;
     bool mChosen, mAll;
@@ -194,8 +184,9 @@ class GroupTile final : public Pressable
 class PickerOption final : public Pressable
 {
   public:
-    PickerOption(const Theme& theme, std::string label, std::string detail, std::string icon, bool selected)
-        : mTheme(theme), mLabel(std::move(label)), mDetail(std::move(detail)), mIcon(std::move(icon)),
+    PickerOption(const Theme& theme, Icons& icons, std::string label, std::string detail, std::string icon,
+                 bool selected)
+        : mTheme(theme), mIcons(icons), mLabel(std::move(label)), mDetail(std::move(detail)), mIcon(std::move(icon)),
           mSelected(selected)
     {
     }
@@ -222,7 +213,8 @@ class PickerOption final : public Pressable
         }
 
         const float cy = b.top + b.height() * 0.5f;
-        DrawPickerIcon(cnv, el::rect{b.left + 5.0f, cy - 10.5f, b.left + 39.0f, cy + 10.5f}, mIcon, mTheme.Accent());
+        DrawPickerIcon(cnv, mIcons, el::rect{b.left + 5.0f, cy - 10.5f, b.left + 39.0f, cy + 10.5f}, mIcon,
+                       mTheme.Accent());
         const float left = b.left + 48.0f, right = b.right - (mSelected ? 30.0f : 8.0f);
         const auto font = Font(Weight::SemiBold).size(12.0f);
 
@@ -248,81 +240,24 @@ class PickerOption final : public Pressable
 
   private:
     const Theme& mTheme;
+    Icons& mIcons;
     std::string mLabel, mDetail, mIcon;
     bool mSelected;
 };
 } // namespace
 
-void DrawPickerIcon(artist::canvas& cnv, el::rect r, const std::string& name, el::color colour)
+void DrawPickerIcon(artist::canvas& cnv, Icons& icons, el::rect r, const std::string& name, el::color colour)
 {
-    // The 32 x 20 view box fitted into `r`, centred.
-    const float scale = std::min(r.width() / kIconBoxW, r.height() / kIconBoxH);
-    const float ox = r.left + (r.width() - kIconBoxW * scale) * 0.5f;
-    const float oy = r.top + (r.height() - kIconBoxH * scale) * 0.5f;
-    const auto at = [=](float x, float y) { return el::point{ox + x * scale, oy + y * scale}; };
-    const auto box = [&](float x, float y, float w, float h) { return el::rect{at(x, y), at(x + w, y + h)}; };
-    auto state = cnv.new_state();
-    cnv.stroke_style(colour);
-    cnv.fill_style(colour);
-    cnv.line_width(1.4f * scale);
+    const auto* icon = name.empty() ? nullptr : icons.Find("ui-" + name);
 
-    if (name == "pickup-single")
+    if (icon == nullptr)
     {
-        cnv.stroke_round_rect(box(2.5f, 6.0f, 27.0f, 8.0f), 4.0f * scale);
-        Poles(cnv, at, scale, 10.0f, 1.15f);
+        icon = icons.Find("ui-pickup-other");
     }
-    else if (name == "pickup-p90")
-    {
-        cnv.stroke_round_rect(box(3.0f, 3.5f, 26.0f, 13.0f), 2.6f * scale);
-        Poles(cnv, at, scale, 10.0f, 1.3f);
-    }
-    else if (name == "pickup-humbucker")
-    {
-        cnv.stroke_round_rect(box(2.0f, 2.5f, 28.0f, 15.0f), 2.0f * scale);
-        cnv.line_width(1.0f * scale);
-        cnv.stroke_round_rect(box(3.6f, 4.0f, 24.8f, 5.2f), 2.6f * scale);
-        cnv.stroke_round_rect(box(3.6f, 10.8f, 24.8f, 5.2f), 2.6f * scale);
-        Poles(cnv, at, scale, 6.6f, 0.95f);
-        Poles(cnv, at, scale, 13.4f, 0.95f);
-    }
-    else if (name == "pickup-active")
-    {
-        cnv.fill_style(colour.opacity(colour.alpha * 0.18f));
-        cnv.fill_round_rect(box(2.0f, 2.5f, 28.0f, 15.0f), 2.0f * scale);
-        cnv.stroke_round_rect(box(2.0f, 2.5f, 28.0f, 15.0f), 2.0f * scale);
-        // The bolt, for the battery.
-        cnv.fill_style(colour);
-        cnv.begin_path();
-        cnv.move_to(at(17.0f, 4.8f));
-        cnv.line_to(at(12.8f, 10.6f));
-        cnv.line_to(at(16.4f, 10.6f));
-        cnv.line_to(at(15.0f, 15.2f));
-        cnv.line_to(at(19.2f, 9.4f));
-        cnv.line_to(at(15.6f, 9.4f));
-        cnv.close_path();
-        cnv.fill();
-    }
-    else if (name == "pickup-custom")
-    {
-        cnv.stroke_round_rect(box(2.5f, 4.0f, 27.0f, 12.0f), 3.0f * scale);
-        // Its winding, drawn through it.
-        cnv.line_width(1.2f * scale);
-        cnv.begin_path();
-        cnv.move_to(at(5.5f, 10.0f));
 
-        for (int i = 0; i < 5; ++i)
-        {
-            const float x = 5.5f + 4.2f * static_cast<float>(i);
-            const float bulge = i % 2 == 0 ? -3.2f : 3.2f;
-            cnv.bezier_curve_to(at(x + 1.4f, 10.0f + bulge), at(x + 2.8f, 10.0f + bulge), at(x + 4.2f, 10.0f));
-        }
-
-        cnv.stroke();
-    }
-    else
+    if (icon != nullptr)
     {
-        // "pickup-other", and any name this table does not know: a dashed outline.
-        StrokeDashedRoundRect(cnv, box(3.0f, 4.0f, 26.0f, 12.0f), 3.0f * scale, 2.5f * scale, 2.0f * scale);
+        DrawIcon(cnv, *icon, r, colour);
     }
 }
 
@@ -358,8 +293,8 @@ void EnumPickerTrigger::draw(const el::context& ctx)
 
     const auto index = static_cast<std::size_t>(std::max(0, mIndex));
     const float cy = b.top + b.height() * 0.5f;
-    DrawPickerIcon(cnv, el::rect{b.left + 8.0f, cy - 12.5f, b.left + 48.0f, cy + 12.5f}, At(mInfo.labelIcons, index),
-                   mTheme.Accent());
+    DrawPickerIcon(cnv, mIcons, el::rect{b.left + 8.0f, cy - 12.5f, b.left + 48.0f, cy + 12.5f},
+                   At(mInfo.labelIcons, index), mTheme.Accent());
 
     const float left = b.left + 56.0f, right = b.right - 28.0f;
     const auto label = Label();
@@ -475,7 +410,7 @@ void Shell::OpenEnumChooser(const EffectParamInfo& info, el::rect anchor, double
                     count += Matches(info, i, all ? std::string() : name, s->query) ? 1 : 0;
                 }
 
-                auto t = std::make_shared<GroupTile>(mTheme, all ? "All" : name, icon, count,
+                auto t = std::make_shared<GroupTile>(mTheme, mIcons, all ? Tr("common.all") : name, icon, count,
                                                      all ? s->group.empty() : s->group == name, all);
                 t->onClick = [s, value = all ? std::string() : name] {
                     s->group = value;
@@ -558,7 +493,7 @@ void Shell::OpenEnumChooser(const EffectParamInfo& info, el::rect anchor, double
             }
 
             lastSubgroup = subgroup;
-            auto option = std::make_shared<PickerOption>(mTheme, info.labels[i], At(info.labelDetails, i),
+            auto option = std::make_shared<PickerOption>(mTheme, mIcons, info.labels[i], At(info.labelDetails, i),
                                                          At(info.labelIcons, i), static_cast<int>(i) == s->selected);
             option->onClick = [choose, i] { choose(i); };
             list.push_back(FixedHeight(rowHeight, option));
@@ -567,7 +502,7 @@ void Shell::OpenEnumChooser(const EffectParamInfo& info, el::rect anchor, double
 
         if (list.empty())
         {
-            auto none = std::make_shared<Text>(mTheme, "Nothing matches", 12.0f);
+            auto none = std::make_shared<Text>(mTheme, Tr("common.nothingMatches"), 12.0f);
             none->Colour(mTheme.TextMuted()).Alignment(Text::Align::Centre);
             list.push_back(FixedHeight(40, none));
         }
@@ -584,7 +519,7 @@ void Shell::OpenEnumChooser(const EffectParamInfo& info, el::rect anchor, double
     title->AccessHeading(2); // a section title, to a screen reader
     title->Colour(mTheme.TextSecondary()).Tracking(0.06f).Fixed(true);
     auto [searchElement, searchBox] =
-        el::input_box("Search " + std::to_string(info.labels.size()) + " choices", Font(Weight::Regular), 1.0f);
+        el::input_box(Tr("effects.searchChoices", {{"count", info.labels.size()}}), Font(Weight::Regular), 1.0f);
     searchBox->on_text = [weak = std::weak_ptr<PickerState>(state)](std::string_view text) {
         if (const auto live = weak.lock(); live && live->fill)
         {
