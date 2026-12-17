@@ -855,7 +855,7 @@ float ScaleToFitPluginWindow(int width, int height)
                                  static_cast<float>(area.getHeight()) / static_cast<float>(height)));
 }
 
-class HostedPluginEditorWindow final : public juce::DocumentWindow
+class HostedPluginEditorWindow final : public juce::DocumentWindow, private juce::Timer
 {
   public:
     HostedPluginEditorWindow(const juce::String& title, juce::AudioProcessorEditor* editor,
@@ -878,6 +878,9 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
         FitToScreen();
         setVisible(true);
         toFront(true);
+        // my_gui: watch for a finger held still on the plugin's interface (MIDI Learn). The
+        // plugin's native view gets the touch itself, so the pointer is polled rather than heard.
+        startTimer(50);
 
         // A plugin answers a new scale with a new size of its own, a little later.
         juce::Component::SafePointer<HostedPluginEditorWindow> safeThis(this);
@@ -910,7 +913,67 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow
         mOnClose = std::move(onClose);
     }
 
+    /// my_gui: what a long press (a finger held still 1.5 s) on the plugin's interface does.
+    void SetOnLongPress(std::function<void()> onLongPress)
+    {
+        mOnLongPress = std::move(onLongPress);
+    }
+
   private:
+    void timerCallback() override
+    {
+        const bool down = juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown();
+        const auto mouse = juce::Desktop::getMousePosition();
+        const auto* content = getContentComponent();
+        const bool inside = isShowing() && content != nullptr && content->getScreenBounds().contains(mouse) &&
+                            juce::PopupMenu::getNumCurrentlyModalMenus() == 0;
+
+        if (!down || !inside)
+        {
+            mPressing = false;
+            return;
+        }
+
+        const auto now = juce::Time::getMillisecondCounter();
+
+        if (!mPressing)
+        {
+            mPressing = true;
+            mPressFired = false;
+            mPressStart = mouse;
+            mPressStartMs = now;
+            return;
+        }
+
+        if (mPressFired)
+        {
+            return;
+        }
+
+        if (mouse.getDistanceFrom(mPressStart) > 16)
+        {
+            // Turned or dragged, not held: no long press until the finger is lifted.
+            mPressFired = true;
+            return;
+        }
+
+        if (now - mPressStartMs >= 1500)
+        {
+            mPressFired = true;
+
+            if (mOnLongPress)
+            {
+                mOnLongPress();
+            }
+        }
+    }
+
+    std::function<void()> mOnLongPress;
+    bool mPressing = false;
+    bool mPressFired = false;
+    juce::Point<int> mPressStart;
+    juce::uint32 mPressStartMs = 0;
+
     // Scales the plugin's interface so it fills the usable area as far as its proportions allow,
     // between a quarter and twice its own size. LV2 and VST3 interfaces are told the scale and
     // redraw at it (when they support scaling); Soundshed's generic editor is a JUCE component,
@@ -1099,7 +1162,6 @@ void JuceHostedPluginEffect::FillMidiFromNotes(std::span<const NoteBlock* const>
 
 namespace
 {
-constexpr int kHostedParamLongPressMs = 1500;
 constexpr const char* kHostedParamPrefix = "hp:";
 
 /// my_gui: a short message over the hosted plugin's window, near where it was touched (MIDI
@@ -1554,6 +1616,7 @@ void JuceHostedPluginEffect::TakeInstanceFrom(JuceHostedPluginEffect& previous)
     if (window != nullptr)
     {
         static_cast<HostedPluginEditorWindow&>(*window).SetOnClose(MakeEditorClosedCallback());
+        static_cast<HostedPluginEditorWindow&>(*window).SetOnLongPress([this]() { ShowHostedParamLearnMenu(); });
     }
 
     if (sActiveHostedPluginEditorOwner == &previous)
@@ -2742,8 +2805,10 @@ void JuceHostedPluginEffect::OpenPluginEditor()
             }
 
             const auto title = mPluginDescription.name.isNotEmpty() ? mPluginDescription.name : mPlugin->getName();
-            mEditorWindow = std::make_unique<HostedPluginEditorWindow>(title, editor, MakeEditorClosedCallback(),
-                                                                      mPluginDescription.pluginFormatName);
+            auto window = std::make_unique<HostedPluginEditorWindow>(title, editor, MakeEditorClosedCallback(),
+                                                                     mPluginDescription.pluginFormatName);
+            window->SetOnLongPress([this]() { ShowHostedParamLearnMenu(); });
+            mEditorWindow = std::move(window);
             sActiveHostedPluginEditorOwner = this;
         }
         catch (const std::exception& ex)
@@ -2927,6 +2992,7 @@ void JuceHostedPluginEffect::parameterGestureChanged(int parameterIndex, bool ge
     }
 
     mLongPressWatch->serial.fetch_add(1, std::memory_order_acq_rel);
+    mLongPressWatch->active.store(false, std::memory_order_release);
 
     // Never let the depth go negative: a plugin that ends a gesture it never began
     // would otherwise suppress every subsequent capture for the life of the instance.
@@ -2947,70 +3013,148 @@ void JuceHostedPluginEffect::parameterGestureChanged(int parameterIndex, bool ge
 
 void JuceHostedPluginEffect::WatchHostedParamLongPress(int parameterIndex)
 {
-    // The plugin's own editor begins a gesture on the message thread when a control is pressed.
-    if (!mPlugin || !juce::MessageManager::existsAndIsCurrentThread())
-    {
-        return;
-    }
-
-    const auto& parameters = mPlugin->getParameters();
-    auto* parameter =
-        juce::isPositiveAndBelow(parameterIndex, parameters.size()) ? parameters[parameterIndex] : nullptr;
-
-    if (parameter == nullptr || !parameter->isAutomatable())
-    {
-        return;
-    }
-
+    // A plugin that tells its host a control is being touched names the control a long press
+    // is on; the menu itself comes from the editor window's long press (ShowHostedParamLearnMenu).
     auto& watch = *mLongPressWatch;
-    const int serial = watch.serial.fetch_add(1, std::memory_order_acq_rel) + 1;
+    watch.serial.fetch_add(1, std::memory_order_acq_rel);
     watch.index.store(parameterIndex, std::memory_order_release);
-    watch.startValue.store(parameter->getValue(), std::memory_order_release);
     watch.moved.store(false, std::memory_order_release);
+    watch.active.store(true, std::memory_order_release);
+}
 
-    const std::string name = parameter->getName(64).toStdString();
-    // The callback is copied, not reached through this: the timer may outlive the effect.
-    juce::Timer::callAfterDelay(
-        kHostedParamLongPressMs, [weak = std::weak_ptr<LongPressWatch>(mLongPressWatch), serial, parameterIndex,
-                                  name, callback = mRuntimeConfigChangedCallback]() {
-            const auto held = weak.lock();
+void JuceHostedPluginEffect::ShowHostedParamLearnMenu()
+{
+    if (!mPlugin || !mRuntimeConfigChangedCallback)
+    {
+        AppendHostedPluginTrace("MIDI Learn long press ignored: no plugin or no controller callback");
+        return;
+    }
 
-            if (!held || held->serial.load(std::memory_order_acquire) != serial ||
-                held->moved.load(std::memory_order_acquire) || !callback)
+    const auto callback = mRuntimeConfigChangedCallback;
+    const auto& parameters = mPlugin->getParameters();
+    const auto& watch = *mLongPressWatch;
+    const int touched = watch.active.load(std::memory_order_acquire) ? watch.index.load(std::memory_order_acquire) : -1;
+    const auto mouse = juce::Desktop::getMousePosition();
+    const auto options = juce::PopupMenu::Options()
+                             .withTargetScreenArea(juce::Rectangle<int>(mouse.x, mouse.y, 1, 1))
+                             .withStandardItemHeight(40)
+                             .withMinimumWidth(260);
+    const auto nameOf = [&parameters](int index) {
+        const auto name = parameters[index]->getName(64).trim();
+        return name.isNotEmpty() ? name : juce::String("Control ") + juce::String(index + 1);
+    };
+
+    if (juce::isPositiveAndBelow(touched, parameters.size()) && parameters[touched]->isAutomatable())
+    {
+        // The plugin said which control is held: learn that one.
+        const auto name = nameOf(touched);
+        AppendHostedPluginTrace("MIDI Learn long press on control " + std::to_string(touched) + " (" +
+                                name.toStdString() + ")");
+        juce::PopupMenu menu;
+        menu.addSectionHeader(name);
+        menu.addItem(1, "MIDI Learn for this preset...");
+        menu.addItem(2, "Clear MIDI mapping");
+        menu.addSeparator();
+        menu.addItem(3, "Cancel");
+        const auto payload = std::to_string(touched) + "\n" + name.toStdString();
+        menu.showMenuAsync(options, [callback, payload](int choice) {
+            if (choice == 1)
             {
-                return;
+                callback("hostedParamMidiLearn", "learn\n" + payload);
+                ShowHostedPluginToast("Move a MIDI knob, slider or pedal...", 10000);
+            }
+            else if (choice == 2)
+            {
+                callback("hostedParamMidiLearn", "clear\n" + payload);
+            }
+        });
+        return;
+    }
+
+    // The plugin does not say which control is under the finger: offer them all, in groups.
+    AppendHostedPluginTrace("MIDI Learn long press without a touched control; offering the list of " +
+                            std::to_string(parameters.size()) + " parameters");
+    std::vector<int> automatable;
+
+    for (int index = 0; index < parameters.size(); ++index)
+    {
+        if (parameters[index] != nullptr && parameters[index]->isAutomatable())
+        {
+            automatable.push_back(index);
+        }
+    }
+
+    if (automatable.empty())
+    {
+        ShowHostedPluginToast("This plugin has no controls a host can drive", 3500);
+        return;
+    }
+
+    constexpr int kLearnBase = 100000;
+    constexpr int kClearBase = 200000;
+    constexpr std::size_t kGroupSize = 20;
+    juce::PopupMenu learnMenu;
+    juce::PopupMenu clearMenu;
+    const auto fill = [&](juce::PopupMenu& target, int base) {
+        if (automatable.size() <= kGroupSize)
+        {
+            for (const int index : automatable)
+            {
+                target.addItem(base + index, nameOf(index));
             }
 
-            held->serial.fetch_add(1, std::memory_order_acq_rel);
+            return;
+        }
 
-            // The menu opens over the plugin's window, which stays open: the next control can
-            // be learned straight after. Its header sits under the finger, so lifting it picks
-            // nothing.
-            const auto mouse = juce::Desktop::getMousePosition();
-            juce::PopupMenu menu;
-            menu.addSectionHeader(juce::String(name).isEmpty() ? juce::String("Control ") + juce::String(parameterIndex)
-                                                               : juce::String(name));
-            menu.addItem(1, "MIDI Learn for this preset...");
-            menu.addItem(2, "Clear MIDI mapping");
-            menu.addSeparator();
-            menu.addItem(3, "Cancel");
-            const auto payload = std::to_string(parameterIndex) + "\n" + name;
-            menu.showMenuAsync(juce::PopupMenu::Options()
-                                   .withTargetScreenArea(juce::Rectangle<int>(mouse.x, mouse.y, 1, 1))
-                                   .withStandardItemHeight(40)
-                                   .withMinimumWidth(240),
-                               [callback, payload](int choice) {
-                                   if (choice == 1)
-                                   {
-                                       callback("hostedParamMidiLearn", "learn\n" + payload);
-                                       ShowHostedPluginToast("Move a MIDI knob, slider or pedal...", 10000);
-                                   }
-                                   else if (choice == 2)
-                                   {
-                                       callback("hostedParamMidiLearn", "clear\n" + payload);
-                                   }
-                               });
-        });
+        for (std::size_t start = 0; start < automatable.size(); start += kGroupSize)
+        {
+            const auto end = std::min(start + kGroupSize, automatable.size());
+            juce::PopupMenu group;
+
+            for (std::size_t i = start; i < end; ++i)
+            {
+                group.addItem(base + automatable[i], nameOf(automatable[i]));
+            }
+
+            target.addSubMenu(nameOf(automatable[start]) + "  ...  " + nameOf(automatable[end - 1]), group);
+        }
+    };
+    fill(learnMenu, kLearnBase);
+    fill(clearMenu, kClearBase);
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader("MIDI Learn: choose the control");
+    menu.addSubMenu("MIDI Learn for this preset", learnMenu);
+    menu.addSubMenu("Clear MIDI mapping", clearMenu);
+    menu.addSeparator();
+    menu.addItem(3, "Cancel");
+
+    std::map<int, std::string> names;
+
+    for (const int index : automatable)
+    {
+        names[index] = nameOf(index).toStdString();
+    }
+
+    menu.showMenuAsync(options, [callback, names = std::move(names)](int choice) {
+        const bool learn = choice >= kLearnBase && choice < kClearBase;
+        const bool clear = choice >= kClearBase;
+
+        if (!learn && !clear)
+        {
+            return;
+        }
+
+        const int index = choice - (learn ? kLearnBase : kClearBase);
+        const auto found = names.find(index);
+        const auto payload = std::to_string(index) + "\n" + (found != names.end() ? found->second : std::string{});
+        callback("hostedParamMidiLearn", std::string(learn ? "learn\n" : "clear\n") + payload);
+
+        if (learn)
+        {
+            ShowHostedPluginToast("Move a MIDI knob, slider or pedal...", 10000);
+        }
+    });
 }
 
 void JuceHostedPluginEffect::audioProcessorParameterChanged(juce::AudioProcessor* processor, int parameterIndex, float)

@@ -172,6 +172,7 @@ class JuceHostedPluginEffect final : public EffectProcessor,
     void parameterValueChanged(int parameterIndex, float newValue) override;
     void parameterGestureChanged(int parameterIndex, bool gestureIsStarting) override;
     void WatchHostedParamLongPress(int parameterIndex);
+    void ShowHostedParamLearnMenu();
     void audioProcessorParameterChanged(juce::AudioProcessor* processor, int parameterIndex, float newValue) override;
     void audioProcessorChanged(juce::AudioProcessor* processor,
                                const juce::AudioProcessorListener::ChangeDetails& details) override;
@@ -216,16 +217,19 @@ class JuceHostedPluginEffect final : public EffectProcessor,
     std::unique_ptr<juce::AudioPluginInstance> mPlugin;
     std::unique_ptr<juce::DocumentWindow> mEditorWindow;
 
-    // my_gui: MIDI Learn for the hosted plugin's own controls. A control held still for
-    // kHostedParamLongPressMs in the plugin's window (a gesture with no value change) is
-    // reported through the runtime config callback as "hostedParamLongPress"; the engine
-    // drives it through SetParam("hp:<index>", 0..1), applied on the audio thread in Process.
+    // my_gui: MIDI Learn for the hosted plugin's own controls. The editor window reports a
+    // finger held still 1.5 s on the plugin's interface (ShowHostedParamLearnMenu); a gesture the
+    // plugin has begun names the control under it, else the menu lists them all. The choice goes
+    // to the controller through the runtime config callback ("hostedParamMidiLearn"), and the
+    // engine drives the control through SetParam("hp:<index>", 0..1), applied in Process.
     struct LongPressWatch
     {
         std::atomic<int> serial{0};
         std::atomic<int> index{-1};
         std::atomic<float> startValue{0.0f};
         std::atomic<bool> moved{false};
+        /// A gesture on `index` has begun and not yet ended.
+        std::atomic<bool> active{false};
     };
     std::shared_ptr<LongPressWatch> mLongPressWatch = std::make_shared<LongPressWatch>();
     struct PendingHostedParam
