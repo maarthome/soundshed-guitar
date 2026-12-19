@@ -36,7 +36,16 @@ class ClickCatcher final : public el::element
 
     bool click(const el::context&, el::mouse_button btn) override
     {
-        if (!btn.down && mOnClick)
+        if (btn.down)
+        {
+            mDown = true;
+            return true;
+        }
+
+        const bool wasDown = mDown;
+        mDown = false;
+
+        if (wasDown && !ReleasedAway(btn) && mOnClick)
         {
             mOnClick();
         }
@@ -52,6 +61,7 @@ class ClickCatcher final : public el::element
   private:
     std::function<void()> mOnClick;
     std::optional<el::rect> mPassThrough;
+    bool mDown = false;
 };
 
 /// A row of a drop-down (.preset-extra-action-item): 12 px text, a hover wash, a tick when chosen.
@@ -106,6 +116,7 @@ class MenuRow final : public Pressable
 
     void draw(const el::context& ctx) override
     {
+        NoteDrawn(ctx);
         auto& cnv = ctx.canvas;
         const auto b = ctx.bounds;
 
@@ -284,10 +295,13 @@ void Shell::CloseDropdown()
         return;
     }
 
-    // As CloseOverlay: taken out once the event that closed it is done.
+    // As CloseOverlay: taken out once the event that closed it is done. Then the layer under
+    // has the focus back where it was, posted after the step that takes the list out.
     auto dropdown = std::move(mDropdown);
     mDropdown.reset();
     RemoveLayer(std::move(dropdown));
+    auto& view = mSession.View();
+    view.post([&view] { KeyRouter::Restore(view); });
 }
 
 void Shell::OpenDropdown(el::rect anchor, std::vector<MenuItem> items, float width, bool above)
@@ -405,14 +419,20 @@ void Shell::OpenDropdownColumns(el::rect anchor, std::vector<std::vector<MenuIte
     // Opened from the keys, it starts on the row chosen now (the web's listbox), not the first.
     if (Focusable::FocusVisible() && !chosen.expired())
     {
-        mSession.View().post([this, chosen, layer = std::weak_ptr<el::element>(mDropdown)] {
-            const auto row = chosen.lock();
+        mSession.View().post(
+            [this, alive = std::weak_ptr<bool>(mAlive), chosen, layer = std::weak_ptr<el::element>(mDropdown)] {
+                if (alive.expired())
+                {
+                    return;
+                }
 
-            if (row && layer.lock() == mDropdown)
-            {
-                FocusInView(mSession.View(), *row);
-            }
-        });
+                const auto row = chosen.lock();
+
+                if (row && layer.lock() == mDropdown)
+                {
+                    FocusInView(mSession.View(), *row);
+                }
+            });
     }
 }
 } // namespace nanoq::ui

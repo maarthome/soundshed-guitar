@@ -18,10 +18,11 @@ namespace
 {
 std::string Clock(double seconds)
 {
-    const double safe = std::max(0.0, seconds);
-    const int minutes = static_cast<int>(safe / 60.0);
+    const auto totalTenths = static_cast<long long>(std::llround(std::max(0.0, seconds) * 10.0));
+    const long long minutes = totalTenths / 600;
+    const double rem = static_cast<double>(totalTenths % 600) / 10.0;
     char text[24];
-    std::snprintf(text, sizeof(text), "%d:%04.1f", minutes, safe - minutes * 60.0);
+    std::snprintf(text, sizeof(text), "%lld:%04.1f", minutes, rem);
     return text;
 }
 } // namespace
@@ -63,6 +64,17 @@ std::string LooperStatusLabel(const std::string& state)
                                                             {"stopped", Tr("common.stopped")}};
     const auto it = kLabels.find(state);
     return it != kLabels.end() ? it->second : std::string(Tr("common.ready"));
+}
+
+std::string LooperStatusText(const LooperState& looper)
+{
+    if (looper.addingRiffs > 0 && !LooperTaking(looper.state))
+    {
+        return Tr("looper.addingRiff",
+                  {{"progress", static_cast<int>(std::lround(looper.addingRiffProgress * 100.0))}});
+    }
+
+    return LooperStatusLabel(looper.state);
 }
 
 std::string LooperTimeText(const LooperState& looper, double positionSec)

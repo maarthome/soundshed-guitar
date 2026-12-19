@@ -36,6 +36,8 @@ export function isPhrase(text) {
   if (/\w=(?:["']|$)/.test(t)) return false;
   if (!/[A-Za-z]{2}/.test(t) || !/\s/.test(t)) return false;
   if (/[{}]|;(?! [A-Za-z\u00d7\u2014"“])|=>|::|\\|^\S+\/\S+$|^[a-z-]+: /.test(t.replace(/\uE000/g, ''))) return false;
+  // CSS function values (e.g. linear-gradient(...), translateX(...) rotate(...)) are never prose.
+  if (/^(?:(?:repeating-)?(?:linear|radial|conic)-gradient|translate[XYZ3d]*|rotate[XYZ3d]*|scale[XYZ3d]*|skew[XY]?|matrix(?:3d)?|calc|url|var|rgba?|hsla?)\s*\(/i.test(t)) return false;
   return /^[\uE000\s"“‘(+\-−–•·\d%]*[A-Z]/.test(t) || (/\uE000/.test(t) && /[a-z]{2,}/.test(t) && !/[=<>_]/.test(t) && !/^[a-z]+\([^)]*\)$/.test(t) && !/^[\uE000\s.,%a-z-]{0,12}$/.test(t.replace(/\b(of|and|in|at|is|on|to)\b/g, 'AAAAAAAAAAAAA')));
 }
 
@@ -52,7 +54,7 @@ const NAMES = new Set(('Inter,Oswald,Archivo,Fraunces,Georgia,Helvetica,Arial,Ve
   + 'Hz,LUFS,BPM,NAM,AU,CLAP,PC,CC,PB,PBend,NoteOn,NoteOff,II,III,IV,VI,VII,I-V-vi-IV,WAV,CSV,JSON,LM,HM,ML,MR,ST,Ag,NSWorkspace,'
   + 'Elements,Soundshed,Frameworks,Preset-Archive-Session,Uncategorized,DesignType,Magnet,Gauge,Resistance,Bearer').split(','));
 /** …and these are too in a table's first column or a path, though a button may also say them. */
-const KEYS = new Set(['Tab', 'Home', 'End', 'Resources']);
+const KEYS = new Set(['Tab', 'Home', 'End', 'Delete', 'Pause', 'Control', 'Resources']);
 const STORED = /^=?:?(category|type|origin|mode|method|unit|font\w*|scope|source|id|key)$/i;
 /** Calls in C++ or Rust that take a one-word literal as a name: a parameter, a header, a window class. */
 const NATIVE_NAME = /^(http_request|\w*Request|get|write|FindParam|ParamOr|BandKey|SetString|objc_getClass|measure_text|font_descr|FormatTaperedValue|AccessShortcut|join|Named|insert)[({]/;
@@ -179,6 +181,8 @@ export function findTsText(file, source) {
       const op = p.operatorToken.kind;
       if (op !== K.EqualsToken && op !== K.PlusEqualsToken) return null;
       const name = ts.isPropertyAccessExpression(p.left) ? p.left.name.text : exprText(p.left);
+      if (name === 'className' || name === 'cssText') return null;
+      if (ts.isPropertyAccessExpression(p.left) && ts.isPropertyAccessExpression(p.left.expression) && p.left.expression.name.text === 'style') return null;
       return { shown: TS_SHOWN_PROPERTY.test(name), name };
     }
     if (ts.isCallExpression(p) || ts.isNewExpression(p)) {

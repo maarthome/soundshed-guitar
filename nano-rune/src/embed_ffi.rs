@@ -8,14 +8,12 @@
 use crate::app_state::AppState;
 use crate::assets::EMBEDDED_FONTS;
 use crate::bridge::{EmbeddedHostLink, RuneHostCallbacks};
-use crate::{on_key_app, poll_app, setup_app, ui};
+use crate::{on_key_app, poll_app, setup_app, takes_key, ui};
 use rune::embed::LayerHost;
+#[cfg(windows)]
+use rune::raw_window_handle::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 #[cfg(target_os = "linux")]
 use rune::raw_window_handle::{RawDisplayHandle, RawWindowHandle, XlibDisplayHandle, XlibWindowHandle};
-#[cfg(windows)]
-use rune::raw_window_handle::{
-    RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
-};
 use rune::{App, AppSpec, Cursor, Key, KeyEvent, Mods, PointerButton, Waker, WheelEvent};
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
@@ -35,7 +33,8 @@ pub struct RuneUiInstance {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rune_ui_abi_version() -> u32 {
-    1
+    // 2: rune_ui_takes_key.
+    2
 }
 
 /// The host's `user_data` for waking it, gone once this is dropped. Rune's worker threads can outlive
@@ -95,7 +94,8 @@ unsafe fn attach_layer_host(
     #[cfg(target_os = "macos")]
     let made = unsafe { LayerHost::from_core_animation_layer_app(window, app, size, scale, true, wake) };
 
-    made.map_err(|e| eprintln!("[nano-rune-embed] LayerHost creation failed: {e}")).ok()
+    made.map_err(|e| eprintln!("[nano-rune-embed] LayerHost creation failed: {e}"))
+        .ok()
 }
 
 /// `window` and `display`: an `HWND` and the module's `HINSTANCE` on Windows, a `CAMetalLayer *` and
@@ -114,6 +114,7 @@ pub unsafe extern "C" fn rune_ui_create(
         if window.is_null() || callbacks.is_null() {
             return None;
         }
+
         let cb = unsafe { *callbacks };
         let asset_root = if asset_root_utf8.is_null() {
             crate::assets::resolve_ui_asset_root()
@@ -122,6 +123,7 @@ pub unsafe extern "C" fn rune_ui_create(
                 .to_string_lossy()
                 .into_owned();
             let p = PathBuf::from(&raw);
+
             if p.join("data/effect-presentation.json").exists() {
                 p
             } else if p.join("ui/data/effect-presentation.json").exists() {
@@ -139,6 +141,7 @@ pub unsafe extern "C" fn rune_ui_create(
         let wake_ud = Arc::clone(&wake_gate.0);
         let wake: Waker = Arc::new(move || {
             let ud = wake_ud.lock().unwrap_or_else(|e| e.into_inner());
+
             if let (Some(f), Some(ud)) = (wake_cb, *ud) {
                 f(ud as *mut c_void);
             }
@@ -158,12 +161,11 @@ pub unsafe extern "C" fn rune_ui_create(
             scenes: &[],
         };
 
-        let app = App::new_with(spec, move || AppState::new_embedded(asset_root, link))
-            .recover_panics(true);
+        let app = App::new_with(spec, move || AppState::new_embedded(asset_root, link)).recover_panics(true);
 
         let size = (logical_w.max(64.0), logical_h.max(64.0));
-        let mut host = unsafe { attach_layer_host(window, display, app, size, scale.max(1.0), wake) }?
-            .with_system_clipboard();
+        let mut host =
+            unsafe { attach_layer_host(window, display, app, size, scale.max(1.0), wake) }?.with_system_clipboard();
 
         host.runtime_mut().set_in_window_popup_menus(true);
         Some(Box::new(RuneUiInstance {
@@ -186,6 +188,7 @@ pub unsafe extern "C" fn rune_ui_destroy(inst: *mut RuneUiInstance) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let mut boxed = unsafe { Box::from_raw(inst) };
         boxed.host.detach_surface();
@@ -198,28 +201,28 @@ pub unsafe extern "C" fn rune_ui_push_message(inst: *mut RuneUiInstance, json_ut
     if inst.is_null() || json_utf8.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &*inst };
+
         if let Ok(s) = unsafe { CStr::from_ptr(json_utf8) }.to_str() {
             let mut q = inst.inbox.lock().unwrap_or_else(|e| e.into_inner());
+
             if q.len() >= 4096 {
                 q.pop_front();
             }
+
             q.push_back(s.to_owned());
         }
     }));
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rune_ui_resize(
-    inst: *mut RuneUiInstance,
-    logical_w: f32,
-    logical_h: f32,
-    scale: f32,
-) {
+pub unsafe extern "C" fn rune_ui_resize(inst: *mut RuneUiInstance, logical_w: f32, logical_h: f32, scale: f32) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         inst.host
@@ -232,6 +235,7 @@ pub unsafe extern "C" fn rune_ui_set_window_origin(inst: *mut RuneUiInstance, px
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         inst.host.runtime_mut().set_window_pixels(Some((px_x, px_y)));
@@ -248,6 +252,7 @@ pub unsafe extern "C" fn rune_ui_frame(inst: *mut RuneUiInstance) -> u32 {
     if inst.is_null() {
         return 0;
     }
+
     catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let f = inst.host.frame();
@@ -263,6 +268,7 @@ pub unsafe extern "C" fn rune_ui_wake_after(inst: *const RuneUiInstance) -> f64 
     if inst.is_null() {
         return -1.0;
     }
+
     unsafe { &*inst }.wake_after_secs.unwrap_or(-1.0)
 }
 
@@ -273,14 +279,11 @@ fn to_view_pt(inst: &RuneUiInstance, phys_x: f32, phys_y: f32) -> (f32, f32) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rune_ui_pointer_move(
-    inst: *mut RuneUiInstance,
-    phys_x: f32,
-    phys_y: f32,
-) {
+pub unsafe extern "C" fn rune_ui_pointer_move(inst: *mut RuneUiInstance, phys_x: f32, phys_y: f32) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let (x, y) = to_view_pt(inst, phys_x, phys_y);
@@ -300,10 +303,12 @@ pub unsafe extern "C" fn rune_ui_pointer_button(
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let (x, y) = to_view_pt(inst, phys_x, phys_y);
         let rt = inst.host.runtime_mut();
+
         match (button, down != 0) {
             (0, true) => rt.pointer_down(x, y),
             (0, false) => rt.pointer_up(x, y),
@@ -325,6 +330,7 @@ pub unsafe extern "C" fn rune_ui_pointer_leave(inst: *mut RuneUiInstance) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         inst.host.runtime_mut().pointer_leave();
@@ -336,6 +342,7 @@ pub unsafe extern "C" fn rune_ui_pointer_cancel(inst: *mut RuneUiInstance) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         inst.host.runtime_mut().cancel_pointer();
@@ -349,13 +356,15 @@ fn decode_mods(bits: u8) -> Mods {
     let ctrl = (bits & 2) != 0;
     let alt = (bits & 4) != 0;
     let win = (bits & 8) != 0;
+    // On Windows/Linux, AltGr arrives as Ctrl+Alt; never treat it as a Cmd/Ctrl shortcut.
+    let alt_gr = cfg!(not(target_os = "macos")) && ctrl && alt;
     Mods {
         shift,
         ctrl,
         alt,
         logo: win,
-        // The modifier of most shortcuts: Command on macOS, Ctrl elsewhere.
-        cmd: win || (ctrl && cfg!(not(target_os = "macos"))),
+        // The modifier of most shortcuts: Command on macOS, Ctrl elsewhere (excluding AltGr).
+        cmd: win || (ctrl && !alt_gr && cfg!(not(target_os = "macos"))),
     }
 }
 
@@ -371,28 +380,39 @@ pub unsafe extern "C" fn rune_ui_wheel(
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let (x, y) = to_view_pt(inst, phys_x, phys_y);
         let scale_pt = 48.0_f32;
+        let is_smooth = (mods_bits & 0x10) != 0;
+        let mods = decode_mods(mods_bits);
+        // Only fold horizontal wheel into ticks when Shift is held, so horizontal trackpad swipes
+        // do not turn vertical knobs.
+        let ticks = if dy_notches != 0.0 {
+            Some(dy_notches)
+        } else if mods.shift && dx_notches != 0.0 {
+            Some(dx_notches)
+        } else {
+            None
+        };
         let ev = WheelEvent::new(dx_notches * scale_pt, dy_notches * scale_pt)
             .at(x, y)
-            .mods(decode_mods(mods_bits))
-            .notch(true)
-            .ticks(Some(if dy_notches.abs() >= dx_notches.abs() {
-                dy_notches
-            } else {
-                dx_notches
-            }));
+            .mods(mods)
+            .notch(!is_smooth)
+            .ticks(ticks);
         inst.host.runtime_mut().wheel_event(ev);
     }));
 }
 
 fn map_vk_to_key(vk: u32, mods: Mods, is_key_up: bool) -> Option<Key> {
     // With Option alone a Mac key types a character, which comes through `rune_ui_char`.
+    // On Windows/Linux, Ctrl+Alt is AltGr and also types a character via `rune_ui_char`.
     let mac = cfg!(target_os = "macos");
-    let shortcut = mods.ctrl || (mac && mods.cmd);
-    let allow_printable = is_key_up || shortcut || (mods.alt && !mac);
+    let alt_gr = !mac && mods.ctrl && mods.alt;
+    let shortcut = (!alt_gr && mods.ctrl) || (mac && mods.cmd);
+    let allow_printable = is_key_up || shortcut || (!alt_gr && mods.alt && !mac);
+
     match vk {
         0x08 => Some(Key::Backspace),
         0x09 => Some(Key::Tab),
@@ -408,7 +428,7 @@ fn map_vk_to_key(vk: u32, mods: Mods, is_key_up: bool) -> Option<Key> {
         0x28 => Some(Key::Down),
         0x2E => Some(Key::Delete),
         // Function keys F1..F12 (needed for F2 scene/node rename & Automation Key Learn)
-        0x70..=0x7B => Some(Key::Text(format!("F{}", vk - 0x6F))),
+        0x70..=0x7B => Some(Key::Function((vk - 0x6F) as u8)),
         // Numpad +/- for zoom shortcuts when Ctrl is held
         0x6B if shortcut => Some(Key::Text("+".to_string())),
         0x6D if shortcut => Some(Key::Text("-".to_string())),
@@ -435,16 +455,11 @@ fn map_vk_to_key(vk: u32, mods: Mods, is_key_up: bool) -> Option<Key> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rune_ui_key(
-    inst: *mut RuneUiInstance,
-    vk: u32,
-    mods_bits: u8,
-    down: u8,
-    repeat: u8,
-) {
+pub unsafe extern "C" fn rune_ui_key(inst: *mut RuneUiInstance, vk: u32, mods_bits: u8, down: u8, repeat: u8) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let mods = decode_mods(mods_bits);
@@ -453,6 +468,7 @@ pub unsafe extern "C" fn rune_ui_key(
         };
         let ev = KeyEvent { key, mods };
         let rt = inst.host.runtime_mut();
+
         if down != 0 {
             if repeat != 0 {
                 rt.repeat_key(ev);
@@ -465,22 +481,47 @@ pub unsafe extern "C" fn rune_ui_key(
     }));
 }
 
+/// 1 when Rune has a use for a key press, 0 when the host should have it (`crate::takes_key`).
+/// Asked before the press goes to `rune_ui_key` and `rune_ui_char`, with `vk` and `mods_bits` as
+/// they take them and `typed`, the character the key types (0 for none).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rune_ui_char(
-    inst: *mut RuneUiInstance,
-    utf16_unit: u32,
-    mods_bits: u8,
-) {
+pub unsafe extern "C" fn rune_ui_takes_key(inst: *mut RuneUiInstance, vk: u32, mods_bits: u8, typed: u32) -> u8 {
+    if inst.is_null() {
+        return 0;
+    }
+
+    catch_unwind(AssertUnwindSafe(|| {
+        let inst = unsafe { &*inst };
+        let mods = decode_mods(mods_bits);
+        let key = map_vk_to_key(vk, mods, false).or_else(|| {
+            char::from_u32(typed)
+                .filter(|c| !c.is_control())
+                .map(|c| Key::Text(c.to_string()))
+        });
+
+        match key {
+            Some(key) => u8::from(takes_key(&inst.host.runtime().state, &KeyEvent { key, mods })),
+            None => 0,
+        }
+    }))
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rune_ui_char(inst: *mut RuneUiInstance, utf16_unit: u32, mods_bits: u8) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         let unit = utf16_unit as u16;
+
         // Ignore control chars handled by WM_KEYDOWN
         if unit < 0x20 || unit == 0x7F {
             return;
         }
+
         let ch = if (0xD800..=0xDBFF).contains(&unit) {
             inst.high_surrogate = Some(unit);
             return;
@@ -495,11 +536,23 @@ pub unsafe extern "C" fn rune_ui_char(
             inst.high_surrogate = None;
             char::from_u32(unit as u32)
         };
+
         if let Some(c) = ch {
             let mut mods = decode_mods(mods_bits);
-            // Option went into choosing the character.
-            mods.alt &= cfg!(not(target_os = "macos"));
-            let ev = KeyEvent { key: Key::Text(c.to_string()), mods };
+
+            // Option on macOS and AltGr (Ctrl+Alt) on Windows/Linux went into choosing the character.
+            if cfg!(target_os = "macos") {
+                mods.alt = false;
+            } else if mods.ctrl && mods.alt {
+                mods.ctrl = false;
+                mods.alt = false;
+                mods.cmd = false;
+            }
+
+            let ev = KeyEvent {
+                key: Key::Text(c.to_string()),
+                mods,
+            };
             inst.host.runtime_mut().key(ev);
         }
     }));
@@ -510,6 +563,7 @@ pub unsafe extern "C" fn rune_ui_focus(inst: *mut RuneUiInstance, focused: u8) {
     if inst.is_null() {
         return;
     }
+
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &mut *inst };
         inst.host.runtime_mut().window_focus(focused != 0);
@@ -523,8 +577,10 @@ pub unsafe extern "C" fn rune_ui_get_cursor(inst: *mut RuneUiInstance) -> u32 {
     if inst.is_null() {
         return 0;
     }
+
     catch_unwind(AssertUnwindSafe(|| {
         let inst = unsafe { &*inst };
+
         match inst.host.runtime().cursor() {
             Cursor::Pointer => 1,
             Cursor::Text => 2,

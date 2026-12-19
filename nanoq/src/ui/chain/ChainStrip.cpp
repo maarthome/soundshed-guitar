@@ -191,6 +191,11 @@ Ptr Shell::BuildChain(bool dropStrip, const std::shared_ptr<chain::HitMap>& drop
 
     if (!dropStrip && !isCompositePreset && mMixTab && MultiRigShown())
     {
+        if (mWide || PlayStageShown())
+        {
+            mChainAreaHeight = 260.0f + SceneRowHeight();
+        }
+
         return BuildInlineMixer();
     }
 
@@ -405,12 +410,6 @@ Ptr Shell::BuildChain(bool dropStrip, const std::shared_ptr<chain::HitMap>& drop
             mChainFocused = true;
         };
         card->onMenu = [this, nodeId] { OpenNodeMenu(nodeId); };
-        card->onMove = [this, nodeId](int step) {
-            if (const auto target = MoveTarget(nodeId, step); !target.empty())
-            {
-                mSession.Commands().MoveNode(nodeId, target);
-            }
-        };
         card->onPowerMenu = [this, nodeId](el::point at) {
             if (const auto* n = mState.activePreset ? mState.activePreset->graph.FindNode(nodeId) : nullptr)
             {
@@ -421,6 +420,12 @@ Ptr Shell::BuildChain(bool dropStrip, const std::shared_ptr<chain::HitMap>& drop
         // Splitters and mixers stay put, as on the web (isProtectedSignalPathNode).
         if (card->BoundaryKind() == NodeCard::Boundary::None && canBypass)
         {
+            card->onMove = [this, nodeId](int step) {
+                if (const auto target = MoveTarget(nodeId, step); !target.empty())
+                {
+                    mSession.Commands().MoveNode(nodeId, target);
+                }
+            };
             card->onDrag = [this, nodeId](el::point from, el::point to, bool done) {
                 DragCard(nodeId, from, to, done);
             };
@@ -932,13 +937,14 @@ Ptr Shell::BuildChain(bool dropStrip, const std::shared_ptr<chain::HitMap>& drop
         if (!mWrapChain)
         {
             const float lineWidth = 2.0f * indent + 2.0f * kWireEndWidth + widest + hScrollExtra;
-            return withFloatingAdd(
-                centred(HScroll(Pad(0, padTop, 0, padBottom, FixedWidth(lineWidth, Col(rows)))), wanted));
+            return withFloatingAdd(centred(
+                KeptHScroll(Pad(0, padTop, 0, padBottom, FixedWidth(lineWidth, Col(rows))), mChainHScroll), wanted));
         }
 
         if (wanted > area)
         {
-            return withFloatingAdd(FixedHeight(area, VScroll(Pad(0, padTop, 0, padBottom, Col(rows)))));
+            return withFloatingAdd(
+                FixedHeight(area, KeptVScroll(Pad(0, padTop, 0, padBottom, Col(rows)), mChainVScroll)));
         }
 
         return withFloatingAdd(centred(Pad(0, padTop, 0, padBottom, Col(rows)), wanted));
@@ -951,14 +957,15 @@ Ptr Shell::BuildChain(bool dropStrip, const std::shared_ptr<chain::HitMap>& drop
     {
         const float lineWidth = 2.0f * indent + 2.0f * kWireEndWidth + widest + hScrollExtra;
         auto block = FixedWidth(lineWidth, Col(rows));
-        return withFloatingAdd(Col({std::make_shared<el::element>(),
-                                    FixedHeight(total + padY, HScroll(Pad(0, padTop, 0, padBottom, block))),
-                                    std::make_shared<el::element>()}));
+        return withFloatingAdd(
+            Col({std::make_shared<el::element>(),
+                 FixedHeight(total + padY, KeptHScroll(Pad(0, padTop, 0, padBottom, block), mChainHScroll)),
+                 std::make_shared<el::element>()}));
     }
 
     if (total + padY > stageHeight)
     {
-        return withFloatingAdd(VScroll(Pad(0, padTop, 0, padBottom, Col(rows))));
+        return withFloatingAdd(KeptVScroll(Pad(0, padTop, 0, padBottom, Col(rows)), mChainVScroll));
     }
 
     return withFloatingAdd(
@@ -1307,11 +1314,11 @@ Ptr Shell::BuildReadOnlyChain(const guitarfx::SignalGraph& graph, bool showMissi
     totalWidth += outputW;
 
     const float padX = 16.0f;
-    const float padTop = 18.0f;
+    const float padTop = 22.0f;
     const float padBottom = 14.0f;
     auto inner = Pad(padX, padTop, padX, padBottom, FixedWidth(totalWidth, FixedHeight(totalHeight, Row(rowParts))));
     const float boxHeight = totalHeight + padTop + padBottom + 10.0f;
-    return FixedHeight(boxHeight, Over(HScroll(inner), el::share(Surface(mTheme.Panel(), mTheme.Border(), 10.0f))));
+    return FixedHeight(boxHeight, Over(HScroll(inner), el::share(Surface(mTheme.Panel(), mTheme.ModalRule(), 10.0f))));
 }
 
 namespace

@@ -6,6 +6,7 @@
  */
 
 import { postMessage } from "../bridge.js";
+import { showConfirm } from "../dialogs.js";
 import type { IncomingPayload } from "../messages/types.js";
 import { escapeHtml } from "../utils.js";
 import { effectiveLabels, isArpeggioStyle, renderRunCard, renderArpeggioControls, watchRunCard } from "./arpeggioView.js";
@@ -35,6 +36,7 @@ import { bindSetupMenu, instrumentLabel, showSetupChoices } from "./setupMenu.js
 import { loadSettings, MAX_CAPO, saveSettings, viewRequest, type ProgressionRequest } from "./state.js";
 import type { ScaleGuideCatalog, ScaleGuideLabels, ScaleGuideMode, ScaleGuideSettings, ScaleGuideView } from "./types.js";
 import { tr, trHtml } from "../i18n.js";
+import { topOpenModal } from "../modalEscape.js";
 
 const FALLBACK_KEYS = ["C", "C♯/D♭", "D", "D♯/E♭", "E", "F", "F♯/G♭", "G", "G♯/A♭", "A", "A♯/B♭", "B"];
 const INSTRUMENT_GROUPS: ReadonlyArray<[string, string]> = [
@@ -324,11 +326,14 @@ function bindEvents(root: HTMLElement): void {
     }
   });
 
-  // The arrow keys step a progression, unless a field has them.
+  // The arrow keys step a progression, unless a field or a dialog over the page has them.
   document.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement | null;
 
     if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || !view?.progression || draft) {
+      return;
+    }
+    if (event.defaultPrevented || topOpenModal()) {
       return;
     }
 
@@ -439,15 +444,15 @@ function bindEditor(): void {
   });
 
   element<HTMLButtonElement>("sg-editor-delete")?.addEventListener("click", () => {
-    if (!draft?.id) {
-      return;
-    }
-
+    if (!draft?.id) return;
     const id = draft.id;
-    userProgressions = mine().filter((p) => p.id !== id);
-    saveProgressions(userProgressions);
-    draft = null;
-    change({ progression: "" });
+    void showConfirm(`${tr("common.delete")} "${draft.name.trim() || id}"?`, tr("common.delete")).then((ok) => {
+      if (!ok || draft?.id !== id) return;
+      userProgressions = mine().filter((p) => p.id !== id);
+      saveProgressions(userProgressions);
+      draft = null;
+      change({ progression: "" });
+    });
   });
 }
 

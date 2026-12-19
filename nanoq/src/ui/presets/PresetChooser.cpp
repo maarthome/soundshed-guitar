@@ -839,7 +839,14 @@ Ptr Shell::BuildPresetChooser()
             [this, folderId, folderName] {
                 OpenConfirm(Tr("common.deleteFolder"),
                             Tr("presets.deleteItsPresetsStayIn", {{"folderName", folderName}}), Tr("common.delete"),
-                            [this, folderId] { mSession.Commands().DeletePresetFolder(folderId); });
+                            [this, folderId] {
+                                if (mQuery.folderId == folderId)
+                                {
+                                    mQuery.folderId = kPresetFolderAll;
+                                }
+
+                                mSession.Commands().DeletePresetFolder(folderId);
+                            });
             },
             true);
 
@@ -883,15 +890,7 @@ Ptr Shell::BuildPresetCard(const PresetSummary& p)
         mLive.Feed(card, [](PresetCard& c) { return c.Tick(); });
     }
 
-    card->onClick = [this, id = p.id] {
-        if (id != mState.activePresetId)
-        {
-            mLoadingPresetId = id;
-        }
-
-        LoadWithConfirm(id);
-        RebuildPresetChooser(); // posted: this card is still running its click
-    };
+    card->onClick = [this, id = p.id] { LoadWithConfirm(id); };
     card->onMenu = [this, p](el::point) { OpenPresetRowMenu(p); };
     card->onRate = [this, id = p.id](int rating) { mSession.Commands().SetPresetRating(id, rating); };
     card->onToggleMixer = [this, id = p.id](bool add) {

@@ -63,8 +63,22 @@ guitarfx::uiclient::NodeDropTarget Shell::DropTargetAt(el::point to, const std::
         target.kind = NodeDropTarget::Kind::Node;
         target.nodeId = card.nodeId;
         target.incoming = incoming;
-        target.isLeftOfDragged = dragged != nullptr && (card.bounds.left + card.bounds.right) <
-                                                           (dragged->bounds.left + dragged->bounds.right);
+
+        if (dragged != nullptr)
+        {
+            const float cardMidY = (card.bounds.top + card.bounds.bottom) * 0.5f;
+            const float dragMidY = (dragged->bounds.top + dragged->bounds.bottom) * 0.5f;
+            const float rowTol = std::min(card.bounds.height(), dragged->bounds.height()) * 0.5f;
+            const bool sameRow = std::abs(cardMidY - dragMidY) <= rowTol;
+            target.isLeftOfDragged =
+                sameRow ? (card.bounds.left + card.bounds.right) < (dragged->bounds.left + dragged->bounds.right)
+                        : cardMidY < dragMidY;
+        }
+        else
+        {
+            target.isLeftOfDragged = false;
+        }
+
         break;
     }
 
@@ -450,10 +464,20 @@ void Shell::DragResourceToChain(const ResourceChainDrag& drag, el::point to, boo
         return;
     }
 
-    const auto applyId = [this, hitNode, resourceType = drag.resourceType, slot = *hitSlot](const std::string& id) {
+    const std::string activePresetId = mState.activePreset ? mState.activePreset->id : std::string();
+    const auto alive = std::weak_ptr<bool>(mAlive);
+    const auto applyId = [this, activePresetId, hitNode, resourceType = drag.resourceType,
+                          slot = *hitSlot](const std::string& id) {
+        if (!mState.activePreset || (!activePresetId.empty() && mState.activePreset->id != activePresetId) ||
+            mState.activePreset->graph.FindNode(hitNode) == nullptr)
+        {
+            return false;
+        }
+
         mSession.Commands().SetNodeResource(hitNode, resourceType, id, slot.resourceIndex);
         NoteChainEdit();
         Mark(kChain | kPage);
+        return true;
     };
 
     switch (drag.kind)
@@ -496,7 +520,12 @@ void Shell::DragResourceToChain(const ResourceChainDrag& drag, el::point to, boo
             drag.resourceType == "ir" ? (drag.tone.gear == "space" ? "reverb" : "cab") : drag.tone.gear;
         mSession.Tones().ImportTone3000(
             drag.tone, drag.model, drag.resourceType, cat,
-            [this, applyId, name = drag.name](const std::string& id, const std::string& error) {
+            [this, alive, applyId, name = drag.name](const std::string& id, const std::string& error) {
+                if (alive.expired())
+                {
+                    return;
+                }
+
                 if (!error.empty() || id.empty())
                 {
                     ShowToast(Tr("common.tone3000"),
@@ -504,8 +533,10 @@ void Shell::DragResourceToChain(const ResourceChainDrag& drag, el::point to, boo
                     return;
                 }
 
-                applyId(id);
-                ShowToast(Tr("common.tone3000"), Tr("library.loadedIntoSignalChain", {{"name", name}}), false);
+                if (applyId(id))
+                {
+                    ShowToast(Tr("common.tone3000"), Tr("library.loadedIntoSignalChain", {{"name", name}}), false);
+                }
             });
         break;
     }
@@ -515,9 +546,14 @@ void Shell::DragResourceToChain(const ResourceChainDrag& drag, el::point to, boo
         const auto tone = drag.tone;
         const auto resourceType = drag.resourceType;
         const auto name = drag.name;
-        mSession.Tones().Tone3000Models(tone.id, [this, tone, resourceType, name, applyId](
+        mSession.Tones().Tone3000Models(tone.id, [this, alive, tone, resourceType, name, applyId](
                                                      const std::vector<guitarfx::uiclient::tone3000::Model>& models,
                                                      const std::string& error) {
+            if (alive.expired())
+            {
+                return;
+            }
+
             if (!error.empty() || models.empty())
             {
                 ShowToast(Tr("common.tone3000"),
@@ -540,10 +576,13 @@ void Shell::DragResourceToChain(const ResourceChainDrag& drag, el::point to, boo
 
             if (mState.FindLibraryResource(resourceType, existingId) != nullptr)
             {
-                applyId(existingId);
-                ShowToast(Tr("common.tone3000"),
-                          Tr("library.loadedIntoSignalChain", {{"name", (chosen->name.empty() ? name : chosen->name)}}),
-                          false);
+                if (applyId(existingId))
+                {
+                    ShowToast(Tr("common.tone3000"),
+                              Tr("library.loadedIntoSignalChain",
+                                 {{"name", (chosen->name.empty() ? name : chosen->name)}}),
+                              false);
+                }
                 return;
             }
 
@@ -551,7 +590,12 @@ void Shell::DragResourceToChain(const ResourceChainDrag& drag, el::point to, boo
             const std::string chosenName = chosen->name.empty() ? name : chosen->name;
             mSession.Tones().ImportTone3000(
                 tone, *chosen, resourceType, cat,
-                [this, applyId, chosenName](const std::string& id, const std::string& importErr) {
+                [this, alive, applyId, chosenName](const std::string& id, const std::string& importErr) {
+                    if (alive.expired())
+                    {
+                        return;
+                    }
+
                     if (!importErr.empty() || id.empty())
                     {
                         ShowToast(Tr("common.tone3000"),
@@ -561,9 +605,11 @@ void Shell::DragResourceToChain(const ResourceChainDrag& drag, el::point to, boo
                         return;
                     }
 
-                    applyId(id);
-                    ShowToast(Tr("common.tone3000"), Tr("library.loadedIntoSignalChain", {{"name", chosenName}}),
-                              false);
+                    if (applyId(id))
+                    {
+                        ShowToast(Tr("common.tone3000"), Tr("library.loadedIntoSignalChain", {{"name", chosenName}}),
+                                  false);
+                    }
                 });
         });
         break;
@@ -776,9 +822,11 @@ bool Shell::DropFiles(const el::drop_info& info)
         return !resourceType.empty();
     }
 
-    // Into the library where it is, and into that effect's (first) slot.
+    // Into the library where it is, and into that effect's matching resource slot.
+    const auto slot = ResourceDropSlotForNode(nodeId, resourceType);
+    const int slotIndex = slot ? slot->resourceIndex : 0;
     const auto name = guitarfx::util::PathToUtf8(guitarfx::util::PathFromUtf8(path).stem());
-    mSession.Commands().SaveLocalLibraryResource(resourceType, path, name, nlohmann::json::object(), nodeId, 0);
+    mSession.Commands().SaveLocalLibraryResource(resourceType, path, name, nlohmann::json::object(), nodeId, slotIndex);
     NoteChainEdit();
     return true;
 }

@@ -140,6 +140,8 @@ std::string Shell::ScaleGuideSignature() const
            (progressions != mState.appSettings.end() ? progressions->dump() : std::string()) + "|" +
            std::to_string(mScaleGuideStep) + "|" + std::to_string(mScaleGuideAnchor) + "|" +
            std::to_string(mScaleGuidePrevious.size()) + (ScaleGuidePlaying() ? "|playing" : "") +
+           (mScaleGuideListening ? "|listening" : "") + (mScaleGuideHeard.hasKey ? "|heardKey" : "") +
+           (mScaleGuideHeard.hasChord ? "|heardChord" : "") + "|" + std::to_string(mScaleGuideRound) +
            // A draft's chords and id, not its name: typing the name never rebuilds the page.
            (mScaleGuideDraft ? "|draft" + mScaleGuideDraft->id + "|" + std::to_string(mScaleGuideDraftDegree) +
                                    mScaleGuideDraftQuality + "|" + nlohmann::json(mScaleGuideDraft->chords).dump()
@@ -193,9 +195,9 @@ void Shell::ChangeScaleGuide(const std::function<void(sg::Settings&)>& edit)
 
 bool Shell::ScaleGuideArrow(bool forward)
 {
-    // The arrow keys step a progression, unless a field has them or one is being written.
-    if (mPage != Page::Jam || mJamSection != JamSection::Scales || mOverlay || mScaleGuideDraft ||
-        !mScaleGuideView.contains("progression"))
+    // The arrow keys step a progression, unless a field, overlay, dropdown, or flyout has them.
+    if (mPage != Page::Jam || mJamSection != JamSection::Scales || mOverlay || mDropdown || mThemeFlyout ||
+        mScaleGuideDraft || !mScaleGuideView.contains("progression"))
     {
         return false;
     }
@@ -217,9 +219,31 @@ void Shell::StartScaleGuideDraft(sg::UserProgression draft)
         mScaleGuideDraftName = box;
         mScaleGuideDraftNameField = el::share(std::move(element));
         mScaleGuideDraftName->on_text = [this](std::string_view text) {
+            // At most 40 characters, as the web UI's maxlength: cut between characters, never
+            // inside one, and the box shows what is kept.
+            constexpr std::size_t kMaxCharacters = 40;
+            std::size_t end = 0;
+
+            for (std::size_t count = 0; end < text.size() && count < kMaxCharacters; ++count)
+            {
+                ++end;
+
+                while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80)
+                {
+                    ++end;
+                }
+            }
+
+            const std::string kept(text.substr(0, end));
+
+            if (end < text.size() && mScaleGuideDraftName)
+            {
+                mScaleGuideDraftName->set_text(kept);
+            }
+
             if (mScaleGuideDraft)
             {
-                mScaleGuideDraft->name = std::string(text).substr(0, 40);
+                mScaleGuideDraft->name = kept;
             }
         };
     }
@@ -278,9 +302,9 @@ Ptr Shell::BuildScaleGuideEditor()
 
     // Add a chord: a degree (with the note it lands on in this key) and a quality.
     const auto keys = catalog["keys"];
-    const auto degreeText = [&](int offset) {
+    const auto degreeText = [keys, key = settings.key](int offset) {
         return sg::DisplayNumeral(sg::kDegreeNumerals[static_cast<std::size_t>(offset)]) + " \xC2\xB7 " +
-               keys[static_cast<std::size_t>((settings.key + offset) % 12)].get<std::string>();
+               keys[static_cast<std::size_t>((key + offset) % 12)].get<std::string>();
     };
     auto degree = std::make_shared<PickerField>(mTheme, mIcons);
     degree->Set(degreeText(mScaleGuideDraftDegree));
@@ -871,7 +895,10 @@ Ptr Shell::BuildScaleGuide(float width)
 
     // How loud Play's guitar is going into the preset, like its volume knob: the web's range.
     auto level = std::make_shared<LevelSlider>(mTheme, settings.playVolume);
-    level->onCommit = [keep](int percent) { keep([percent](sg::Settings& s) { s.playVolume = percent; }); };
+    level->onCommit = [this, keep](int percent) {
+        mSession.Commands().SetScaleGuideVolume(percent / 100.0);
+        keep([percent](sg::Settings& s) { s.playVolume = percent; });
+    };
     auto instrumentTip = instrument;
     instrumentTip->Tooltip(Tr("jam.instrumentTuningCapoAndHand"));
 
@@ -1312,9 +1339,9 @@ Ptr Shell::BuildScaleGuide(float width)
             tab->onBar = [this, volume](int chord) {
                 // The bar's chord on the neck, and that bar alone played, in place of what was sounding.
                 ScaleGuideStep(chord);
-                const auto request =
-                    sg::ViewRequest(sg::LoadSettings(mState.appSettings), sg::LoadProgressions(mState.appSettings),
-                                    mScaleGuideStep, {}, mScaleGuideAnchor);
+                const auto request = sg::ViewRequest(
+                    sg::LoadSettings(mState.appSettings), sg::LoadProgressions(mState.appSettings), mScaleGuideStep, {},
+                    mScaleGuideAnchor, mScaleGuideDraft ? &*mScaleGuideDraft : nullptr);
                 ExpectScaleGuideSound(kPlayRequestGraceSec);
                 mSession.Commands().PlayScaleGuide(request, volume(), mScaleGuideStep);
             };

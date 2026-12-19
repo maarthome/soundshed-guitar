@@ -129,7 +129,7 @@ struct MidiModeOption
 enum class MidiLearnMenuAction
 {
     Learn,
-    LearnToggle,       // on global.tuner: each press switches it (Learn is the latch there)
+    LearnToggle, // on global.tuner: each press switches it (Learn is the latch there)
     LearnPreset,
     LearnPresetToggle, // on an effect's on/off: each press switches it (LearnPreset is the latch there)
     Cancel,
@@ -162,7 +162,7 @@ struct MidiLearnMenuItem
 /// to show the user ("Cleared MIDI mapping for Gain"), or why it could not ("all 16 custom slots
 /// are in use"); empty for a learn that started.
 std::string RunMidiLearnMenuAction(UiCommands& commands, const ClientState& state, MidiLearnMenuAction action,
-                                   const MidiLearnTarget& target);
+                                   const MidiLearnTarget& target, bool* refused = nullptr);
 
 // ── The panel ─────────────────────────────────────────────────────────────────────
 

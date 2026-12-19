@@ -1568,24 +1568,26 @@ bool PracticeTool::LoadProject(const std::string& projectId)
         return false;
     }
 
+    const bool sameTrack = IsSameTrackPath(Track().filePath, it->filePath);
+
+    if (!sameTrack && !IsReloadablePath(it->filePath))
+    {
+        Changed();
+        return false;
+    }
+
     if (!it->presetId.empty() && mClient.State().FindPresetSummary(it->presetId) != nullptr &&
         mClient.State().activePresetId != it->presetId)
     {
         mCommands.LoadPreset(it->presetId);
     }
 
-    if (IsSameTrackPath(Track().filePath, it->filePath))
+    if (sameTrack)
     {
         mCommands.SetSetting(settings::kPracticeToolLastProjectId, projectId);
         ApplyProject(*it);
         Changed();
         return true;
-    }
-
-    if (!IsReloadablePath(it->filePath))
-    {
-        Changed();
-        return false;
     }
 
     mCommands.SetSetting(settings::kPracticeToolLastProjectId, projectId);
@@ -1719,7 +1721,7 @@ std::string PracticeTool::AddLink(const std::string& projectId, const std::strin
     trimmedTitle = first == std::string::npos
                        ? std::string()
                        : trimmedTitle.substr(first, trimmedTitle.find_last_not_of(" \t") - first + 1);
-    it->links.push_back({NewId("ptlink"), trimmedTitle.substr(0, 200), *normalized});
+    it->links.push_back({NewId("ptlink"), TruncateUtf8(trimmedTitle, 200), *normalized});
     WriteProjects(projects); // savedAt untouched: a link is not a re-save
     Changed();
     return "added";

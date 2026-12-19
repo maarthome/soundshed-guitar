@@ -77,6 +77,14 @@
   both tools in order until a file stops changing, and keeps its line endings.
   CI fails a push whose C++ is off the standard (`node tools/format-cpp.mjs
   --check`, the format job in `cpp-structure.yml`).
+- **Rust (nano-rune) has the same rules:** `node tools/format-rust.mjs --changed`
+  runs rustfmt (`nano-rune/rustfmt.toml`: 120 columns, as the C++) and then adds
+  the same blank lines before and after `if`/`for`/`while`/`loop`/`match`
+  statements that uncrustify adds to the C++ (rustfmt keeps blank lines but cannot
+  add them). CI fails a push whose Rust is off the standard (`--check`,
+  `rust-format.yml`).
+- A commit that only reformats (a whole-tree sweep with either script) goes in
+  `.git-blame-ignore-revs` by its full hash, so `git blame` looks past it.
 - The script pins the tool versions (clang-format 22.1.3, uncrustify 0.83.0) and
   refuses others, since another version formats differently. Visual Studio's
   copy of clang-format (`VC/Tools/Llvm/x64/bin`) is found on its own if it is

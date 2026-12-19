@@ -21,7 +21,6 @@ const SELF_HANDLED = new Set([
   "tuner-modal",
   "metronome-modal",
   "midi-modal",
-  "resource-browser-modal",
   "update-modal",
   "layout-designer-modal",
   "user-input-calibration-modal",
@@ -67,13 +66,13 @@ export function topOpenModal(root: ParentNode = document): HTMLElement | null {
 export function modalCloseControl(modal: HTMLElement): HTMLElement | null {
   const ownedBy = (el: Element): boolean => el.closest(".modal") === modal;
   const visible = (el: HTMLElement): boolean => !(el as HTMLButtonElement).disabled && isShown(el);
-  const close = Array.from(modal.querySelectorAll<HTMLElement>(".modal-close, .eq-modal-close"))
+  const close = Array.from(modal.querySelectorAll<HTMLElement>(".modal-close, .eq-modal-close, [data-modal-close]"))
     .find((el) => ownedBy(el) && visible(el));
   if (close) {
     return close;
   }
   return Array.from(modal.querySelectorAll<HTMLButtonElement>("button"))
-    .find((el) => ownedBy(el) && visible(el) && /^(cancel|close)$/i.test(el.textContent?.trim() ?? "")) ?? null;
+    .find((el) => ownedBy(el) && visible(el) && (/^(cancel|close)$/i.test(el.textContent?.trim() ?? "") || /cancel|close/i.test(el.id))) ?? null;
 }
 
 function closeModal(modal: HTMLElement): boolean {

@@ -165,9 +165,9 @@ Ptr Shell::WithSectionNav(SectionNav nav, Ptr content)
         const bool compactSide = !mWide;
         const float padLeft = compactSide ? 12.0f : 24.0f;
         const float padRight = compactSide ? 10.0f : 12.0f;
-        const float totalWidth = compactSide
-                                     ? (nav.sideWidth > 0.0f ? nav.sideWidth : (StageWidth() >= 760.0f ? 180.0f : 160.0f))
-                                     : (208.0f + 36.0f);
+        const float totalWidth =
+            compactSide ? (nav.sideWidth > 0.0f ? nav.sideWidth : (StageWidth() >= 760.0f ? 180.0f : 160.0f))
+                        : (208.0f + 36.0f);
         const float kWidth = totalWidth - padLeft - padRight;
         std::vector<Ptr> column{VGap(nav.top)};
 
@@ -228,9 +228,25 @@ Ptr Shell::WithSectionNav(SectionNav nav, Ptr content)
     }
 
     // Very narrow (portrait phone) with alwaysTree: stack a vertical scrolling treeview above the
-    // content rather than collapsing folders into a horizontal chip strip.
+    // content rather than collapsing folders into a horizontal chip strip, keeping account/tools.
     if (nav.alwaysTree)
     {
+        std::vector<Ptr> top;
+
+        if (account)
+        {
+            top.push_back(account);
+            top.push_back(HGap(8));
+        }
+
+        top.push_back(Stretch());
+
+        for (auto& tool : nav.compactTools)
+        {
+            top.push_back(std::move(tool));
+            top.push_back(HGap(6));
+        }
+
         std::vector<Ptr> rows;
 
         for (auto& item : nav.items)
@@ -242,7 +258,18 @@ Ptr Shell::WithSectionNav(SectionNav nav, Ptr content)
             rows.push_back(VGap(4));
         }
 
-        return Col({FixedHeight(150.0f, VScroll(Pad(10, 6, 10, 6, Col(rows)))), rule(false), content});
+        std::vector<Ptr> stacked;
+
+        if (account || !nav.compactTools.empty())
+        {
+            stacked.push_back(FixedHeight(metrics::Touch() ? 46.0f : 38.0f, Pad(10, 4, 6, 4, Row(std::move(top)))));
+            stacked.push_back(rule(false));
+        }
+
+        stacked.push_back(FixedHeight(150.0f, VScroll(Pad(10, 6, 10, 6, Col(rows)))));
+        stacked.push_back(rule(false));
+        stacked.push_back(content);
+        return Col(std::move(stacked));
     }
 
     // At the compact size: the chips across the top, the tools at their right.

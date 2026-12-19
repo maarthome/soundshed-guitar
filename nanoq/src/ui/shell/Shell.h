@@ -679,7 +679,7 @@ class Shell
     };
     void OpenLayoutEditor(const std::string& nodeId, LayoutEditorStart start, const std::string& layoutId = {});
     void OpenLayoutEditorForEffectType(const std::string& effectType, LayoutEditorStart start,
-                                       const std::string& layoutId = {});
+                                       const std::string& layoutId = {}, const std::string& targetNodeId = {});
     /// `ask`: unsaved changes are kept unless the user says to discard them.
     void CloseLayoutEditor(bool ask);
     /// Per tick: the engine's answers, and the parts an edit left to build again.
@@ -797,7 +797,10 @@ class Shell
     [[nodiscard]] GateLearnTarget NodeGateLearnTarget(const guitarfx::GraphNode& node);
     [[nodiscard]] GateLearnTarget MultibandGateLearnTarget(const guitarfx::GraphNode& node);
     void OpenGlobalGate(el::rect anchor);
-    std::map<std::string, std::string> mGateLearnSeen; // each gate's Learn state when last looked at
+    // Each gate's Learn under way: what sets its threshold when the engine says it is done,
+    // whether the editor is open then or not (ApplyFinishedGateLearns, on each analysis status).
+    std::map<std::string, GateLearnTarget> mGateLearnPending;
+    void ApplyFinishedGateLearns();
     // InputLevelling.cpp: input levelling (the web UI's settings/inputCalibration.ts): the button
     // under the input meter, its flyout of profiles, and the training dialog.
     [[nodiscard]] Ptr BuildInputLevellingButton();
@@ -854,6 +857,8 @@ class Shell
     std::optional<guitarfx::uiclient::tones::PackDetail> mPackDetail; // the pack view last shown,
     Ptr mPackDetailOverlay;                                           // its overlay while open,
     std::string mPackDetailSignature;                                 // and what it showed
+    std::weak_ptr<ScrollAnchor> mPackDetailScroll;                    // its list, kept across a redraw
+    std::string mPackDetailScrollId;                                  // for this pack
     std::optional<guitarfx::uiclient::tones::Tone> mTonesShared;      // the tone a link opened the page on
     // Automation.cpp: MIDI and automation, as the web UI's midiLearnMenu.ts and automationPanel.ts.
     /// A control's right-click MIDI Learn menu, for the address it drives.
@@ -873,6 +878,7 @@ class Shell
     /// Passes a key on to the engine's keyboard mappings when it is mapped, or a key learn waits.
     bool RouteAutomationKey(const el::key_info& k);
     bool mMidiDialogOpen = false;
+    bool mMidiRebuildPosted = false;
     int mMidiDialogTab = 0; // Mappings, Keyboard, MIDI Log
     SlotPtr mMidiDialogBody;
     std::string mMenuLearnSlotId, mMenuLearnLabel; // the learn the right-click menu armed
@@ -886,8 +892,9 @@ class Shell
     std::shared_ptr<IrAlignmentPanel> mIrAlignment;
 
     // LiveSections.cpp: the 3D Spatial panner and the Signal Analyzer, fed live by the engine.
-    /// The section for `node`, or null for an effect without one; `height` is what it needs.
-    [[nodiscard]] Ptr BuildLiveSection(const guitarfx::GraphNode& node, float& height);
+    /// The section for `node`, or null for an effect without one; `height` is what it needs at
+    /// `width`, the section's inner width as the effect page lays it out.
+    [[nodiscard]] Ptr BuildLiveSection(const guitarfx::GraphNode& node, float width, float& height);
     void SyncLiveSection();
     std::weak_ptr<el::element> mSpatialPanner, mAnalyzerPanel;
     std::string mLiveNodeId;
@@ -936,6 +943,7 @@ class Shell
         guitarfx::uiclient::NodeAddress address; // where its loudness is measured; no scope: the output
         SlotPtr slot = MakeSlot();
         std::map<guitarfx::uiclient::DspStatusItem, std::weak_ptr<Text>> values;
+        el::rect popoverAnchor;
     };
 
     void FillDspStatus(const std::shared_ptr<DspStatusView>& view);
@@ -1037,6 +1045,9 @@ class Shell
     Ptr BuildPresetListContent();
     void RebuildPresetList();
     void LoadWithConfirm(const std::string& presetId);
+    /// Starts a community tone preview, asking first if the active non-preview preset has unsaved edits.
+    void PreviewToneWithConfirm(const guitarfx::uiclient::tones::Tone& item, std::string sceneId = {},
+                                std::function<void(bool ok)> onReady = {});
     /// Runs `proceed` (a switch to another preset), asking first when the one playing has unsaved
     /// changes, as the web UI does for every switch it makes: `what` names it ("Load Clean Amp").
     void ConfirmDiscardThen(const std::string& what, std::function<void()> proceed);
@@ -1375,6 +1386,7 @@ class Shell
     bool mPracticeFocusLoopName = false; // the edited loop's name takes the focus once built
     std::string mJamSignature;
     double mPracticeDeletedAt = 0.0; // when the loop shown in the undo banner was deleted
+    std::string mPracticeDeletedId;  // id of the deleted loop so a second delete resets the 10 s timer
 
     // ResourceBrowser.cpp: the model and IR chooser, as the web UI's resource browser
     void OpenResourceBrowser(const std::string& nodeId, const std::string& resourceType, int resourceIndex,
@@ -1610,9 +1622,11 @@ class Shell
     void ClearLooperWithConfirm();
     void SaveLooperWithPrompt();
 
+    /// Over an open dialog it stacks, and its confirm closes that dialog too (what it confirmed
+    /// may reopen it); an `aside` one (the engine's, not the dialog's own question) leaves it open.
     void OpenConfirm(const std::string& title, const std::string& detail, const std::string& confirmLabel,
                      std::function<void()> onYes, const std::string& cancelLabel = Tr("common.cancel"),
-                     std::function<void()> onNo = {});
+                     std::function<void()> onNo = {}, bool aside = false);
     /// Adds the chosen effect after `afterNodeId`, or, with `replaceNodeId`, puts it in that
     /// node's place.
     /// From a cable's + (`plus`), the small Add Effect flyout there, as the web UI's
@@ -1713,6 +1727,7 @@ class Shell
     el::extent mLastSize{0.0f, 0.0f}; // the regions sized to the window are rebuilt when it changes
     bool mPlayStageShown = false;     // the full layout's page slot holds the chain and editor
     float mChainAreaHeight = 0.0f;    // the play stage's chain, as tall as its lines
+    std::weak_ptr<el::port_base> mChainHScroll, mChainVScroll;
     float mChainAreaLimit = 0.0f;     // how tall it may grow, once the bar under it is dragged
     float mChainDragStart = -1.0f;    // the chain's room when that drag began
     // Riff capture's settings, kept while the app runs (RiffDialogs.cpp).
@@ -1755,6 +1770,7 @@ class Shell
     TonesTab mTonesTab = TonesTab::Presets;
     std::string mTonesQuery, mTonesTag;
     int mTonesPage = 1;
+    int mTonesPackStep = 0;  // Packs' Previous (-1) or Next (1), until that page arrives
     bool mTonesMore = false; // another page of presets to load, or of packs to step to
     bool mTonesLoading = false;
     bool mTonesLoaded = false; // the open tab has been asked for since it was opened
@@ -1772,6 +1788,9 @@ class Shell
     Ptr mTonesSearchElement;
     int mToneListener = 0;
     std::string mTonesSignature;
+    // Where Community's list is scrolled: kept across a rebuild (a heart, Load More), reset for a
+    // new list.
+    std::weak_ptr<ScrollAnchor> mTonesScroll;
     TonesSection mTonesSection = TonesSection::Community;
 
     // Your Presets: where it is looking, its own, so browsing here does not move the chooser.
@@ -1780,6 +1799,8 @@ class Shell
     std::shared_ptr<el::basic_input_box> mLocalSearchBox;
     Ptr mLocalSearchElement;
     SlotPtr mLocalGridSlot, mLocalSummarySlot;
+    std::weak_ptr<ScrollAnchor> mLocalScroll; // Your Presets' grid, kept while it shows the same list
+    std::string mLocalScrollKey;
     float mLocalGridWidth = 0.0f;
 
     // Tone 3000: what the browser shows, and the hour's results (TonesTone3000.cpp).
@@ -1822,10 +1843,12 @@ class Shell
     std::weak_ptr<el::element> mChooserActiveCard, mChooserActiveFolder;
     bool mChooserOpen = false;
     std::string mLoadingPresetId;                        // the card clicked, dimmed until it is the one playing
+    std::weak_ptr<el::port_base> mChooserFolderScroll;   // kept across rebuilds
+    std::weak_ptr<el::port_base> mChooserListScroll;     // kept across rebuilds
     std::shared_ptr<el::basic_input_box> mFolderNameBox; // its New Folder Name, kept across rebuilds
     Ptr mFolderNameElement;
     std::string mPadsEditingId;                        // the setlist the pads' bank editor is open on
-    std::optional<std::string> mPadsEditAfterCreate;   // Add bank: edit the new one, not this one, once made
+    std::optional<std::string> mPadsEditAfterCreate;   // Add bank: the new one's id, edited once made
     std::shared_ptr<el::basic_input_box> mPadsNameBox; // the bank editor's name, kept across rebuilds
     Ptr mPadsNameElement;
     guitarfx::uiclient::EffectPadDraft mPadsDraft; // the Effects mode's assignment panel: pad, type, node
@@ -1874,7 +1897,12 @@ class Shell
     };
 
     std::optional<SuspendedOverlay> mSuspendedOverlay;
-    bool mNextOverlayInterrupts = false;                           // the next ShowOverlay is a confirm or prompt
+    bool mNextOverlayInterrupts = false; // the next ShowOverlay is a confirm or prompt
+    // What the engine opens by itself (an alert, the missing models' question) waits while a
+    // confirm is stacked over a dialog: opened then, it would close both, and the confirm's choice
+    // would never run. OnTick opens them in turn once the confirm has its answer.
+    std::vector<std::function<void()>> mWaitingAsides;
+    void OpenAside(std::function<void()> open);
     bool mTunerOpen = false;                                       // the tuner dialog is open
     std::vector<guitarfx::uiclient::Subscription> mInstrumentSubs; // an open dialog's live feeds
     // The Riff Library's folder as typed (in Settings -> General), kept while the page is rebuilt;

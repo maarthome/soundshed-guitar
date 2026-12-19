@@ -11,6 +11,7 @@ import { selectScene } from "../bridge.js";
 import { isDemoAudioPlaying, stopDemoAudio } from "../demoAudio.js";
 import { showNotification } from "../notifications.js";
 import {
+  getActiveDetailsRequestVersion,
   getActiveDetailsSceneId,
   openPresetDetailsView,
   type PresetDetailsBadge,
@@ -246,7 +247,10 @@ function openWithItemData(
     ensurePresetActiveForAudition: async (sceneId) => {
       let startedPreview = false;
       if (previewState.itemId !== itemId) {
-        await previewPreset(itemId, title);
+        const applied = await previewPreset(itemId, title);
+        if (!applied) {
+          return false;
+        }
         startedPreview = true;
         const previewBtn = document.querySelector<HTMLButtonElement>('#preset-details-footer-actions [data-details-action="preview"]');
         syncDetailsPreviewButton(previewBtn, true);
@@ -255,6 +259,7 @@ function openWithItemData(
       if (sceneId && (startedPreview || sceneId !== uiState.activePresetSceneId)) {
         selectScene(sceneId);
       }
+      return true;
     },
     headerActions: [
       {
@@ -299,7 +304,11 @@ function openWithItemData(
           button.disabled = true;
           button.textContent = tr("common.previewing2");
           try {
-            await previewPreset(itemId, title);
+            const applied = await previewPreset(itemId, title);
+            if (!applied) {
+              syncDetailsPreviewButton(button, previewState.itemId === itemId);
+              return;
+            }
             const selectedSceneId = getActiveDetailsSceneId();
             if (selectedSceneId) {
               selectScene(selectedSceneId);
@@ -359,12 +368,19 @@ export async function viewCommunityPreset(
     .catch(() => null);
 
   openWithItemData(itemId, seed, () => archivePromise);
+  const detailsVersion = getActiveDetailsRequestVersion();
 
   // If the full API record adds richer info (e.g. creator bio or full stats),
   // refresh the open modal without restarting the archive download.
   const freshItem = await metaPromise;
   const modal = document.getElementById("preset-details-modal");
-  if (freshItem && version === activeCommunityViewVersion && modal && modal.style.display === "flex") {
+  if (
+    freshItem
+    && version === activeCommunityViewVersion
+    && getActiveDetailsRequestVersion() === detailsVersion
+    && modal
+    && modal.style.display === "flex"
+  ) {
     openWithItemData(itemId, freshItem, () => archivePromise, getActiveDetailsSceneId());
   }
 }

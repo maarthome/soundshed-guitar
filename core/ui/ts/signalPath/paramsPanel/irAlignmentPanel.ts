@@ -490,7 +490,7 @@ function bindWaveDrag(canvas: HTMLCanvasElement, node: GraphNode): void {
       return;
     }
     drag = { pointerId: event.pointerId, startX: event.clientX, startOffset: offsetOf(node), view: waveViewFor(analysis, offsetOf(node)) };
-    canvas.setPointerCapture(event.pointerId);
+    try { canvas.setPointerCapture(event.pointerId); } catch { /* ignore */ }
     canvas.classList.add("is-dragging");
     event.preventDefault();
   });
@@ -498,8 +498,9 @@ function bindWaveDrag(canvas: HTMLCanvasElement, node: GraphNode): void {
     if (!drag || event.pointerId !== drag.pointerId) {
       return;
     }
-    // Shift for fine moves, a tenth of the pointer's travel.
-    const msPerPixel = (drag.view.spanMs / Math.max(1, canvas.clientWidth)) * (event.shiftKey ? 0.1 : 1);
+    // Shift for fine moves, a tenth of the pointer's travel. Use bounding rect width so UI zoom cancels out.
+    const rectWidth = canvas.getBoundingClientRect().width || canvas.clientWidth;
+    const msPerPixel = (drag.view.spanMs / Math.max(1, rectWidth)) * (event.shiftKey ? 0.1 : 1);
     setOffset(node, drag.startOffset + (event.clientX - drag.startX) * msPerPixel, drag.view);
   });
   const end = (event: PointerEvent): void => {
@@ -526,15 +527,17 @@ function bindWaveDrag(canvas: HTMLCanvasElement, node: GraphNode): void {
 }
 
 function bindMatchStrip(canvas: HTMLCanvasElement, node: GraphNode): void {
-  const offsetAt = (event: PointerEvent): number =>
-    ((event.clientX - canvas.getBoundingClientRect().left) / Math.max(1, canvas.clientWidth)) * 2 * MAX_OFFSET_MS - MAX_OFFSET_MS;
+  const offsetAt = (event: PointerEvent): number => {
+    const rect = canvas.getBoundingClientRect();
+    return ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 * MAX_OFFSET_MS - MAX_OFFSET_MS;
+  };
   let pointer: number | null = null;
   canvas.addEventListener("pointerdown", (event) => {
     if (!shown || event.button !== 0) {
       return;
     }
     pointer = event.pointerId;
-    canvas.setPointerCapture(event.pointerId);
+    try { canvas.setPointerCapture(event.pointerId); } catch { /* ignore */ }
     setOffset(node, offsetAt(event));
     event.preventDefault();
   });
@@ -594,7 +597,12 @@ export function bindIrAlignmentControls(node: GraphNode): void {
   const input = root.querySelector<HTMLInputElement>(".ir-alignment-offset-input");
   input?.addEventListener("change", () => {
     const value = Number.parseFloat(input.value);
-    setOffset(node, Number.isFinite(value) ? value : 0);
+    if (Number.isFinite(value)) {
+      setOffset(node, value);
+    } else {
+      // A cleared or unreadable field puts the offset back, as the Graphic EQ's fields do.
+      input.value = String(Number(offsetOf(node).toFixed(3)));
+    }
   });
   root.querySelectorAll<HTMLButtonElement>("[data-nudge]").forEach((button) => {
     button.addEventListener("click", () => setOffset(node, offsetOf(node) + Number.parseFloat(button.dataset.nudge ?? "0")));

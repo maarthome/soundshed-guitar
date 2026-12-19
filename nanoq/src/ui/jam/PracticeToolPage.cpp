@@ -17,6 +17,7 @@
 #include "ui/dialogs/DialogChrome.h"
 #include "ui/input/Focus.h"
 #include "ui/performance/MetronomeWidgets.h"
+#include "ui/widgets/DragScroll.h"
 #include "uiclient/FeatureFlags.h"
 #include "uiclient/Looper.h"
 #include "uiclient/UiShared.generated.h"
@@ -795,7 +796,7 @@ el::color StemAccentColour(const Theme& theme, const std::string& id)
 
 /// Clickable per-stem waveform lane with a colour-coded left accent, active loop tint, and
 /// live playhead indicator (mirrors .practice-tool-stem-wave in the web UI).
-class StemWave final : public el::element, public Drawn
+class StemWave final : public el::element, public Drawn, public TapTarget
 {
   public:
     StemWave(const Theme& theme, el::color accent, std::vector<float> peaks, double duration, bool silenced)
@@ -809,6 +810,11 @@ class StemWave final : public el::element, public Drawn
     }
 
     std::function<void(double seconds)> onSeek;
+
+    bool wants_control() const override
+    {
+        return true;
+    }
 
     el::view_limits limits(const el::basic_context&) const override
     {
@@ -870,7 +876,21 @@ class StemWave final : public el::element, public Drawn
 
     bool click(const el::context& ctx, el::mouse_button btn) override
     {
-        if (btn.state != el::mouse_button::left || !btn.down || mDuration <= 0.0 || !onSeek)
+        if (btn.state != el::mouse_button::left || mDuration <= 0.0 || !onSeek)
+        {
+            return false;
+        }
+
+        if (btn.down)
+        {
+            mDown = true;
+            return true;
+        }
+
+        const bool wasDown = mDown;
+        mDown = false;
+
+        if (!wasDown || ReleasedAway(btn) || !ctx.bounds.includes(btn.pos))
         {
             return false;
         }
@@ -887,6 +907,7 @@ class StemWave final : public el::element, public Drawn
     std::vector<float> mPeaks;
     double mDuration = 0.0;
     bool mSilenced = false;
+    bool mDown = false;
     StemWaveShown mShown;
 };
 
@@ -1081,10 +1102,19 @@ std::string Shell::PracticeToolSignature() const
         s += "|st:" + st.status + ":" + std::to_string(static_cast<int>(st.progress * 100.0)) + ":" +
              (st.cachedAvailable ? "1" : "0") + (st.modelDownloaded ? "1" : "0") + ":" + st.error;
 
+        bool allDefaultGain = !st.stems.empty();
+
         for (const auto& ch : st.stems)
         {
             s += "," + ch.id + (ch.muted ? "m" : "") + (ch.solo ? "s" : "") + (ch.waveformPeaks.empty() ? "" : "w");
+
+            if (std::abs(ch.gain - 1.0) > 0.01)
+            {
+                allDefaultGain = false;
+            }
         }
+
+        s += allDefaultGain ? ":dg1" : ":dg0";
 
         s += "|sm:" + std::to_string(sm.enabled ? 1 : 0) + ":" + std::to_string(sm.valid ? 1 : 0) + ":" +
              std::to_string(static_cast<int>(std::llround(sm.bpm * 10.0))) + ":" +
@@ -1761,6 +1791,12 @@ Ptr Shell::BuildPracticeTool(float width)
             closeBtn->Tooltip(Tr("practice.closeTablature"));
             closeBtn->onClick = [this] {
                 mPracticeTabClosed = true;
+
+                if (mPractice)
+                {
+                    mPracticeTabLoadedGen = mPractice->Track().tab.generation;
+                }
+
                 mPracticeTabTracks.clear();
                 mPracticeTabTrackIdx = 0;
 
@@ -2071,6 +2107,20 @@ Ptr Shell::BuildPracticeTool(float width)
                     return std::to_string(static_cast<int>(std::round(g * 100.0))) + "%";
                 };
                 slider->Update(std::clamp(ch.gain * 0.5, 0.0, 1.0), fmtPct(ch.gain));
+                mLive.Bind(
+                    slider,
+                    [this, stemId = ch.id] {
+                        if (!mPractice)
+                        {
+                            return 1.0;
+                        }
+
+                        const auto& stems = mPractice->Track().stems.stems;
+                        const auto found = std::find_if(stems.begin(), stems.end(),
+                                                        [&stemId](const auto& c) { return c.id == stemId; });
+                        return found != stems.end() ? found->gain : 1.0;
+                    },
+                    [fmtPct](ParamSlider& sl, double g) { sl.Update(std::clamp(g * 0.5, 0.0, 1.0), fmtPct(g)); });
                 slider->onChange = [this, stemId = ch.id, s = slider.get(), fmtPct](double pos) {
                     const double g = std::clamp(pos * 2.0, 0.0, 2.0);
                     s->Update(pos, fmtPct(g));
@@ -2399,11 +2449,24 @@ void Shell::SyncPracticeTabWebView(bool covered, float scale, float dpi)
         return;
     }
 
+    const float stageTop = mWide ? WideHeaderHeight() : metrics::TopBarHeight();
+    const float stageBottom =
+        ViewSize().y - (mWide ? metrics::kWideFooterHeight : metrics::FooterHeight()) -
+        (mLooperOpen ? LooperStripHeight() : 0.0f);
+    const float visTop = std::max(bounds->top, stageTop);
+    const float visBottom = std::min(bounds->bottom, stageBottom);
+
+    if (visBottom - visTop < 40.0f || bounds->right <= bounds->left)
+    {
+        mPracticeTabView->Show(false);
+        return;
+    }
+
     const float k = scale * dpi;
     const int x = static_cast<int>(std::lround(bounds->left * k));
-    const int y = static_cast<int>(std::lround(bounds->top * k));
+    const int y = static_cast<int>(std::lround(visTop * k));
     mPracticeTabView->Place(x, y, static_cast<int>(std::lround(bounds->right * k)) - x,
-                            static_cast<int>(std::lround(bounds->bottom * k)) - y);
+                            static_cast<int>(std::lround(visBottom * k)) - y);
     mPracticeTabView->Show(true);
 
     PushPracticeTabScore();
@@ -2613,7 +2676,7 @@ void Shell::EditPracticeLoop(const std::string& loopId, bool focus)
 
 void Shell::CommitPracticeLoopEdit(bool keep)
 {
-    const auto id = std::exchange(mPracticeEditingLoop, std::string());
+    const auto id = mPracticeEditingLoop;
 
     if (id.empty())
     {
@@ -2622,6 +2685,56 @@ void Shell::CommitPracticeLoopEdit(bool keep)
 
     if (keep && mPracticeLoopName && mPracticeLoopStart && mPracticeLoopEnd)
     {
+        const auto parseTime = [](const std::string& raw) -> std::optional<double> {
+            const auto first = raw.find_first_not_of(" \t\r\n");
+
+            if (first == std::string::npos)
+            {
+                return std::nullopt;
+            }
+
+            const auto last = raw.find_last_not_of(" \t\r\n");
+            const std::string trimmed = raw.substr(first, last - first + 1);
+            const auto colon = trimmed.find(':');
+
+            if (colon != std::string::npos)
+            {
+                char* stopM = nullptr;
+                char* stopS = nullptr;
+                const std::string mPart = trimmed.substr(0, colon);
+                const std::string sPart = trimmed.substr(colon + 1);
+                const double mins = std::strtod(mPart.c_str(), &stopM);
+                const double secs = std::strtod(sPart.c_str(), &stopS);
+
+                if (stopM == mPart.c_str() || *stopM != '\0' || stopS == sPart.c_str() || *stopS != '\0' ||
+                    !std::isfinite(mins) || !std::isfinite(secs) || mins < 0.0 || secs < 0.0 || secs >= 60.0)
+                {
+                    return std::nullopt;
+                }
+
+                return mins * 60.0 + secs;
+            }
+
+            char* stop = nullptr;
+            const double val = std::strtod(trimmed.c_str(), &stop);
+
+            if (stop == trimmed.c_str() || *stop != '\0' || !std::isfinite(val) || val < 0.0)
+            {
+                return std::nullopt;
+            }
+
+            return val;
+        };
+
+        const auto start = parseTime(mPracticeLoopStart->get_utf8());
+        const auto end = parseTime(mPracticeLoopEnd->get_utf8());
+
+        if (!start || !end || *end <= *start)
+        {
+            ShowToast(Tr("practice.timesNotSet"), Tr("practice.theEndMustComeAfter"), true);
+            return;
+        }
+
         const auto name = mPracticeLoopName->get_utf8();
 
         if (name.find_first_not_of(" \t") != std::string::npos)
@@ -2629,23 +2742,10 @@ void Shell::CommitPracticeLoopEdit(bool keep)
             mPractice->RenameLoop(id, name);
         }
 
-        char* stop = nullptr;
-        const auto startText = mPracticeLoopStart->get_utf8(), endText = mPracticeLoopEnd->get_utf8();
-        const double start = std::strtod(startText.c_str(), &stop);
-        const bool startOk = stop != startText.c_str();
-        const double end = std::strtod(endText.c_str(), &stop);
-        const bool endOk = stop != endText.c_str();
-
-        if (startOk && endOk && end > start)
-        {
-            mPractice->SetLoopTimes(id, start, end);
-        }
-        else
-        {
-            ShowToast(Tr("practice.timesNotSet"), Tr("practice.theEndMustComeAfter"), true);
-        }
+        mPractice->SetLoopTimes(id, *start, *end);
     }
 
+    mPracticeEditingLoop.clear();
     Mark(kPage);
 }
 

@@ -226,8 +226,14 @@ void Shell::OpenLayoutPicker(LayoutPickerDraft draft)
     };
 
     // A change reopens the popover with it; posted, so the control that asked is not freed under it.
-    const auto reopen = [this](LayoutPickerDraft next) {
-        mSession.View().post([this, next] { OpenLayoutPicker(next); });
+    const auto alive = std::weak_ptr<bool>(mAlive);
+    const auto reopen = [this, alive](LayoutPickerDraft next) {
+        mSession.View().post([this, alive, next] {
+            if (!alive.expired())
+            {
+                OpenLayoutPicker(next);
+            }
+        });
     };
 
     const float width = std::min(340.0f, ViewSize().x - 16.0f);
@@ -486,8 +492,13 @@ void Shell::OpenLayoutPicker(LayoutPickerDraft draft)
                 mSession.View().refresh();
             }
         };
-        box->on_enter = [this, apply](std::string_view) {
-            mSession.View().post(apply);
+        box->on_enter = [this, alive, apply](std::string_view) {
+            mSession.View().post([alive, apply] {
+                if (!alive.expired())
+                {
+                    apply();
+                }
+            });
             return true;
         };
         gap(4);
@@ -556,8 +567,9 @@ void Shell::OpenLayoutPicker(LayoutPickerDraft draft)
             remove->AccessName(Tr("layouts.deleteRule"));
             remove->Tooltip(Tr("layouts.deleteRule"));
             remove->onClick = [this, current, reopen, id = saved.id] {
-                mSession.Commands().SetSetting(kLayoutPreferencesSetting,
-                                               RulesWithoutLayoutPreference(mState.appSettings, id));
+                const auto updated = RulesWithoutLayoutPreference(mState.appSettings, id);
+                mState.appSettings[kLayoutPreferencesSetting] = updated;
+                mSession.Commands().SetSetting(kLayoutPreferencesSetting, updated);
                 auto next = current();
                 next.rulesTab = true;
                 reopen(next);
@@ -587,10 +599,15 @@ void Shell::OpenLayoutPicker(LayoutPickerDraft draft)
             b->onClick = std::move(run);
             return Middle(b);
         };
-        const auto open = [this, nodeId = draft.nodeId](LayoutEditorStart start, std::string id) {
-            return [this, nodeId, start, id] {
+        const auto open = [this, alive, nodeId = draft.nodeId](LayoutEditorStart start, std::string id) {
+            return [this, alive, nodeId, start, id] {
                 CloseOverlay();
-                mSession.View().post([this, nodeId, start, id] { OpenLayoutEditor(nodeId, start, id); });
+                mSession.View().post([this, alive, nodeId, start, id] {
+                    if (!alive.expired())
+                    {
+                        OpenLayoutEditor(nodeId, start, id);
+                    }
+                });
             };
         };
 

@@ -14,7 +14,6 @@ import { filmstripBackground, filmstripFrame, filmstripFrameCount, knobFaceAngle
 import { effectiveTaper, taperPositionToValue, valueToTaperPosition, type ParamTaper } from "./paramTaper.js";
 import { clampValue, countStepDecimals, deriveRangeStep } from "./utils.js";
 import { isWheelAdjustEnabled } from "./wheelAdjust.js";
-import { tr } from "./i18n.js";
 import { isOnScreenKeyboardEnabled } from "./onScreenKeyboard.js";
 import { logUiDiagnostic, onTapOrClick } from "./touchTap.js";
 
@@ -130,6 +129,7 @@ export class GenericKnob {
 
     this.knobElement.addEventListener("dblclick", (e) => this.onDoubleClick(e as MouseEvent));
     this.knobElement.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
+    this.knobElement.addEventListener("keydown", (e) => this.onKeyDown(e));
     this.editableValueElement?.addEventListener("dblclick", (e) => this.onValueDoubleClick(e as MouseEvent));
     // With the on-screen keyboard a single tap opens the editor: the web view may not send a
     // double tap, and the keyboard follows the field.
@@ -327,6 +327,48 @@ export class GenericKnob {
     this.applyValue(this.wheelValue(e.deltaY < 0 ? 1 : -1), true);
   }
 
+  private onKeyDown(e: KeyboardEvent): void {
+    if (this.inlineEditor || e.ctrlKey || e.metaKey || e.altKey) {
+      return;
+    }
+    let nextValue: number | null = null;
+    if (e.key === "ArrowUp" || e.key === "ArrowRight") {
+      nextValue = this.wheelValue(1);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
+      nextValue = this.wheelValue(-1);
+    } else if (e.key === "PageUp") {
+      nextValue = this.taper === "linear"
+        ? clampValue(this.currentValue + this.stepValue * 10, this.minValue, this.maxValue)
+        : taperPositionToValue(
+          Math.min(1, valueToTaperPosition(this.currentValue, this.minValue, this.maxValue, this.taper) + TAPER_WHEEL_NOTCH * 10),
+          this.minValue,
+          this.maxValue,
+          this.taper,
+        );
+    } else if (e.key === "PageDown") {
+      nextValue = this.taper === "linear"
+        ? clampValue(this.currentValue - this.stepValue * 10, this.minValue, this.maxValue)
+        : taperPositionToValue(
+          Math.max(0, valueToTaperPosition(this.currentValue, this.minValue, this.maxValue, this.taper) - TAPER_WHEEL_NOTCH * 10),
+          this.minValue,
+          this.maxValue,
+          this.taper,
+        );
+    } else if (e.key === "Home") {
+      nextValue = this.minValue;
+    } else if (e.key === "End") {
+      nextValue = this.maxValue;
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      this.openInlineEditor();
+      return;
+    }
+    if (nextValue !== null) {
+      e.preventDefault();
+      this.applyValue(nextValue, true);
+    }
+  }
+
   private onValueDoubleClick(e: MouseEvent): void {
     e.preventDefault();
     e.stopPropagation();
@@ -443,7 +485,7 @@ export class GenericKnob {
     this.knobElement.style.setProperty("--knob-pct", pct.toString());
     const indicator = this.knobElement.querySelector(".knob-indicator") as HTMLElement | null;
     if (indicator) {
-      indicator.style.transform = tr("app.translatex50RotateDeg", { rotation });
+      indicator.style.transform = `translateX(-50%) rotate(${rotation}deg)`;
     }
     const customFace = this.knobElement.querySelector(".custom-knob-face") as HTMLElement | null;
     if (customFace) {

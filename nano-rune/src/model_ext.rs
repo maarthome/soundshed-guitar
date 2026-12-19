@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-use crate::i18n::{tr, tr_args};
 use crate::app_config;
+use crate::i18n::{tr, tr_args};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
@@ -118,6 +118,7 @@ impl PresetFolder {
         for p in &self.preset_ids {
             out.insert(p.clone());
         }
+
         for c in &self.children {
             c.collect_all_preset_ids(out);
         }
@@ -125,7 +126,7 @@ impl PresetFolder {
 }
 
 // ── Multi-Rig Mixer ────────────────────────────────────────────────────────────
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct MixerSlotState {
     pub preset_id: String,
     pub mix: f64,
@@ -133,6 +134,39 @@ pub struct MixerSlotState {
     pub muted: bool,
     pub solo: bool,
     pub input_source: String, // "all" | "left" | "right"
+}
+
+impl Default for MixerSlotState {
+    fn default() -> Self {
+        Self {
+            preset_id: String::new(),
+            mix: 1.0,
+            pan: 0.0,
+            muted: false,
+            solo: false,
+            input_source: "all".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingResourceAssign {
+    pub request_id: String,
+    pub node_id: String,
+    pub resource_type: String,
+    pub resource_index: i32,
+    pub for_cab_match: bool,
+    pub preset_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompletedResourceAssign {
+    pub node_id: String,
+    pub resource_type: String,
+    pub resource_id: String,
+    pub resource_index: i32,
+    pub for_cab_match: bool,
+    pub preset_id: String,
 }
 
 #[derive(Clone, Debug)]
@@ -179,6 +213,7 @@ pub enum IntonationQuality {
 impl IntonationQuality {
     pub fn from_cents(cents: f64) -> Self {
         let off = cents.abs();
+
         if off <= 2.0 {
             Self::Excellent
         } else if off <= 5.0 {
@@ -211,11 +246,14 @@ pub fn fret_reading(open_frequency: f64, frequency: f64) -> Option<FretReading> 
     if !(open_frequency > 0.0) || !(frequency > 0.0) {
         return None;
     }
+
     let semitones = 12.0 * (frequency / open_frequency).log2();
     let fret = semitones.round() as i32;
+
     if !(0..=INTONATION_MAX_FRET).contains(&fret) {
         return None;
     }
+
     let cents = (semitones - fret as f64) * 100.0;
     Some(FretReading {
         fret,
@@ -226,14 +264,19 @@ pub fn fret_reading(open_frequency: f64, frequency: f64) -> Option<FretReading> 
 
 pub fn nearest_note_name(frequency: f64, reference_hz: f64) -> (String, f64) {
     const SHARP_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
     if !(frequency > 0.0) || !(reference_hz > 0.0) {
         return ("-".to_string(), 0.0);
     }
+
     let midi_float = 69.0 + 12.0 * (frequency / reference_hz).log2();
     let midi = midi_float.round() as i32;
     let octave = midi.div_euclid(12) - 1;
     let idx = midi.rem_euclid(12) as usize;
-    (format!("{}{octave}", SHARP_NAMES[idx]), (midi_float - midi as f64) * 100.0)
+    (
+        format!("{}{octave}", SHARP_NAMES[idx]),
+        (midi_float - midi as f64) * 100.0,
+    )
 }
 
 pub fn format_intonation_cents(cents: f64) -> String {
@@ -260,13 +303,17 @@ fn nut_high() -> &'static str {
 
 pub fn intonation_advice(fret: i32, cents: f64) -> &'static str {
     let q = IntonationQuality::from_cents(cents);
+
     if matches!(q, IntonationQuality::Excellent | IntonationQuality::Good) {
         return "";
     }
+
     let sharp = cents > 0.0;
+
     if fret == 0 {
         return tr("tuner.theOpenStringHasDrifted");
     }
+
     if fret <= INTONATION_NUT_FRETS {
         return if sharp {
             nut_high()
@@ -274,6 +321,7 @@ pub fn intonation_advice(fret: i32, cents: f64) -> &'static str {
             tr("tuner.flatThisCloseToThe")
         };
     }
+
     if fret < INTONATION_SADDLE_FRETS {
         return if sharp {
             tr("tuner.sharpFretLightlyThenCheck")
@@ -281,6 +329,7 @@ pub fn intonation_advice(fret: i32, cents: f64) -> &'static str {
             tr("tuner.flatCheckThe12thFret")
         };
     }
+
     if sharp { saddle_sharp() } else { saddle_flat() }
 }
 
@@ -290,25 +339,34 @@ pub fn string_advice(frets: &[IntonationFret]) -> Vec<String> {
         .iter()
         .filter(|f| f.fret >= INTONATION_SADDLE_FRETS)
         .min_by_key(|f| (f.fret - 12).abs());
+
     if let Some(s) = saddle {
         let q = IntonationQuality::from_cents(s.cents);
+
         if !matches!(q, IntonationQuality::Excellent | IntonationQuality::Good) {
             out.push(if s.cents > 0.0 { saddle_sharp() } else { saddle_flat() }.to_string());
         } else {
-            out.push(tr_args("tuner.saddleIsRightFretIs", &[("fret", &s.fret), ("cents", &(s.cents.abs().ceil() as i32))]));
+            out.push(tr_args(
+                "tuner.saddleIsRightFretIs",
+                &[("fret", &s.fret), ("cents", &(s.cents.abs().ceil() as i32))],
+            ));
         }
     }
+
     let low: Vec<&IntonationFret> = frets
         .iter()
         .filter(|f| f.fret >= 1 && f.fret <= INTONATION_NUT_FRETS)
         .collect();
+
     if !low.is_empty() {
         let low_cents = low.iter().map(|f| f.cents).sum::<f64>() / low.len() as f64;
         let high_cents = saddle.map(|s| s.cents).unwrap_or(0.0);
+
         if low_cents > 5.0 && (low_cents - high_cents) > 4.0 {
             out.push(nut_high().to_string());
         }
     }
+
     out
 }
 
@@ -333,31 +391,40 @@ impl NoteSettler {
             self.reset();
             return None;
         }
+
         let semitones = 12.0 * (frequency / 440.0).log2();
         let jumped = self
             .last_semitones
             .is_some_and(|prev| (semitones - prev).abs() > INTONATION_NEW_NOTE_SEMITONES);
+
         let plucked = match (level_db, self.last_level_db) {
             (Some(cur), Some(prev)) => (cur - prev) >= INTONATION_NEW_PLUCK_DB,
             _ => false,
         };
+
         if jumped || plucked {
             self.reset();
         }
+
         self.last_semitones = Some(semitones);
         self.last_level_db = level_db;
 
         self.seen += 1;
+
         if self.seen <= INTONATION_ATTACK_READINGS {
             return None;
         }
+
         self.window.push(semitones);
+
         if self.window.len() > INTONATION_SETTLE_WINDOW {
             self.window.remove(0);
         }
+
         if self.window.len() < INTONATION_SETTLE_READINGS {
             return None;
         }
+
         let mut sorted = self.window.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let mid = sorted.len() / 2;
@@ -373,9 +440,11 @@ impl NoteSettler {
             .filter(|s| (s - centre).abs() * 100.0 < INTONATION_SPREAD_CENTS)
             .collect();
         let need = (self.window.len() as f64 * INTONATION_STEADY_SHARE).ceil() as usize;
+
         if steady.len() < need {
             return None;
         }
+
         let mean = steady.iter().sum::<f64>() / steady.len() as f64;
         Some(440.0 * 2.0_f64.powf(mean / 12.0))
     }
@@ -445,11 +514,13 @@ impl IntonationTest {
             if detected {
                 self.off_string = false;
             }
+
             return;
         };
         self.last_steady_hz = Some(steady_hz);
         self.measurement = None;
         self.off_string = false;
+
         if let Some(idx) = self.current_index {
             if let Some(open_hz) = self.strings.get(idx).map(|s| s.open_frequency) {
                 match fret_reading(open_hz, steady_hz) {
@@ -462,6 +533,7 @@ impl IntonationTest {
                             frequency: steady_hz,
                             target_frequency: fr.target_frequency,
                         };
+
                         if fr.fret > 0 {
                             if let Some(st) = self.strings.get_mut(idx) {
                                 let entry = IntonationFret {
@@ -469,6 +541,7 @@ impl IntonationTest {
                                     cents: m.cents,
                                     quality: m.quality,
                                 };
+
                                 if let Some(pos) = st.frets.iter().position(|f| f.fret == m.fret) {
                                     st.frets[pos] = entry;
                                 } else {
@@ -477,6 +550,7 @@ impl IntonationTest {
                                 }
                             }
                         }
+
                         self.measurement = Some(m);
                     }
                 }
@@ -494,13 +568,18 @@ impl IntonationTest {
             open_frequency: hz,
             frets: Vec::new(),
         };
+
         if let Some(pos) = self.strings.iter().position(|s| s.name == name) {
             self.strings[pos] = entry;
         } else {
             self.strings.push(entry);
         }
-        self.strings
-            .sort_by(|a, b| a.open_frequency.partial_cmp(&b.open_frequency).unwrap_or(std::cmp::Ordering::Equal));
+
+        self.strings.sort_by(|a, b| {
+            a.open_frequency
+                .partial_cmp(&b.open_frequency)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         self.current_index = self.strings.iter().position(|s| s.name == name);
         self.measurement = None;
         self.off_string = false;
@@ -633,15 +712,19 @@ impl Default for MetronomeState {
 impl MetronomeState {
     pub fn record_tap(&mut self) -> Option<f64> {
         let now = Instant::now();
+
         if let Some(last) = self.tap_times.last() {
             if now.duration_since(*last).as_secs_f64() > 2.5 {
                 self.tap_times.clear();
             }
         }
+
         self.tap_times.push(now);
+
         if self.tap_times.len() > 8 {
             self.tap_times.remove(0);
         }
+
         // Require 3 taps for stability (matches WebView metronome.ts)
         if self.tap_times.len() >= 3 {
             let total = self
@@ -651,12 +734,14 @@ impl MetronomeState {
                 .duration_since(*self.tap_times.first().unwrap())
                 .as_secs_f64();
             let avg = total / (self.tap_times.len() - 1) as f64;
+
             if avg > 0.15 {
                 let bpm = (60.0 / avg).clamp(30.0, 300.0);
                 self.bpm = (bpm * 10.0).round() / 10.0;
                 return Some(self.bpm);
             }
         }
+
         None
     }
 }
@@ -675,7 +760,8 @@ pub struct LooperLayer {
     pub recording: bool,
     pub tone_changed: bool,
     pub is_reamped: bool,
-    pub retone_progress: f64,
+    /// A re-tone in progress, 0..1.
+    pub retone_progress: Option<f64>,
     pub peaks: Vec<f32>,
 }
 
@@ -685,11 +771,15 @@ pub struct LooperProjectSummary {
     pub title: String,
     pub layer_count: usize,
     pub length_sec: f64,
+    pub bars: i32,
 }
 
 #[derive(Clone, Debug)]
 pub struct LooperState {
+    /// A looperState has arrived: until then the rest is a guess.
+    pub known: bool,
     pub available: bool,
+    /// The engine's `enabled` setting, which follows the feature flag (AppState::sync_looper_enabled).
     pub enabled: bool,
     pub state: String, // "empty"|"armed"|"countIn"|"recording"|"playing"|"overdubbing"|"stopped"
     pub playing: bool,
@@ -707,10 +797,14 @@ pub struct LooperState {
     pub tempo_bpm: f64,
     pub click: bool,
     pub bars: i32,
+    /// The length of the loop there is, 0 for a free one; `bars` is the setting for the next.
+    pub loop_bars: i32,
     pub bar_index: i32,
+    /// How far a riff on its way in as a layer has been rendered, 0..1 (the first, when several are).
+    pub adding_riff_progress: Option<f64>,
     pub count_in_beats_left: i32,
-    pub start_mode: String,  // "press" | "armed"
-    pub length_mode: String, // "free" | "bars"
+    pub start_mode: String,   // "press" | "armed"
+    pub length_mode: String,  // "free" | "bars"
     pub after_record: String, // "play" | "overdub"
     pub count_in_bars: i32,
     pub click_while_recording: bool,
@@ -731,6 +825,7 @@ pub struct LooperState {
 impl Default for LooperState {
     fn default() -> Self {
         Self {
+            known: false,
             available: true,
             enabled: false,
             state: "empty".to_string(),
@@ -749,7 +844,9 @@ impl Default for LooperState {
             tempo_bpm: 0.0,
             click: false,
             bars: 4,
+            loop_bars: 0,
             bar_index: 0,
+            adding_riff_progress: None,
             count_in_beats_left: 0,
             start_mode: "press".to_string(),
             length_mode: "free".to_string(),
@@ -761,7 +858,7 @@ impl Default for LooperState {
             max_seconds: 120.0,
             align_offset_ms: 0.0,
             project_id: String::new(),
-            project_title: tr("common.untitledLoop").to_string(),
+            project_title: String::new(),
             dirty: false,
             recoverable: false,
             notice: String::new(),
@@ -795,13 +892,23 @@ pub struct PracticeLoopSettings {
 
 impl PracticeLoopSettings {
     pub fn of(p: &PracticeToolState) -> Self {
-        Self { gain: p.gain, balance: p.balance, speed: p.speed, pitch_semitones: p.pitch_st as f64 }
+        Self {
+            gain: p.gain,
+            balance: p.balance,
+            speed: p.speed,
+            pitch_semitones: p.pitch_st as f64,
+        }
     }
 
     /// The four values, when all are real numbers: a partial set would apply a mix.
     pub fn from_json(v: &serde_json::Value) -> Option<Self> {
         let n = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite());
-        Some(Self { gain: n("gain")?, balance: n("balance")?, speed: n("speed")?, pitch_semitones: n("pitchSemitones")? })
+        Some(Self {
+            gain: n("gain")?,
+            balance: n("balance")?,
+            speed: n("speed")?,
+            pitch_semitones: n("pitchSemitones")?,
+        })
     }
 
     pub fn to_json(&self) -> serde_json::Value {
@@ -811,13 +918,19 @@ impl PracticeLoopSettings {
 
 /// A loop id unlike any other in the list ("loop-<time>-<n>").
 pub fn new_practice_loop_id(existing: &[PracticeLoopItem]) -> String {
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     let mut n = existing.len();
+
     loop {
         let id = format!("loop-{stamp:x}-{n}");
+
         if !existing.iter().any(|l| l.id == id) {
             return id;
         }
+
         n += 1;
     }
 }
@@ -1064,6 +1177,132 @@ pub struct ScaleGuideDot {
 }
 
 #[derive(Clone, Debug)]
+pub struct ScaleGuideToneInfo {
+    pub name: String,
+    pub interval: String,
+    pub degree: i32,
+    pub pitch_class: i32,
+    pub is_root: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideBarre {
+    pub fret: i32,
+    pub from_string: i32,
+    pub to_string: i32,
+    pub finger: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideShape {
+    pub frets: Vec<i32>,
+    pub fingers: Vec<i32>,
+    pub barres: Vec<ScaleGuideBarre>,
+    pub position: i32,
+    pub caged: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideProgChord {
+    pub name: String,
+    pub numeral: String,
+    pub root_pc: i32,
+    pub shape: Option<ScaleGuideShape>,
+    pub position: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideRunNote {
+    pub string: i32,
+    pub fret: i32,
+    pub tone: i32,
+    pub name: String,
+    pub interval: String,
+    pub is_root: bool,
+    pub finger: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideRunStep {
+    pub note: usize,
+    pub stroke: String, // "down" | "up" | "hammer" | "pull" | "slide"
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideRun {
+    pub name: String,
+    pub start: String,
+    pub fret_from: i32,
+    pub fret_to: i32,
+    pub notes: Vec<ScaleGuideRunNote>,
+    pub steps: Vec<ScaleGuideRunStep>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideProgBar {
+    pub chord: usize,
+    pub name: String,
+    pub numeral: String,
+    pub from: usize,
+    pub count: usize,
+    pub run: String,
+    pub fret_from: i32,
+    pub fret_to: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideProgRun {
+    pub name: String,
+    pub slides: bool,
+    pub fret_from: i32,
+    pub fret_to: i32,
+    pub notes: Vec<ScaleGuideRunNote>,
+    pub steps: Vec<ScaleGuideRunStep>,
+    pub bars: Vec<ScaleGuideProgBar>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScaleGuideTimedNote {
+    pub string: i32,
+    pub fret: i32,
+    pub start_ms: f64,
+    pub length_ms: f64,
+    pub step: i32,
+    pub chord: i32,
+}
+
+/// Parses a pitch class (0..11) from engine note names such as `"E"`, `"C#/Db"`, `"F♯"`, `"B♭"`.
+pub fn parse_pitch_class(name: &str) -> Option<usize> {
+    let part = name.trim().split('/').next()?.trim();
+    let mut chars = part.chars();
+    let letter = chars.next()?.to_ascii_uppercase();
+
+    let base: i32 = match letter {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+
+    let mut acc: i32 = 0;
+
+    for ch in chars {
+        match ch {
+            '#' | '♯' => acc += 1,
+            'b' | '♭' => acc -= 1,
+            '0'..='9' | '-' => break,
+            _ => {}
+        }
+    }
+
+    Some((base + acc).rem_euclid(12) as usize)
+}
+
+#[derive(Clone, Debug)]
 pub struct ScaleGuideState {
     pub loaded: bool,
     pub mode: String, // "scale" | "chord" | "arpeggio"
@@ -1087,22 +1326,40 @@ pub struct ScaleGuideState {
     pub arpeggio_slides: bool,
     pub arpeggio_string_choices: Vec<i32>,
     pub keys: Vec<String>,
-    pub scales: Vec<(String, String)>,       // (id, name)
-    pub chords: Vec<(String, String)>,       // (id, name)
-    pub progressions: Vec<(String, String)>, // (id, name)
+    pub scales: Vec<(String, String)>,                         // (id, name)
+    pub chords: Vec<(String, String)>,                         // (id, name)
+    pub progressions: Vec<(String, String)>,                   // (id, name)
     pub user_progressions: Vec<(String, String, Vec<String>)>, // (id, name, chords)
-    pub tunings: Vec<(String, String)>,      // (id, name)
+    pub tunings: Vec<(String, String)>,                        // (id, name)
     pub string_labels: Vec<String>,
     pub dots: Vec<ScaleGuideDot>,
     pub scale_notes: Vec<String>,
     pub diatonic_chords: Vec<String>,
     pub diatonic_details: Vec<(String, String, String, i32)>, // (name, numeral, quality, root_pc)
     pub progression_chords: Vec<String>,
+    pub progression_chord_items: Vec<ScaleGuideProgChord>,
     pub progression_step: i32,
     pub current_chord_frets: Vec<i32>,
+    pub shapes: Vec<ScaleGuideShape>,
+    pub tones: Vec<ScaleGuideToneInfo>,
+    pub flats: bool,
+    pub run: Option<ScaleGuideRun>,
+    pub progression_run: Option<ScaleGuideProgRun>,
     pub live_chroma: [f32; 12],
     pub heard_chord: String,
+    /// The heard chord's root pitch class and the engine's chord id ("m", "maj7"), for opening it.
+    pub heard_chord_root: Option<i32>,
+    pub heard_chord_id: String,
+    pub heard_chord_ringing: bool,
+    pub heard_recent_chords: Vec<(String, i32, String)>, // (name, root_pc, id)
     pub heard_key: String,
+    pub heard_key_tonic: Option<i32>,
+    pub heard_key_minor: bool,
+    pub heard_key_scale: String,
+    pub heard_key_scale_name: String,
+    pub heard_key_alt: String,
+    /// Last heard single note (pitch class 0..11, midi, note label, timestamp) for stable neck highlighting.
+    pub last_heard_note: Option<(usize, i32, String, std::time::Instant)>,
     pub summary_text: String,
     /// The summary card's fields, as the WebView's renderSummary reads the view: the scale's
     /// steps ("3 2 2 3 2"), the scale or chord name with its quality, each tone's interval
@@ -1119,8 +1376,8 @@ pub struct ScaleGuideState {
     pub playing: bool,
     /// When Play was last asked for: until the engine reports the start, a second press stops it.
     pub play_requested_at: Option<std::time::Instant>,
-    /// The engine's timing for what Play sounds (scaleGuidePlayback): (string, fret, start ms, length ms).
-    pub play_notes: Vec<(i32, i32, f64, f64)>,
+    /// The engine's timing for what Play sounds (scaleGuidePlayback).
+    pub play_notes: Vec<ScaleGuideTimedNote>,
     /// When those timings arrived, and how long Play waits for the bar line first.
     pub play_notes_at: Option<std::time::Instant>,
     pub play_delay_ms: f64,
@@ -1135,13 +1392,30 @@ impl ScaleGuideState {
     /// Whether the note at (string, fret) is sounding now in Play's run.
     pub fn note_sounding(&self, string: i32, fret: i32) -> bool {
         let Some(at) = self.play_notes_at else { return false };
+
         if !self.playing {
             return false;
         }
+
         let t = at.elapsed().as_secs_f64() * 1000.0 - self.play_delay_ms;
         self.play_notes
             .iter()
-            .any(|&(s, f, start, len)| s == string && f == fret && t >= start && t < start + len)
+            .any(|n| n.string == string && n.fret == fret && t >= n.start_ms && t < n.start_ms + n.length_ms)
+    }
+
+    /// Whether tab step `step_idx` is sounding now in Play's run.
+    pub fn step_sounding(&self, step_idx: usize) -> bool {
+        let Some(at) = self.play_notes_at else { return false };
+
+        if !self.playing {
+            return false;
+        }
+
+        let t = at.elapsed().as_secs_f64() * 1000.0 - self.play_delay_ms;
+        let idx = step_idx as i32;
+        self.play_notes
+            .iter()
+            .any(|n| n.step == idx && t >= n.start_ms && t < n.start_ms + n.length_ms)
     }
 
     pub fn clear_playback(&mut self) {
@@ -1169,8 +1443,8 @@ impl Default for ScaleGuideState {
             position_titles: Vec::new(),
             dots_mode: "notes".to_string(),
             left_handed: false,
-            listen_enabled: false,
-            listen_all_positions: false,
+            listen_enabled: true,
+            listen_all_positions: true,
             play_volume: 1.0,
             arpeggio_style: "sweep".to_string(),
             arpeggio_strings: 0,
@@ -1181,12 +1455,10 @@ impl Default for ScaleGuideState {
             play_notes: Vec::new(),
             play_notes_at: None,
             play_delay_ms: 0.0,
-            keys: vec![
-                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect(),
+            keys: vec!["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
             scales: vec![
                 ("minor_pentatonic".into(), tr("app.minorPentatonic").into()),
                 ("major_pentatonic".into(), tr("app.majorPentatonic").into()),
@@ -1231,11 +1503,27 @@ impl Default for ScaleGuideState {
             diatonic_chords: Vec::new(),
             diatonic_details: Vec::new(),
             progression_chords: Vec::new(),
+            progression_chord_items: Vec::new(),
             progression_step: 0,
             current_chord_frets: Vec::new(),
+            shapes: Vec::new(),
+            tones: Vec::new(),
+            flats: false,
+            run: None,
+            progression_run: None,
             live_chroma: [0.0; 12],
             heard_chord: String::new(),
+            heard_chord_root: None,
+            heard_chord_id: String::new(),
+            heard_chord_ringing: false,
+            heard_recent_chords: Vec::new(),
             heard_key: String::new(),
+            heard_key_tonic: None,
+            heard_key_minor: false,
+            heard_key_scale: String::new(),
+            heard_key_scale_name: String::new(),
+            heard_key_alt: String::new(),
+            last_heard_note: None,
             summary_text: String::new(),
             steps: String::new(),
             summary_name: String::new(),
@@ -1252,6 +1540,7 @@ impl Default for ScaleGuideState {
 pub fn key_label_pitch_class(label: &str) -> Option<i32> {
     let first = label.split('/').next()?.trim();
     let mut chars = first.chars();
+
     let base = match chars.next()?.to_ascii_uppercase() {
         'C' => 0,
         'D' => 2,
@@ -1262,6 +1551,7 @@ pub fn key_label_pitch_class(label: &str) -> Option<i32> {
         'B' => 11,
         _ => return None,
     };
+
     let shift: i32 = chars
         .map(|c| match c {
             '#' | '♯' => 1,
@@ -1287,7 +1577,9 @@ impl ScaleGuideState {
             .iter()
             .find(|k| key_label_pitch_class(k) == Some(pc))
             .cloned()
-            .unwrap_or_else(|| ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][pc as usize].to_string());
+            .unwrap_or_else(|| {
+                ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][pc as usize].to_string()
+            });
     }
 
     /// The label choice as the WebView stores it (`name`, `interval`, `degree`, `order`,
@@ -1436,6 +1728,7 @@ impl InputModeState {
     /// Ticks a mode at once; the engine's answer brings the rest.
     pub fn choose(&mut self, mode: &str) {
         self.mode = mode.to_string();
+
         if self.options.iter().any(|o| o.mode == mode) {
             self.shown_mode = mode.to_string();
         }
@@ -1534,6 +1827,8 @@ pub struct GateLearnState {
 #[derive(Clone, Debug, Default)]
 pub struct IrAlignmentData {
     pub node_id: String,
+    /// Why the engine could not analyse the pair, if it could not.
+    pub error: String,
     pub sample_rate: f64,
     pub waveform_a: Vec<f32>,
     pub waveform_b: Vec<f32>,
@@ -1814,6 +2109,8 @@ pub struct ToneSharingPublishState {
     pub public_asset_id: String,
     pub private_asset_id: String,
     pub published_item_id: String,
+    /// The user's pack to add the item to once it is published ("" for none).
+    pub pack_id: String,
 }
 #[derive(Clone, Debug, Default)]
 pub struct CommunityItem {
@@ -1825,16 +2122,31 @@ pub struct CommunityItem {
     pub creator_name: String,
     pub creator_handle: String,
     pub creator_avatar_url: String,
+    pub creator_bio: String,
     pub downloads: i64,
     pub favorites: i64,
     pub rating: f64,
+    pub rating_count: i64,
     pub tags: Vec<String>,
     pub thumbnail_url: String,
     pub archive_url: String,
     pub installed: bool,
     pub preset_count: usize,
     pub moderation_status: String,
+    pub moderation_note: String,
     pub featured: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CommunityItemDetailData {
+    pub item_id: String,
+    pub loading: bool,
+    pub error: String,
+    pub preset: Option<crate::model::Preset>,
+    pub resource_names: HashMap<String, String>,
+    pub blend_names: HashMap<String, String>,
+    pub bundled_resource_ids: HashSet<String>,
+    pub remote_resource_names: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2027,7 +2339,8 @@ pub struct ExtendedState {
     pub community_has_more: bool,
     pub community_tag_filter: String,
     pub community_item_detail: Option<CommunityItem>,
-    pub community_item_detail_preset: Option<serde_json::Value>,
+    pub community_item_detail_data: CommunityItemDetailData,
+    pub previewing_community_item_id: String,
     pub community_consent_accepted: Option<bool>,
     pub composite_edit: CompositeEditState,
     pub folder_browser_path: String,
@@ -2040,6 +2353,7 @@ pub struct ExtendedState {
     pub visualizer_bg_image: String,
     pub visualizer_bg_fade: f64,
     pub inspected_preset: Option<crate::model::Preset>,
+    pub inspected_preset_errors: HashMap<String, String>,
     pub tuner_cent_history: Vec<f64>,
     pub tuner_freq_history: Vec<f64>,
     pub tuner_conf_history: Vec<f64>,
@@ -2074,7 +2388,10 @@ pub struct ExtendedState {
     pub gate_learn: GateLearnState,
     pub ir_alignment: IrAlignmentData,
     pub dsp_perf: DspPerfState,
+    /// `sldRoster`'s plot ranges; each analyzer's readings are in `analyzers`.
     pub analyzer: AnalyzerState,
+    /// Each Signal Analyzer's last `sldA`, by node id.
+    pub analyzers: HashMap<String, AnalyzerState>,
     pub spatial: SpatialState,
     pub automation: AutomationState,
     pub app_settings: BTreeMap<String, serde_json::Value>,
@@ -2085,18 +2402,43 @@ pub struct ExtendedState {
     // Remote fetched data
     pub community_items: Vec<CommunityItem>,
     pub community_loading: bool,
+    /// The request id of the community list last asked for: a reply to an older one (another
+    /// section, page or search) is dropped.
+    pub community_request: String,
     pub community_error: String,
     pub community_account_name: String,
     pub community_user: Option<ToneSharingUser>,
+    pub community_my_packs: Vec<(String, String)>,
     pub community_pack_detail: Option<CommunityPackDetail>,
     pub community_publish: ToneSharingPublishState,
+    pub community_publish_gen: u64,
+    pub community_pack_save_busy: bool,
+    pub community_pack_saved_close: bool,
+    pub community_profile_save_busy: bool,
+    pub community_profile_saved_close: bool,
+    pub community_auth_just_verified: bool,
+    pub community_session_expired: bool,
     pub community_auth_step: String, // "email" | "code"
     pub community_auth_busy: bool,
     pub community_auth_error: String,
     pub prior_preset_before_preview: String,
+    /// The community item (id, title) the engine last reported loaded for preview, while it still
+    /// is: a later preview that fails goes back to it.
+    pub previewing_community_confirmed: Option<(String, String)>,
+    /// A preview stopped before the engine loaded it, as (item id, preset Stop restored): when it
+    /// loads after all, that preset is restored again.
+    pub preview_cancelled: Option<(String, String)>,
+    /// A preset to load at the next poll: the one a late preview replaced.
+    pub preview_restore_now: Option<String>,
     pub t3k_preview_active: bool,
+    pub t3k_preview_loading: bool,
     pub t3k_preview_node_id: String,
     pub t3k_preview_name: String,
+    pub t3k_auth_expired: bool,
+    pub t3k_fav_refresh_attempted: bool,
+    pub t3k_fav_needs_refresh: bool,
+    pub t3k_fav_retry_after_refresh: bool,
+    pub t3k_audio_picked_path: Option<String>,
     pub t3k_health_status: String,
     pub blends: Vec<BlendDefinition>,
     pub composites: Vec<CompositeDefinition>,
@@ -2105,8 +2447,12 @@ pub struct ExtendedState {
     /// Result of most recent async layout save (`Ok(layoutId)` / `Err(message)`).
     pub layout_save_status: Option<Result<String, String>>,
     pub simple_cab_match: Option<SimpleCabMatchResult>,
+    pub simple_cab_match_preset_id: String,
     pub t3k_tones: Vec<Tone3000Tone>,
     pub t3k_loading: bool,
+    /// The TONE3000 list last asked for (its cache key, as `t3k:<mode>:…`): replies to older
+    /// requests are cached but not shown.
+    pub t3k_request: String,
     pub t3k_error: String,
     pub t3k_selected_tone: Option<Tone3000Tone>,
     pub t3k_tone_stack: Vec<Tone3000Tone>,
@@ -2117,6 +2463,8 @@ pub struct ExtendedState {
     pub t3k_discover_fetched_at: Option<Instant>,
     pub t3k_creators_failed: bool,
     pub t3k_models_loading_for: String,
+    pub t3k_models_pending: HashMap<String, u8>,
+    pub t3k_models_arrived_for: Option<String>,
     pub t3k_creator_more_tones: Vec<Tone3000Tone>,
     pub t3k_creator_more_for: String,
     pub t3k_similar_tones: Vec<Tone3000Tone>,
@@ -2124,8 +2472,12 @@ pub struct ExtendedState {
     pub t3k_similar_label: String,
     pub t3k_similar_query: String,
     pub t3k_favorites_ids: HashSet<String>,
+    /// Tones whose favourite is being added or removed: their buttons wait for the reply.
+    pub t3k_favorites_pending: HashSet<String>,
     pub t3k_audio_results: Vec<Tone3000SimilarModel>,
     pub t3k_audio_loading: bool,
+    pub t3k_audio_req_seq: u64,
+    pub t3k_audio_pending_wav: Vec<u8>,
     pub t3k_audio_status: String,
     pub t3k_audio_error: String,
     pub t3k_audio_source_label: String,
@@ -2145,10 +2497,16 @@ pub struct ExtendedState {
     /// Ids sent for import; when one lands the preset's slots are reloaded.
     pub missing_importing: HashSet<String>,
     pub missing_reload_pending: bool,
-    /// Resource-picker TONE3000 import: (request_id, node_id, resource_type, resource_index).
-    pub pending_resource_assign: Option<(String, String, String, i32)>,
-    /// Populated once `resourceImported` arrives for `pending_resource_assign`: (node_id, rtype, rid, ridx).
-    pub completed_resource_assign: Option<(String, String, String, i32)>,
+    /// Resource-picker TONE3000 import pending completion.
+    pub pending_resource_assign: Option<PendingResourceAssign>,
+    /// Populated once `resourceImported` arrives for `pending_resource_assign`.
+    pub completed_resource_assign: Option<CompletedResourceAssign>,
+    /// Deferred Community Preset Details demo play: `(item_id, scene_id)` waiting for `presetArchivePreviewed`.
+    pub preview_play_demo_pending: Option<(String, String)>,
+    /// Consumed by `AppState` once `presetArchivePreviewed` confirms the preview loaded.
+    pub preview_play_demo_now: Option<String>,
+    /// Set when the engine reports an error while loading a Practice Tool audio file.
+    pub practice_load_failed: bool,
     pub backing_tracks: Vec<BackingTrackVideo>,
     pub backing_favorites: Vec<BackingTrackVideo>,
     pub backing_loading: bool,
@@ -2199,7 +2557,8 @@ impl Default for ExtendedState {
             community_has_more: false,
             community_tag_filter: String::new(),
             community_item_detail: None,
-            community_item_detail_preset: None,
+            community_item_detail_data: CommunityItemDetailData::default(),
+            previewing_community_item_id: String::new(),
             community_consent_accepted: None,
             composite_edit: CompositeEditState::default(),
             folder_browser_path: String::new(),
@@ -2211,6 +2570,7 @@ impl Default for ExtendedState {
             visualizer_bg_image: String::new(),
             visualizer_bg_fade: 0.30,
             inspected_preset: None,
+            inspected_preset_errors: HashMap::new(),
             tuner_cent_history: Vec::new(),
             tuner_freq_history: Vec::new(),
             tuner_conf_history: Vec::new(),
@@ -2246,6 +2606,7 @@ impl Default for ExtendedState {
             ir_alignment: IrAlignmentData::default(),
             dsp_perf: DspPerfState::default(),
             analyzer: AnalyzerState::default(),
+            analyzers: HashMap::new(),
             spatial: SpatialState::default(),
             automation: AutomationState::default(),
             app_settings: BTreeMap::new(),
@@ -2255,18 +2616,36 @@ impl Default for ExtendedState {
             previewing_community_title: String::new(),
             community_items: Vec::new(),
             community_loading: false,
+            community_request: String::new(),
             community_error: String::new(),
             community_account_name: String::new(),
             community_user: None,
+            community_my_packs: Vec::new(),
             community_pack_detail: None,
             community_publish: ToneSharingPublishState::default(),
+            community_publish_gen: 0,
+            community_pack_save_busy: false,
+            community_pack_saved_close: false,
+            community_profile_save_busy: false,
+            community_profile_saved_close: false,
+            community_auth_just_verified: false,
+            community_session_expired: false,
             community_auth_step: "email".to_string(),
             community_auth_busy: false,
             community_auth_error: String::new(),
             prior_preset_before_preview: String::new(),
+            previewing_community_confirmed: None,
+            preview_cancelled: None,
+            preview_restore_now: None,
             t3k_preview_active: false,
+            t3k_preview_loading: false,
             t3k_preview_node_id: String::new(),
             t3k_preview_name: String::new(),
+            t3k_auth_expired: false,
+            t3k_fav_refresh_attempted: false,
+            t3k_fav_needs_refresh: false,
+            t3k_fav_retry_after_refresh: false,
+            t3k_audio_picked_path: None,
             t3k_health_status: String::new(),
             blends: Vec::new(),
             composites: Vec::new(),
@@ -2274,8 +2653,10 @@ impl Default for ExtendedState {
             layout_images: Vec::new(),
             layout_save_status: None,
             simple_cab_match: None,
+            simple_cab_match_preset_id: String::new(),
             t3k_tones: Vec::new(),
             t3k_loading: false,
+            t3k_request: String::new(),
             t3k_error: String::new(),
             t3k_selected_tone: None,
             t3k_tone_stack: Vec::new(),
@@ -2286,6 +2667,8 @@ impl Default for ExtendedState {
             t3k_discover_fetched_at: None,
             t3k_creators_failed: false,
             t3k_models_loading_for: String::new(),
+            t3k_models_pending: HashMap::new(),
+            t3k_models_arrived_for: None,
             t3k_creator_more_tones: Vec::new(),
             t3k_creator_more_for: String::new(),
             t3k_similar_tones: Vec::new(),
@@ -2293,8 +2676,11 @@ impl Default for ExtendedState {
             t3k_similar_label: String::new(),
             t3k_similar_query: String::new(),
             t3k_favorites_ids: HashSet::new(),
+            t3k_favorites_pending: HashSet::new(),
             t3k_audio_results: Vec::new(),
             t3k_audio_loading: false,
+            t3k_audio_req_seq: 0,
+            t3k_audio_pending_wav: Vec::new(),
             t3k_audio_status: String::new(),
             t3k_audio_error: String::new(),
             t3k_audio_source_label: String::new(),
@@ -2310,6 +2696,9 @@ impl Default for ExtendedState {
             missing_reload_pending: false,
             pending_resource_assign: None,
             completed_resource_assign: None,
+            preview_play_demo_pending: None,
+            preview_play_demo_now: None,
+            practice_load_failed: false,
             backing_tracks: Vec::new(),
             backing_favorites: Vec::new(),
             backing_loading: false,
@@ -2333,17 +2722,11 @@ impl Default for ExtendedState {
 
 impl ExtendedState {
     pub fn setting_bool(&self, key: &str, default: bool) -> bool {
-        self.app_settings
-            .get(key)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(default)
+        self.app_settings.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
     }
 
     pub fn setting_f64(&self, key: &str, default: f64) -> f64 {
-        self.app_settings
-            .get(key)
-            .and_then(|v| v.as_f64())
-            .unwrap_or(default)
+        self.app_settings.get(key).and_then(|v| v.as_f64()).unwrap_or(default)
     }
 
     pub fn setting_str(&self, key: &str, default: &str) -> String {
@@ -2360,19 +2743,27 @@ impl ExtendedState {
         let Some(feature) = app_config::FEATURES.iter().find(|f| f.id == id) else {
             return true;
         };
+
         if let Some(v) = self.app_settings.get(feature.key) {
             if let Some(b) = v.as_bool() {
                 return b;
             }
+
             if let Some(s) = v.as_str() {
                 return s == "true";
             }
         }
+
         if feature.legacy_advanced {
-            if let Some(adv) = self.app_settings.get(app_config::UI_ADVANCED_OPTIONS_ENABLED).and_then(|v| v.as_bool()) {
+            if let Some(adv) = self
+                .app_settings
+                .get(app_config::UI_ADVANCED_OPTIONS_ENABLED)
+                .and_then(|v| v.as_bool())
+            {
                 return adv;
             }
         }
+
         feature.core
     }
 
@@ -2383,39 +2774,46 @@ impl ExtendedState {
     }
 
     pub fn is_jam_experience_enabled(&self) -> bool {
-        self.feature_enabled("jam")
-            || self.feature_enabled("riffLibrary")
-            || self.feature_enabled("practiceTool")
+        self.feature_enabled("jam") || self.feature_enabled("riffLibrary") || self.feature_enabled("practiceTool")
     }
 }
 
 /// The one thing most worth saying about the audio setup, and the request that fixes it
 /// (button label, audioDevice action), as the WebView's audioDeviceAlert decides it.
-pub fn audio_device_alert(ad: &AudioDeviceState, error: &str) -> Option<(String, Option<(&'static str, &'static str)>)> {
+pub fn audio_device_alert(
+    ad: &AudioDeviceState,
+    error: &str,
+) -> Option<(String, Option<(&'static str, &'static str)>)> {
     if ad.input_permission == "denied" {
         return Some((
             tr("settings.microphoneAccessIsOffSo").into(),
             Some((tr("common.allowAccess"), "requestInputPermission")),
         ));
     }
+
     if !error.is_empty() {
         return Some((error.to_string(), Some((tr("common.resetDevice"), "resetDevice"))));
     }
+
     if ad.input_device.is_empty() && ad.output_device.is_empty() {
         return Some((tr("settings.noAudioDeviceIsSelected").into(), None));
     }
+
     if !ad.device_open {
         return Some((
             tr("settings.theAudioDeviceCouldntBe").into(),
             Some((tr("common.retry"), "resetDevice")),
         ));
     }
+
     if ad.output_device.is_empty() || !ad.output_channels.iter().any(|c| c.active) {
         return Some((tr("settings.noOutputIsSelectedSo").into(), None));
     }
+
     if ad.input_device.is_empty() || !ad.input_channels.iter().any(|c| c.active) {
         return Some((tr("settings.noInputIsSelectedSo").into(), None));
     }
+
     None
 }
 
@@ -2444,7 +2842,11 @@ impl MissingResource {
 
 fn json_text(v: Option<&serde_json::Value>, key: &str) -> String {
     v.and_then(|o| o.get(key))
-        .and_then(|x| x.as_str().map(|s| s.trim().to_string()).or_else(|| x.as_i64().map(|n| n.to_string())))
+        .and_then(|x| {
+            x.as_str()
+                .map(|s| s.trim().to_string())
+                .or_else(|| x.as_i64().map(|n| n.to_string()))
+        })
         .unwrap_or_default()
 }
 
@@ -2455,6 +2857,7 @@ pub fn sanitize_resource_file_name(raw: &str, fallback: &str) -> String {
     let src = if trimmed.is_empty() { fallback } else { trimmed };
     let mut out = String::with_capacity(src.len());
     let mut in_run = false;
+
     for c in src.chars() {
         if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
             out.push(c);
@@ -2464,6 +2867,7 @@ pub fn sanitize_resource_file_name(raw: &str, fallback: &str) -> String {
             in_run = true;
         }
     }
+
     out
 }
 
@@ -2471,17 +2875,20 @@ pub fn sanitize_resource_file_name(raw: &str, fallback: &str) -> String {
 pub fn normalise_licence_id(raw: &str) -> String {
     let mut value = String::new();
     let mut in_run = false;
+
     for c in raw.trim().to_lowercase().chars() {
         if c.is_whitespace() || c == '_' {
             if !in_run {
                 value.push('-');
             }
+
             in_run = true;
         } else {
             value.push(c);
             in_run = false;
         }
     }
+
     if value == "cco" || value == "cc-0" {
         "cc0".into()
     } else {
@@ -2490,7 +2897,10 @@ pub fn normalise_licence_id(raw: &str) -> String {
 }
 
 fn creative_commons_url(licence: &str) -> Option<&'static str> {
-    app_config::CREATIVE_COMMONS.iter().find(|(id, _)| *id == licence).map(|(_, url)| *url)
+    app_config::CREATIVE_COMMONS
+        .iter()
+        .find(|(id, _)| *id == licence)
+        .map(|(_, url)| *url)
 }
 
 /// The `importRemoteResource` request for one TONE3000 model, shaped as the web UI's import
@@ -2498,12 +2908,26 @@ fn creative_commons_url(licence: &str) -> Option<&'static str> {
 /// `gear/tone` in the library folder, with the tone's licence, creator, source page, image and
 /// group recorded, so the library groups it with the tone's other models and can fetch it again.
 /// The engine downloads `url` itself.
-pub fn tone3000_import_request(tone: &Tone3000Tone, model: &Tone3000Model, resource_type: &str, request_id: &str) -> serde_json::Value {
-    let model_name = if model.name.trim().is_empty() { model.id.as_str() } else { model.name.as_str() };
+pub fn tone3000_import_request(
+    tone: &Tone3000Tone,
+    model: &Tone3000Model,
+    resource_type: &str,
+    request_id: &str,
+) -> serde_json::Value {
+    let model_name = if model.name.trim().is_empty() {
+        model.id.as_str()
+    } else {
+        model.name.as_str()
+    };
     let extension = if resource_type == "ir" { ".wav" } else { ".nam" };
     let file_name = {
         let base = sanitize_resource_file_name(model_name, "resource");
-        if base.to_lowercase().ends_with(extension) { base } else { format!("{base}{extension}") }
+
+        if base.to_lowercase().ends_with(extension) {
+            base
+        } else {
+            format!("{base}{extension}")
+        }
     };
     let gear = tone.gear.trim();
     let category = if gear.is_empty() { tone.category.as_str() } else { gear };
@@ -2514,6 +2938,7 @@ pub fn tone3000_import_request(tone: &Tone3000Tone, model: &Tone3000Model, resou
     );
     let source_url = format!("{}{}", app_config::LINK_TONE3000_TONES, tone.id);
     let licence = normalise_licence_id(&tone.license);
+
     let capture_scope = match gear {
         "amp" => "amp",
         "amp-cab" | "full-rig" => "amp+cab",
@@ -2523,25 +2948,32 @@ pub fn tone3000_import_request(tone: &Tone3000Tone, model: &Tone3000Model, resou
         "space" => "room",
         _ => "",
     };
+
     let mut metadata = serde_json::Map::new();
     let mut put = |k: &str, v: &str| {
         metadata.insert(k.to_string(), serde_json::Value::String(v.to_string()));
     };
     put("provider", "tone3000");
     put("providerKey", &model.id);
+
     if !licence.is_empty() {
         put("licence", &licence);
+
         if let Some(url) = creative_commons_url(&licence) {
             put("licenceUrl", url);
         }
     }
+
     if !tone.creator.trim().is_empty() {
         put("creatorName", &tone.creator);
     }
+
     put("sourceUrl", &source_url);
+
     if !capture_scope.is_empty() {
         put("captureScope", capture_scope);
     }
+
     put("tone3000Category", gear);
     put("toneId", &tone.id);
     put("toneTitle", &tone.title);
@@ -2550,9 +2982,11 @@ pub fn tone3000_import_request(tone: &Tone3000Tone, model: &Tone3000Model, resou
     put("gear", gear);
     put("modelId", &model.id);
     put("modelName", &model.name);
+
     if !model.download_url.is_empty() {
         put("modelUrl", &model.download_url);
     }
+
     put("imageUrl", &tone.thumbnail_url);
     put("architectureVersion", &model.architecture);
     let title = tone.title.trim();
@@ -2573,6 +3007,19 @@ pub fn tone3000_import_request(tone: &Tone3000Tone, model: &Tone3000Model, resou
     })
 }
 
+/// Metadata-only import descriptor for `previewRemoteResource.keepAs` so closing the editor
+/// while auditioning a TONE3000 capture promotes it cleanly into the library.
+pub fn tone3000_preview_keep_as(tone: &Tone3000Tone, model: &Tone3000Model, resource_type: &str) -> serde_json::Value {
+    let mut v = tone3000_import_request(tone, model, resource_type, "");
+
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("requestId");
+        obj.remove("url");
+    }
+
+    v
+}
+
 /// The model and IR references anywhere in a preset's raw JSON (its graph and every scene's) whose
 /// library entry, or its file, is gone and that no other library copy matches by source. Once each
 /// by type and id. References by file path alone are left out: the UI cannot tell if the file is there.
@@ -2586,6 +3033,7 @@ pub fn find_missing_resources(
                 if o.contains_key("resourceId") && (o.contains_key("resourceType") || o.contains_key("type")) {
                     out.push(v.clone());
                 }
+
                 for c in o.values() {
                     walk(c, out);
                 }
@@ -2597,15 +3045,19 @@ pub fn find_missing_resources(
     let mut refs = Vec::new();
     walk(raw, &mut refs);
     let mut out: Vec<MissingResource> = Vec::new();
+
     for r in &refs {
         let rtype = {
             let t = json_text(Some(r), "resourceType");
+
             if t.is_empty() { json_text(Some(r), "type") } else { t }
         };
         let id = json_text(Some(r), "resourceId");
+
         if (rtype != "nam" && rtype != "ir") || id.is_empty() || !json_text(Some(r), "filePath").is_empty() {
             continue;
         }
+
         let list = resources.get(&rtype).map(|v| v.as_slice()).unwrap_or(&[]);
         // As ClientState::find_library_resource: an exact id, else its "__" suffix alias.
         let existing = list.iter().find(|x| x.id == id).or_else(|| {
@@ -2615,26 +3067,39 @@ pub fn find_missing_resources(
                 list.iter().find(|x| x.id == suffix || x.id.ends_with(&tail))
             })
         });
+
         if existing.is_some_and(|x| !x.file_missing) {
             continue;
         }
+
         let source = r.get("source");
         let provider = json_text(source, "provider");
         let provider_key = json_text(source, "providerKey");
         let hash = {
             let h = json_text(source, "contentHash");
+
             if h.is_empty() { json_text(source, "hash") } else { h }
         };
         let matched = list.iter().filter(|x| !x.file_missing).any(|x| {
-            (!provider.is_empty() && !provider_key.is_empty() && x.provider == provider && x.provider_key == provider_key)
+            (!provider.is_empty()
+                && !provider_key.is_empty()
+                && x.provider == provider
+                && x.provider_key == provider_key)
                 || (!hash.is_empty() && x.content_hash == hash)
         });
+
         if matched {
             continue;
         }
+
         let name = {
             let n = json_text(source, "name");
-            if !n.is_empty() { n } else { existing.map(|x| x.name.clone()).unwrap_or_else(|| id.clone()) }
+
+            if !n.is_empty() {
+                n
+            } else {
+                existing.map(|x| x.name.clone()).unwrap_or_else(|| id.clone())
+            }
         };
         let found = MissingResource {
             resource_type: rtype,
@@ -2642,6 +3107,7 @@ pub fn find_missing_resources(
             provider,
             model_id: {
                 let m = json_text(source, "modelId");
+
                 if m.is_empty() { provider_key.clone() } else { m }
             },
             provider_key,
@@ -2650,11 +3116,16 @@ pub fn find_missing_resources(
             creator: json_text(source, "creatorName"),
             id,
         };
+
         // A scene may name the model without its source: take each detail from whichever copy has it.
-        if let Some(prev) = out.iter_mut().find(|m| m.resource_type == found.resource_type && m.id == found.id) {
+        if let Some(prev) = out
+            .iter_mut()
+            .find(|m| m.resource_type == found.resource_type && m.id == found.id)
+        {
             if prev.name == prev.id {
                 prev.name = found.name;
             }
+
             for (dst, src) in [
                 (&mut prev.provider, found.provider),
                 (&mut prev.provider_key, found.provider_key),
@@ -2671,6 +3142,7 @@ pub fn find_missing_resources(
             out.push(found);
         }
     }
+
     out
 }
 
@@ -2681,22 +3153,32 @@ pub fn has_cab_ir_in_same_path(graph: &crate::model::SignalGraph, node_id: &str)
     if graph.find_node(node_id).is_none() {
         return false;
     }
-    let is_cab = |id: &str| graph.find_node(id).is_some_and(|n| n.node_type.eq_ignore_ascii_case(crate::model::GUID_IR_CAB));
+
+    let is_cab = |id: &str| {
+        graph
+            .find_node(id)
+            .is_some_and(|n| n.node_type.eq_ignore_ascii_case(crate::model::GUID_IR_CAB))
+    };
+
     for downstream in [true, false] {
         let mut seen: HashSet<&str> = HashSet::from([node_id]);
         let mut queue: Vec<&str> = vec![node_id];
+
         while let Some(cur) = queue.pop() {
             for e in &graph.edges {
                 let (from, to) = if downstream { (&e.from, &e.to) } else { (&e.to, &e.from) };
+
                 if from == cur && seen.insert(to.as_str()) {
                     if is_cab(to) {
                         return true;
                     }
+
                     queue.push(to.as_str());
                 }
             }
         }
     }
+
     false
 }
 
@@ -2712,11 +3194,18 @@ pub fn resource_slot_category_hint(
         if node.node_type.eq_ignore_ascii_case(crate::model::GUID_NAM_PEDAL) {
             return Some("pedal");
         }
+
         if node.node_type.eq_ignore_ascii_case(crate::model::GUID_NAM_AMP) {
-            return Some(if has_cab_ir_in_same_path(graph, &node.id) { "amp" } else { "full-rig" });
+            return Some(if has_cab_ir_in_same_path(graph, &node.id) {
+                "amp"
+            } else {
+                "full-rig"
+            });
         }
+
         return None;
     }
+
     if resource_type == "ir" {
         return match node_category.to_ascii_lowercase().as_str() {
             "reverb" => Some("reverb"),
@@ -2724,16 +3213,23 @@ pub fn resource_slot_category_hint(
             _ => None,
         };
     }
+
     None
 }
 
 /// Whether a resource's category answers a slot's hint, by the WebView's fuzzy rules.
 pub fn category_matches_hint(category: &str, hint: &str) -> bool {
     let c = category.trim().to_ascii_lowercase();
-    let h = if hint.eq_ignore_ascii_case("ir") { "cab".to_string() } else { hint.trim().to_ascii_lowercase() };
+    let h = if hint.eq_ignore_ascii_case("ir") {
+        "cab".to_string()
+    } else {
+        hint.trim().to_ascii_lowercase()
+    };
+
     if c.is_empty() || h.is_empty() {
         return false;
     }
+
     c == h
         || match h.as_str() {
             "pedal" => c.contains("pedal"),
@@ -2747,16 +3243,18 @@ pub fn category_matches_hint(category: &str, hint: &str) -> bool {
 
 /// The category a slot opens on: its hint, unless the loaded resource sits in another category,
 /// which then wins so the loaded item stays in view. "all" when nothing matches.
-pub fn resource_slot_category(
-    list: &[crate::model::LibraryResource],
-    hint: Option<&str>,
-    current_id: &str,
-) -> String {
+pub fn resource_slot_category(list: &[crate::model::LibraryResource], hint: Option<&str>, current_id: &str) -> String {
     let Some(hint) = hint else { return "all".to_string() };
-    let current_cat = list.iter().find(|r| r.id == current_id).map(|r| r.category.trim()).unwrap_or("");
+    let current_cat = list
+        .iter()
+        .find(|r| r.id == current_id)
+        .map(|r| r.category.trim())
+        .unwrap_or("");
+
     if !current_cat.is_empty() && !category_matches_hint(current_cat, hint) {
         return current_cat.to_string();
     }
+
     if list.iter().any(|r| category_matches_hint(&r.category, hint)) {
         hint.to_string()
     } else {
@@ -2780,7 +3278,12 @@ pub fn resource_slot_nav_list<'a>(
 ) -> Vec<&'a crate::model::LibraryResource> {
     let cat = resource_slot_category(list, hint, current_id);
     let filtered: Vec<_> = list.iter().filter(|r| in_resource_category(r, &cat)).collect();
-    if filtered.is_empty() { list.iter().collect() } else { filtered }
+
+    if filtered.is_empty() {
+        list.iter().collect()
+    } else {
+        filtered
+    }
 }
 
 #[cfg(test)]
@@ -2802,45 +3305,122 @@ mod scale_guide_playback_tests {
     fn only_the_note_in_its_window_sounds() {
         let mut sg = ScaleGuideState::default();
         sg.playing = true;
-        sg.play_notes = vec![(0, 3, 0.0, 600_000.0), (1, 5, 600_000.0, 1000.0)];
+        sg.play_notes = vec![
+            ScaleGuideTimedNote {
+                string: 0,
+                fret: 3,
+                start_ms: 0.0,
+                length_ms: 600_000.0,
+                step: 0,
+                chord: -1,
+            },
+            ScaleGuideTimedNote {
+                string: 1,
+                fret: 5,
+                start_ms: 600_000.0,
+                length_ms: 1000.0,
+                step: 1,
+                chord: -1,
+            },
+        ];
         sg.play_notes_at = Some(Instant::now());
         assert!(sg.note_sounding(0, 3));
+        assert!(sg.step_sounding(0));
         assert!(!sg.note_sounding(1, 5));
+        assert!(!sg.step_sounding(1));
         assert!(!sg.note_sounding(0, 4));
         sg.clear_playback();
         assert!(!sg.note_sounding(0, 3));
         assert!(!sg.play_busy());
+    }
+
+    #[test]
+    fn listen_defaults_and_pitch_class_parsing() {
+        let sg = ScaleGuideState::default();
+        assert!(sg.listen_enabled, "Scale Guide listen should be on by default");
+        assert!(
+            sg.listen_all_positions,
+            "Listen should highlight all matching notes by default"
+        );
+
+        assert_eq!(parse_pitch_class("C"), Some(0));
+        assert_eq!(parse_pitch_class("C#/Db"), Some(1));
+        assert_eq!(parse_pitch_class("D#/Eb"), Some(3));
+        assert_eq!(parse_pitch_class("E"), Some(4));
+        assert_eq!(parse_pitch_class("F#/Gb"), Some(6));
+        assert_eq!(parse_pitch_class("F♯"), Some(6));
+        assert_eq!(parse_pitch_class("G#/Ab"), Some(8));
+        assert_eq!(parse_pitch_class("A#/Bb"), Some(10));
+        assert_eq!(parse_pitch_class("B♭"), Some(10));
+        assert_eq!(parse_pitch_class(""), None);
     }
 }
 
 #[cfg(test)]
 mod resource_category_tests {
     use super::*;
-    use crate::model::{GraphEdge, GraphNode, LibraryResource, SignalGraph, GUID_IR_CAB, GUID_NAM_AMP, GUID_NAM_PEDAL};
+    use crate::model::{GUID_IR_CAB, GUID_NAM_AMP, GUID_NAM_PEDAL, GraphEdge, GraphNode, LibraryResource, SignalGraph};
 
     fn res(id: &str, cat: &str) -> LibraryResource {
-        LibraryResource { id: id.into(), category: cat.into(), ..Default::default() }
+        LibraryResource {
+            id: id.into(),
+            category: cat.into(),
+            ..Default::default()
+        }
     }
     fn node(id: &str, ty: &str) -> GraphNode {
-        GraphNode { id: id.into(), node_type: ty.into(), ..Default::default() }
+        GraphNode {
+            id: id.into(),
+            node_type: ty.into(),
+            ..Default::default()
+        }
     }
     fn edge(a: &str, b: &str) -> GraphEdge {
-        GraphEdge { from: a.into(), to: b.into(), from_port: 0, to_port: 0 }
+        GraphEdge {
+            from: a.into(),
+            to: b.into(),
+            from_port: 0,
+            to_port: 0,
+        }
     }
 
     #[test]
     fn a_nam_amp_is_a_full_rig_without_a_cab_in_its_path() {
-        let mut g = SignalGraph { nodes: vec![node("amp", GUID_NAM_AMP), node("cab", GUID_IR_CAB), node("fx", GUID_NAM_PEDAL)], edges: vec![] };
-        assert_eq!(resource_slot_category_hint(&g, &g.nodes[0].clone(), "amp", "nam"), Some("full-rig"));
+        let mut g = SignalGraph {
+            nodes: vec![
+                node("amp", GUID_NAM_AMP),
+                node("cab", GUID_IR_CAB),
+                node("fx", GUID_NAM_PEDAL),
+            ],
+            edges: vec![],
+        };
+        assert_eq!(
+            resource_slot_category_hint(&g, &g.nodes[0].clone(), "amp", "nam"),
+            Some("full-rig")
+        );
         g.edges.push(edge("amp", "cab"));
-        assert_eq!(resource_slot_category_hint(&g, &g.nodes[0].clone(), "amp", "nam"), Some("amp"));
-        assert_eq!(resource_slot_category_hint(&g, &g.nodes[2].clone(), "drive", "nam"), Some("pedal"));
-        assert_eq!(resource_slot_category_hint(&g, &g.nodes[1].clone(), "cab", "ir"), Some("cab"));
+        assert_eq!(
+            resource_slot_category_hint(&g, &g.nodes[0].clone(), "amp", "nam"),
+            Some("amp")
+        );
+        assert_eq!(
+            resource_slot_category_hint(&g, &g.nodes[2].clone(), "drive", "nam"),
+            Some("pedal")
+        );
+        assert_eq!(
+            resource_slot_category_hint(&g, &g.nodes[1].clone(), "cab", "ir"),
+            Some("cab")
+        );
     }
 
     #[test]
     fn prev_next_steps_through_the_slots_category() {
-        let list = vec![res("a", "amp"), res("p", "pedal"), res("f", "full-rig"), res("b", "Amp")];
+        let list = vec![
+            res("a", "amp"),
+            res("p", "pedal"),
+            res("f", "full-rig"),
+            res("b", "Amp"),
+        ];
         let ids = |v: Vec<&LibraryResource>| v.into_iter().map(|r| r.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(resource_slot_nav_list(&list, Some("amp"), "a")), ["a", "b"]);
         // A loaded resource from another category keeps its own category in view.
@@ -2871,14 +3451,27 @@ mod missing_resource_tests {
             ]}}],
         });
         let mut lib: HashMap<String, Vec<LibraryResource>> = HashMap::new();
-        lib.insert("ir".into(), vec![LibraryResource { id: "other".into(), content_hash: "abc".into(), ..Default::default() }]);
+        lib.insert(
+            "ir".into(),
+            vec![LibraryResource {
+                id: "other".into(),
+                content_hash: "abc".into(),
+                ..Default::default()
+            }],
+        );
         let missing = find_missing_resources(&raw, &lib);
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].name, "Plexi");
         assert!(missing[0].fetchable());
 
         // In the library again: nothing missing.
-        lib.insert("nam".into(), vec![LibraryResource { id: "tone3000:9".into(), ..Default::default() }]);
+        lib.insert(
+            "nam".into(),
+            vec![LibraryResource {
+                id: "tone3000:9".into(),
+                ..Default::default()
+            }],
+        );
         assert!(find_missing_resources(&raw, &lib).is_empty());
     }
 }
@@ -2898,7 +3491,13 @@ mod tone3000_import_tests {
             thumbnail_url: "https://img/x.png".into(),
             ..Default::default()
         };
-        let model = Tone3000Model { id: "7".into(), name: "Gain 5 / bright".into(), download_url: "https://dl/7".into(), architecture: "standard".into(), ..Default::default() };
+        let model = Tone3000Model {
+            id: "7".into(),
+            name: "Gain 5 / bright".into(),
+            download_url: "https://dl/7".into(),
+            architecture: "standard".into(),
+            ..Default::default()
+        };
         let req = tone3000_import_request(&tone, &model, "nam", "r1");
         assert_eq!(req["name"], "Plexi Crunch - Gain 5 / bright");
         assert_eq!(req["fileName"], "Gain-5-bright.nam");
@@ -2926,26 +3525,41 @@ const INSTALLED_ITEM_PREFIX: &str = "tone-sharing-api:item:";
 impl InstalledToneSharing {
     pub fn build(installed_packs: Option<&serde_json::Value>, presets: &[crate::model::PresetSummary]) -> Self {
         let mut out = Self::default();
+
         for record in installed_packs.and_then(|v| v.as_array()).into_iter().flatten() {
-            let pack_id = record.get("packId").and_then(|x| x.as_str()).map(str::trim).unwrap_or("");
+            let pack_id = record
+                .get("packId")
+                .and_then(|x| x.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+
             if !pack_id.is_empty() {
                 out.pack_ids.insert(pack_id.to_string());
             }
+
             let id = record.get("id").and_then(|x| x.as_str()).unwrap_or("");
+
             if record.get("source").and_then(|x| x.as_str()) == Some("toneSharingApi") {
-                if let Some(item_id) = id.strip_prefix(INSTALLED_ITEM_PREFIX).map(str::trim).filter(|x| !x.is_empty()) {
+                if let Some(item_id) = id
+                    .strip_prefix(INSTALLED_ITEM_PREFIX)
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                {
                     out.item_ids.insert(item_id.to_string());
                 }
             }
         }
+
         for preset in presets {
             if !preset.tone_sharing_item_id.is_empty() {
                 out.item_ids.insert(preset.tone_sharing_item_id.clone());
             }
+
             if !preset.tone_sharing_pack_id.is_empty() {
                 out.pack_ids.insert(preset.tone_sharing_pack_id.clone());
             }
         }
+
         out
     }
 
@@ -2982,8 +3596,14 @@ mod installed_tone_sharing_tests {
         assert!(lookup.contains("item", "fromPreset"));
         assert!(lookup.contains("pack", "p1"));
         assert!(lookup.contains("Pack", "p2"));
-        assert!(!lookup.contains("preset", "old"), "only a Tone Sharing API record names an item");
-        assert!(!lookup.contains("preset", "tone-sharing-api:item:abc"), "the record id is not the item id");
+        assert!(
+            !lookup.contains("preset", "old"),
+            "only a Tone Sharing API record names an item"
+        );
+        assert!(
+            !lookup.contains("preset", "tone-sharing-api:item:abc"),
+            "the record id is not the item id"
+        );
         assert!(!lookup.contains("preset", "p1"), "a pack id is not an item id");
     }
 }

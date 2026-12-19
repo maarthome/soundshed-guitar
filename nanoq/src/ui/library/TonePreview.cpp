@@ -396,7 +396,7 @@ void Shell::ShowPackDetail(const tones::PackDetail& detail)
             }
             else
             {
-                mSession.Tones().Preview(item);
+                PreviewToneWithConfirm(item);
             }
         };
         auto install =
@@ -409,8 +409,8 @@ void Shell::ShowPackDetail(const tones::PackDetail& detail)
         install->onClick = [this, item] { mSession.Tones().Install(item); };
 
         auto text = about.empty() ? Middle(title) : Col({VGap(4), FixedHeight(18, title), FixedHeight(16, aboutText)});
-        auto row = Row({HGap(10), text, HGap(8), Middle(viewBtn), HGap(6), Middle(preview), HGap(6), Middle(install),
-                        HGap(10)});
+        auto row = Row(
+            {HGap(10), text, HGap(8), Middle(viewBtn), HGap(6), Middle(preview), HGap(6), Middle(install), HGap(10)});
         auto face =
             previewing
                 ? Over(row, el::share(Surface(mTheme.Accent().opacity(0.10f), mTheme.Accent().opacity(0.5f), 8.0f)))
@@ -431,7 +431,15 @@ void Shell::ShowPackDetail(const tones::PackDetail& detail)
         list.push_back(FixedHeight(30, none));
     }
 
-    auto body = Col({FixedHeight(110, hero), VGap(10), Col(rows), VScroll(Pad(0, 0, 10, 0, Col(list)))});
+    // Preview and Install redraw the dialog: its list stays where it was.
+    if (mPackDetailScrollId != pack.id)
+    {
+        mPackDetailScroll.reset();
+        mPackDetailScrollId = pack.id;
+    }
+
+    auto body = Col(
+        {FixedHeight(110, hero), VGap(10), Col(rows), AnchoredVScroll(Pad(0, 0, 10, 0, Col(list)), mPackDetailScroll)});
     mPackDetail = detail;
     mPackDetailSignature =
         TonePreviewSignature() + "|" + mAppliedTheme + "|" + std::to_string(static_cast<int>(ViewSize().x / 40.0f));

@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <utility>
 
 namespace nanoq::ui
 {
@@ -139,6 +140,7 @@ void Shell::LoadTones(bool more)
     if (!more)
     {
         mTonesPage = 1;
+        mTonesScroll.reset(); // a new list starts at its top; Load More stays where it was
     }
 
     const auto failed = [this, generation](const tones::Response& response) {
@@ -215,11 +217,19 @@ void Shell::LoadTones(bool more)
         break;
     }
     case TonesTab::Packs: {
-        const int page = std::max(1, mTonesPage);
-        service.Get(tones::PacksPath(page), [this, generation, failed](const tones::Response& response) {
+        // The page shown changes when the step's packs arrive: a failed Next stays on the page
+        // whose packs are on screen.
+        const int page = std::max(1, mTonesPage + (more ? std::exchange(mTonesPackStep, 0) : 0));
+        service.Get(tones::PacksPath(page), [this, generation, page, failed](const tones::Response& response) {
             if (failed(response) || generation != mTonesGeneration)
             {
                 return;
+            }
+
+            if (page != mTonesPage)
+            {
+                mTonesPage = page;
+                mTonesScroll.reset(); // another page, from its top
             }
 
             mTonePacks = tones::ParsePacks(response.data);
@@ -452,7 +462,7 @@ Ptr Shell::BuildTonesCommunity()
             }
             else
             {
-                actions.push_back({"ui-play", false, true, {}, [this, tone] { mSession.Tones().Preview(tone); }});
+                actions.push_back({"ui-play", false, true, {}, [this, tone] { PreviewToneWithConfirm(tone); }});
             }
         }
 
@@ -670,7 +680,7 @@ Ptr Shell::BuildTonesCommunity()
             auto b = std::make_shared<IconButton>(mTheme, mIcons, "", IconButton::Look::Boxed);
             b->Size(80, 28).Label(label, 11.0f).Disabled(!enabled);
             b->onClick = [this, delta] {
-                mTonesPage = std::max(1, mTonesPage + delta);
+                mTonesPackStep = delta;
                 LoadTones(true);
                 Mark(kPage);
             };
@@ -803,8 +813,8 @@ Ptr Shell::BuildTonesCommunity()
     }
 
     body.push_back(VGap(16));
-    auto content =
-        VScroll(Pad(mWide ? 14.0f : metrics::kPagePad, mWide ? 12.0f : metrics::kPagePadTop, 14, 0, Col(body)));
+    auto content = AnchoredVScroll(
+        Pad(mWide ? 14.0f : metrics::kPagePad, mWide ? 12.0f : metrics::kPagePadTop, 14, 0, Col(body)), mTonesScroll);
     return WithSectionNav(std::move(nav), content);
 }
 
@@ -842,6 +852,8 @@ void Shell::OpenToneAccount(el::rect)
         return box ? box->get_utf8() : std::string();
     };
 
+    auto closed = std::make_shared<bool>(false);
+
     if (!signedIn)
     {
         auto [emailElement, email] = field("you@example.com", "");
@@ -852,7 +864,16 @@ void Shell::OpenToneAccount(el::rect)
         auto send = DialogButton(Tr("common.sendCode"), {}, false);
         verify->Enabled(false);
         const std::weak_ptr<Button> weakSend = send, weakVerify = verify;
-        send->OnClick([this, read, email = Weak(email), status, weakSend, weakVerify] {
+        auto sending = std::make_shared<bool>(false);
+        auto verifying = std::make_shared<bool>(false);
+        auto codeSent = std::make_shared<bool>(false);
+        send->OnClick([this, alive = std::weak_ptr<bool>(mAlive), closed, sending, verifying, codeSent, read,
+                       email = Weak(email), status, weakSend, weakVerify] {
+            if (*sending || *verifying)
+            {
+                return;
+            }
+
             const auto address = read(email);
 
             if (address.find('@') == std::string::npos)
@@ -862,24 +883,60 @@ void Shell::OpenToneAccount(el::rect)
                 return;
             }
 
+            *sending = true;
+
+            if (const auto sendButton = weakSend.lock())
+            {
+                sendButton->Enabled(false);
+            }
+
             status->Set(Tr("common.sendingCode"));
             mSession.View().refresh();
-            mSession.Tones().RequestCode(address, [this, status, weakSend, weakVerify](const tones::Response& r) {
-                status->Set(r.ok ? Tr("toneSharing.codeSentCheckYourEmail")
-                                 : Tr("toneSharing.sendCodeFailed", {{"message", r.error}}));
-                const auto sendButton = weakSend.lock();
-                const auto verifyButton = weakVerify.lock();
+            mSession.Tones().RequestCode(
+                address,
+                [this, alive, closed, sending, codeSent, status, weakSend, weakVerify](const tones::Response& r) {
+                    *sending = false;
 
-                if (r.ok && sendButton && verifyButton)
-                {
-                    sendButton->Set(Tr("common.reSendCode"));
-                    verifyButton->Enabled(true);
-                }
+                    if (!alive.lock() || *closed)
+                    {
+                        return;
+                    }
 
-                mSession.View().refresh();
-            });
+                    status->Set(r.ok ? Tr("toneSharing.codeSentCheckYourEmail")
+                                     : Tr("toneSharing.sendCodeFailed", {{"message", r.error}}));
+                    const auto sendButton = weakSend.lock();
+                    const auto verifyButton = weakVerify.lock();
+
+                    if (sendButton)
+                    {
+                        sendButton->Enabled(true);
+
+                        if (r.ok)
+                        {
+                            sendButton->Set(Tr("common.reSendCode"));
+                        }
+                    }
+
+                    if (r.ok)
+                    {
+                        *codeSent = true;
+
+                        if (verifyButton)
+                        {
+                            verifyButton->Enabled(true);
+                        }
+                    }
+
+                    mSession.View().refresh();
+                });
         });
-        auto signIn = [this, read, email = Weak(email), code = Weak(code), status] {
+        auto signIn = [this, alive = std::weak_ptr<bool>(mAlive), closed, verifying, codeSent, read,
+                       email = Weak(email), code = Weak(code), status, weakSend, weakVerify] {
+            if (*verifying)
+            {
+                return;
+            }
+
             const auto address = read(email), entered = read(code);
 
             if (address.empty() || entered.empty())
@@ -889,19 +946,52 @@ void Shell::OpenToneAccount(el::rect)
                 return;
             }
 
+            *verifying = true;
+
+            if (const auto verifyButton = weakVerify.lock())
+            {
+                verifyButton->Enabled(false);
+            }
+
+            if (const auto sendButton = weakSend.lock())
+            {
+                sendButton->Enabled(false);
+            }
+
             status->Set(Tr("common.signingIn"));
             mSession.View().refresh();
-            mSession.Tones().VerifyCode(address, entered, [this, status](const tones::Response& r) {
-                if (!r.ok)
-                {
-                    status->Set(Tr("toneSharing.signInFailed", {{"message", r.error}}));
-                    mSession.View().refresh();
-                    return;
-                }
+            mSession.Tones().VerifyCode(
+                address, entered,
+                [this, alive, closed, verifying, codeSent, status, weakSend, weakVerify](const tones::Response& r) {
+                    *verifying = false;
 
-                CloseOverlay();
-                Mark(kPage);
-            });
+                    if (!alive.lock() || *closed)
+                    {
+                        return;
+                    }
+
+                    if (!r.ok)
+                    {
+                        if (const auto verifyButton = weakVerify.lock())
+                        {
+                            verifyButton->Enabled(*codeSent);
+                        }
+
+                        if (const auto sendButton = weakSend.lock())
+                        {
+                            sendButton->Enabled(true);
+                        }
+
+                        status->Set(Tr("toneSharing.signInFailed", {{"message", r.error}}));
+                        mSession.View().refresh();
+                        return;
+                    }
+
+                    *closed = true;
+                    DismissOverlay();
+                    LoadTones(false); // My Content's lists, now there is someone to list them for
+                    Mark(kPage);
+                });
         };
         verify->OnClick(signIn);
         code->on_enter = [signIn](std::string_view) {
@@ -931,8 +1021,8 @@ void Shell::OpenToneAccount(el::rect)
                                                   : text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
             };
             const auto bioBox = bio.lock();
-            nlohmann::json body{{"displayName", trimmed(read(name)).substr(0, 80)},
-                                {"bio", trimmed(bioBox ? bioBox->get_utf8() : std::string()).substr(0, 600)}};
+            nlohmann::json body{{"displayName", TruncateUtf8(trimmed(read(name)), 80)},
+                                {"bio", TruncateUtf8(trimmed(bioBox ? bioBox->get_utf8() : std::string()), 600)}};
             profileStatus->Set(Tr("common.savingProfile"));
 
             if (const auto button = weakSave.lock())
@@ -967,6 +1057,7 @@ void Shell::OpenToneAccount(el::rect)
                 OpenConfirm(Tr("library.signOutOfToneSharing"), Tr("library.thisSignsSoundshedGuitarOut"),
                             Tr("common.signOut2"), [this] {
                                 mSession.Tones().SignOut();
+                                LoadTones(false); // My Content empties
                                 Mark(kPage);
                             });
             },
@@ -979,6 +1070,7 @@ void Shell::OpenToneAccount(el::rect)
                 .actions = actions,
                 .width = 460.0f,
                 .height = signedIn ? 420.0f : 330.0f});
+    mOnOverlayClosed = [closed] { *closed = true; };
 }
 
 void Shell::TickToneSearch()

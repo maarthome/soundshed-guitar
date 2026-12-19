@@ -115,15 +115,16 @@ without the emulation:
 
 | Rune | Before | After |
 |---|---|---|
-| Idle: CPU / GPU | 99.7% / 4.3% | 9.5% / 1.3% |
+| Idle: CPU / GPU | 99.7% / 4.3% | 9.6% / 1.4% |
 | Audio playing: CPU / GPU | 99.5% / 6% | 12% / 2.4% |
-| Scrolling a 36-preset folder: CPU / frame rate | 99.5% / 60 fps | 61-65% / 57 fps |
+| Scrolling a 36-preset folder: CPU / frame rate | 99.5% / 60 fps | 61% / 57 fps |
 | Knob drag to screen, p50 / p95 | 68 / 85 ms | 18 / 35 ms |
-| Live resize, layouts per second | 7 | 21 |
-| Message thread delay at idle, p50 / p95 | 10.8 / 27.8 ms | 0.1 / 1-2 ms |
+| Live resize, layouts per second | 7 | 19 |
+| Message thread delay at idle, p50 / p95 | 10.8 / 27.8 ms | 0.1 / 1.4 ms |
 
-These are from two rounds. A third was lost because the app was closed early in it. The log shows a normal
-close and no crash, but what closed it was not recorded. Seven repeats of the same steps stayed open.
+Medians of three rounds. Two other runs ended early because the app was closed. The log shows a normal close
+and no crash each time, but what closed it was not recorded. Six repeats of the same steps stayed open for
+their full 25 seconds, and so did a complete benchmark round.
 
 Dragging a knob still shows 99% of a core, because drawing at 60 fps waits in the driver as before.
 At idle Rune draws about 20 frames a second, one for each batch of engine messages.
@@ -131,6 +132,32 @@ At idle Rune draws about 20 frames a second, one for each batch of engine messag
 Checked in the running app: notifications time out, hover and page changes draw, a minimised window draws
 nothing, and it is correct again when restored. Not checked: a silent engine, since it sends about 22
 messages a second even with no audio device.
+
+### One frame for each refresh (2026-12-17)
+
+Once Rune moved a light along the signal cables, playing made it draw all the time, and the waiting came back. A
+60 Hz timer asked for frames slightly faster than the display took them, and every click, key and wheel notch
+asked for another, so the queue was always full and each frame waited in the driver. `RuneUiEditor` now draws at
+most one frame for each refresh, timed by `juce::VBlankAttachment`. Same PC, window and library as above, in the
+Stage theme, with one run of each build:
+
+| Rune | Before | After |
+|---|---|---|
+| Audio playing: message thread CPU | 99% | 20% |
+| Audio playing: message thread delay, p50 / p95 | 10 / 28 ms | 0.1 / 2.6 ms |
+| Audio playing: select an effect, first change p50 | 132 ms | 51 ms |
+| Audio playing: knob to screen, p50 / p95 | 60 / 85 ms | 18 / 22 ms |
+| Knob drag, quiet: message thread CPU | 99% | 50% |
+| Preset list after 2 s of wheel at 120 notches a second: keeps moving for | 2.1 s | 0 s |
+| Live resize, layouts per second | 11 | 19 |
+
+Input was posted to the window, not made with a real mouse. Not measured in a DAW, or on macOS or Linux.
+
+**Page changes are instant since the same day.** They started within about 30 ms but took 0.2-0.5 s to settle,
+because Rune fades new elements in over 0.3 s by default. The shell now turns that off in the build that shows
+another page, or another tab of Tones, Jam or Settings (`AppState::page_changed`). Overlays still fade.
+Settings > User Interface > Transition animations (off by default) brings the page fade back. Time to
+settle, p50 of 8 changes: Play and Settings 459 to 31 ms, Play and Tones 499 to 49 ms, Play and Jam 217 to 25 ms.
 
 ## iOS Simulator
 

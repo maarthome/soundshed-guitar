@@ -51,9 +51,12 @@ void Shell::OpenRiffEdit(const std::string& riffId, const std::string& takeId)
 
     auto present = std::make_shared<std::function<void()>>();
     auto presetScroll = std::make_shared<std::weak_ptr<el::port_base>>();
+    auto rebuilding = std::make_shared<bool>(false);
     std::weak_ptr<std::function<void()>> weakPresent = present;
-    *present = [this, draft, presetScroll, weakPresent] {
+    *present = [this, draft, presetScroll, rebuilding, weakPresent] {
+        *rebuilding = true;
         CloseOverlay();
+        *rebuilding = false;
 
         const int updatedSerial = mState.riffs.updatedSerial;
         auto lastExportSerial = std::make_shared<int>(mState.riffs.exportSerial);
@@ -88,42 +91,50 @@ void Shell::OpenRiffEdit(const std::string& riffId, const std::string& takeId)
 
         if (draft->pickingPreset)
         {
+            auto listSlot = MakeSlot();
+            auto refillList = [this, draft, listSlot, scheduleRebuild] {
+                std::vector<Ptr> rows;
+                auto addChoice = [&](const std::string& id, const std::string& rawName, const std::string& display) {
+                    auto btn = std::make_shared<Button>(
+                        mTheme, display,
+                        [draft, id, rawName, scheduleRebuild] {
+                            draft->presetId = id;
+                            draft->presetName = id.empty() ? std::string{} : rawName;
+                            draft->pickingPreset = false;
+                            scheduleRebuild();
+                        },
+                        Button::Style::Flat);
+                    btn->Selected(draft->presetId == id).TextSize(11.5f);
+                    rows.push_back(FixedHeight(30, btn));
+                    rows.push_back(VGap(2));
+                };
+
+                addChoice("", "", Tr("riffs.noneUseActivePreset"));
+
+                for (const auto* p : FilterPresetsForRiff(mState.presetList, draft->presetSearch))
+                {
+                    const std::string rawName = p->name.empty() ? p->id : p->name;
+                    addChoice(p->id, rawName,
+                              p->id == mState.activePresetId ? Tr("riffs.active", {{"label", rawName}}) : rawName);
+                }
+
+                Fill(*listSlot, Col(std::move(rows)));
+            };
+            refillList();
+
             auto [searchEl, searchBox] = el::input_box(Tr("common.searchPresets"), Font(Weight::Regular), 1.0f);
             std::shared_ptr<el::basic_input_box> search = searchBox;
             search->set_text(draft->presetSearch);
-            search->on_text = [draft, search, scheduleRebuild](std::string_view) {
-                draft->presetSearch = search->get_utf8();
-                scheduleRebuild();
+            search->on_text = [this, draft, refillList](std::string_view text) {
+                draft->presetSearch = std::string(text);
+                refillList();
+                mSession.View().layout();
+                mSession.View().refresh();
             };
             search->on_escape = [draft, scheduleRebuild] {
                 draft->pickingPreset = false;
                 scheduleRebuild();
             };
-
-            std::vector<Ptr> rows;
-            auto addChoice = [&](const std::string& id, const std::string& rawName, const std::string& display) {
-                auto btn = std::make_shared<Button>(
-                    mTheme, display,
-                    [draft, id, rawName, scheduleRebuild] {
-                        draft->presetId = id;
-                        draft->presetName = id.empty() ? std::string{} : rawName;
-                        draft->pickingPreset = false;
-                        scheduleRebuild();
-                    },
-                    Button::Style::Flat);
-                btn->Selected(draft->presetId == id).TextSize(11.5f);
-                rows.push_back(FixedHeight(30, btn));
-                rows.push_back(VGap(2));
-            };
-
-            addChoice("", "", Tr("riffs.noneUseActivePreset"));
-
-            for (const auto* p : FilterPresetsForRiff(mState.presetList, draft->presetSearch))
-            {
-                const std::string rawName = p->name.empty() ? p->id : p->name;
-                addChoice(p->id, rawName,
-                          p->id == mState.activePresetId ? Tr("riffs.active", {{"label", rawName}}) : rawName);
-            }
 
             auto backBtn = std::make_shared<Button>(
                 mTheme, Tr("common.back"),
@@ -136,7 +147,7 @@ void Shell::OpenRiffEdit(const std::string& riffId, const std::string& takeId)
 
             ShowDialog({.title = Tr("riffs.chooseRiffPreset"),
                         .body = Col({FixedHeight(34, PadXY(0, 1, el::share(std::move(searchEl)))), VGap(8),
-                                     KeptVScroll(Pad(0, 0, 12, 0, Col(std::move(rows))), *presetScroll)}),
+                                     KeptVScroll(Pad(0, 0, 12, 0, listSlot), *presetScroll)}),
                         .actions = {backBtn},
                         .width = 500.0f,
                         .height = 480.0f,
@@ -231,7 +242,7 @@ void Shell::OpenRiffEdit(const std::string& riffId, const std::string& takeId)
 
             chipRow.push_back(Stretch());
             return Col({FixedHeight(32, Row({PadXY(0, 1, std::move(boxPtr)), HGap(6), addBtn})), VGap(4),
-                        FixedHeight(26, Row(std::move(chipRow)))});
+                        FixedHeight(32, HScroll(Row(std::move(chipRow))))});
         };
 
         // ── Preset controls ──
@@ -289,18 +300,24 @@ void Shell::OpenRiffEdit(const std::string& riffId, const std::string& takeId)
             return mState.demo.playing && !draft->takeId.empty() && mState.demo.previewId == draft->takeId;
         };
 
+        auto closePosted = std::make_shared<bool>(false);
         auto sync = [this, draft, favourite, usedCheck, presetValueText, presetActiveBtn, presetClearBtn, tempoText,
                      sigText, sigDenBtn, clickCheck, wave, startText, summaryText, endText, previewBtn, repeatCheck,
                      resetTrimBtn, exportHint, exportDiBtn, exportRenderedBtn, rateBtn, saveBtn, title, updatedSerial,
-                     lastExportSerial, lastAudioSerial, previewing] {
+                     closePosted, lastExportSerial, lastAudioSerial, previewing] {
             if (mState.riffs.updatedSerial != updatedSerial)
             {
-                mSession.View().post([this, alive = mAlive] {
-                    if (*alive)
-                    {
-                        CloseOverlay();
-                    }
-                });
+                if (!*closePosted)
+                {
+                    *closePosted = true;
+                    mSession.View().post([this, alive = mAlive] {
+                        if (*alive)
+                        {
+                            CloseOverlay();
+                        }
+                    });
+                }
+
                 return;
             }
 
@@ -742,8 +759,8 @@ void Shell::OpenRiffEdit(const std::string& riffId, const std::string& takeId)
         mInstrumentSubs.push_back(mSession.Client().Subscribe(Topic::Riffs, sync));
         mInstrumentSubs.push_back(mSession.Client().Subscribe(Topic::Demo, sync));
 
-        mOnOverlayClosed = [this, previewing] {
-            if (previewing())
+        mOnOverlayClosed = [this, rebuilding, previewing] {
+            if (!*rebuilding && previewing())
             {
                 mSession.Commands().StopDemo();
             }

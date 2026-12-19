@@ -3,9 +3,12 @@
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CATransaction.h>
 #import <objc/runtime.h>
 
 #include "RuneUiSurface.h"
+
+#include <algorithm>
 
 namespace
 {
@@ -76,6 +79,8 @@ void* RuneUiSurface::display() const
 
 void RuneUiSurface::place(int x, int y, int width, int height, bool visible, float pixelsPerUnit)
 {
+    const int clampedW = std::max(1, width);
+    const int clampedH = std::max(1, height);
     NSView* view = mImpl->view;
     NSView* parent = view.superview;
     CGFloat top = y;
@@ -83,13 +88,13 @@ void RuneUiSurface::place(int x, int y, int width, int height, bool visible, flo
     // An unflipped parent counts from the bottom.
     if (parent != nil && !parent.isFlipped)
     {
-        top = parent.bounds.size.height - y - height;
+        top = parent.bounds.size.height - y - clampedH;
     }
 
     // Without the quarter of a second Core Animation would take to get there.
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    view.frame = NSMakeRect(x, top, width, height);
+    view.frame = NSMakeRect(x, top, clampedW, clampedH);
     view.hidden = !visible;
     mImpl->layer.contentsScale = pixelsPerUnit;
     [CATransaction commit];

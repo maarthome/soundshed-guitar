@@ -131,7 +131,6 @@ class LocalPresetCard final : public Pressable
         auto& cnv = ctx.canvas;
         const auto b = ctx.bounds.inset(0.5f, 0.5f);
         constexpr float kRadius = 12.0f;
-        const auto accent = tone_cards::AccentFor(mC.id);
         const el::rect footer{b.left, b.bottom - kFooterHeight, b.right, b.bottom};
 
         {
@@ -241,7 +240,7 @@ class LocalPresetCard final : public Pressable
         FillText(cnv, label, Font(Weight::SemiBold).size(11.0f), mC.active ? mTheme.Ink() : mTheme.OnAccent(), load,
                  HAlign::Centre);
 
-        // The edge: the accent for the one playing, the card's accent mixed in under the pointer.
+        // The edge: the theme accent for the one playing, a muted accent under the pointer.
         if (mC.active)
         {
             cnv.stroke_style(mTheme.Accent());
@@ -250,7 +249,7 @@ class LocalPresetCard final : public Pressable
         }
         else
         {
-            cnv.stroke_style(mHover ? accent.opacity(0.7f) : mTheme.Border());
+            cnv.stroke_style(mHover ? mTheme.Accent().opacity(0.55f) : mTheme.Border());
             cnv.line_width(1.0f);
             cnv.stroke_round_rect(b, kRadius);
         }
@@ -550,17 +549,20 @@ void Shell::RefillTonesLocalGrid()
             const bool favourite = c.favourite;
             auto card = std::make_shared<LocalPresetCard>(mTheme, std::move(c), cardWidth, height);
             card->onClick = [this, id, name] {
-                if (id != mState.activePresetId)
-                {
-                    mLoadingPresetId = id;
-                }
-
                 // As the chooser's, it asks first when the chain playing has unsaved changes; the
-                // page stays put.
+                // page stays put. The card shows "Loading..." only once the load is on its way:
+                // Cancel leaves it as it was.
                 ConfirmDiscardThen(
                     Tr("common.load2", {{"name", (name.empty() ? std::string(Tr("presets.thisPreset")) : name)}}),
-                    [this, id] { mSession.Commands().LoadPreset(id); });
-                Mark(kPage);
+                    [this, id] {
+                        if (id != mState.activePresetId)
+                        {
+                            mLoadingPresetId = id;
+                            Mark(kPage);
+                        }
+
+                        mSession.Commands().LoadPreset(id);
+                    });
             };
             card->onRate = [this, id](int rating) { mSession.Commands().SetPresetRating(id, rating); };
             card->onFavourite = [this, id, favourite] { mSession.Commands().SetPresetFavorite(id, !favourite); };
@@ -844,7 +846,17 @@ Ptr Shell::BuildTonesLocal()
 
     flushRow();
 
-    auto grid = VScroll(Pad(0, 1, 4, 16, mLocalGridSlot));
+    // A heart, a rating or a load rebuilds the page where it was; another folder, tag or sort
+    // starts at the top.
+    if (auto key = mLocalFolder + "|" + mLocalTag + "|" + (mLocalByRating ? "r" : "n") + "|" +
+                   std::string(PresetSourceFilterValue(ActivePresetSourceFilter(mState)));
+        key != mLocalScrollKey)
+    {
+        mLocalScroll.reset();
+        mLocalScrollKey = std::move(key);
+    }
+
+    auto grid = AnchoredVScroll(Pad(0, 1, 4, 16, mLocalGridSlot), mLocalScroll);
     const float top = mWide ? 12.0f : metrics::kPagePadTop;
     Ptr body = grid;
 

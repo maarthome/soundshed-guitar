@@ -6,8 +6,10 @@
 #include "ui/debug/DrawProbe.h"
 #include "ui/input/SystemPreferences.h"
 #include "ui/library/ModelsIrsPage.h"
-#include "ui/widgets/Tooltip.h"
 #include "ui/widgets/ControlSkin.h"
+#include "ui/widgets/LongPress.h"
+#include "ui/widgets/Tooltip.h"
+#include "ui/widgets/TouchHold.h"
 #include "uiclient/FeatureFlags.h"
 #include "uiclient/VisualizerBackground.h"
 #include "uiclient/NodeLabels.h"
@@ -68,7 +70,9 @@ Shell::Shell(UiSession& session)
     // CheckMissingModels, the web UI's offerMissingPresetResources).
     mSession.onOfferMissingModels = [this](const std::string& title, const std::string& question,
                                            std::function<void()> download) {
-        OpenConfirm(title, question, Tr("common.download"), std::move(download), Tr("common.notNow"));
+        OpenAside([this, title, question, download = std::move(download)] {
+            OpenConfirm(title, question, Tr("common.download"), download, Tr("common.notNow"), {}, true);
+        });
     };
 
     // The Practice Tool's session lives as long as the window: its track plays on while other
@@ -88,6 +92,9 @@ Shell::Shell(UiSession& session)
 Shell::~Shell()
 {
     *mAlive = false;
+    LongPress::Reset();
+    TouchHold::Reset();
+    ClearRepaints(mSession.View());
     mTheme.UseImages(nullptr);
 
     if (mKeyboard)
@@ -307,10 +314,22 @@ void Shell::Subscribe()
         {
             SyncLiveSection();
         }
+
+        // A gate's Learn that finished sets its threshold now, editor open or not.
+        if (!mGateLearnPending.empty())
+        {
+            ApplyFinishedGateLearns();
+        }
     }));
 
     // MIDI and key learns, the slots and the MIDI Log (Automation.cpp).
     mSubscriptions.push_back(client.Subscribe(Topic::Automation, [this] { SyncAutomation(); }));
+    mSubscriptions.push_back(client.Subscribe(Topic::Session, [this] {
+        if (mMidiDialogOpen)
+        {
+            SyncAutomation();
+        }
+    }));
 
     // Tuner opened or closed from the engine (e.g. a MIDI footswitch).
     mSubscriptions.push_back(client.Subscribe(Topic::Tuner, [this] {
@@ -326,6 +345,12 @@ void Shell::Subscribe()
 
     // Every change the engine reports to the preset may be an edit for the chain's history.
     mSubscriptions.push_back(client.Subscribe(Topic::ActivePreset, [this] {
+        if (!mLoadingPresetId.empty())
+        {
+            mLoadingPresetId.clear();
+            Mark(kPage);
+        }
+
         NoteChainEdit();
         NotePresetTrail();
     }));
@@ -381,7 +406,13 @@ void Shell::BuildRoot()
     mKeys->onKey = [this](const el::key_info& k) { return HandleKey(k); };
     mKeys->onPageArrow = [this](const el::key_info& k) { return ScaleGuideArrow(k.key == el::key_code::right); };
     mKeys->ringColour = [this] { return FocusRingColour(mTheme.Accent(), mTheme.Background()); };
-    mKeys->drawOver = [this](const el::context& ctx) { Tooltips::Draw(ctx, mTheme); };
+    // The tip is drawn by the topmost router: a dialog or drop-down over the page draws its own.
+    mKeys->drawOver = [this, keys = mKeys.get()](const el::context& ctx) {
+        if (keys->Topmost(ctx.view))
+        {
+            Tooltips::Draw(ctx, mTheme);
+        }
+    };
     mKeys->onPointerDown = [this] { mChainFocused = false; };
     mKeys->onTrackDrop = [this](const el::drop_info& info, bool leaving) { TrackFileDrop(info, leaving); };
     mKeys->onDrop = [this](const el::drop_info& info) { return DropFiles(info); };
@@ -792,6 +823,7 @@ void Shell::OnTick()
         metrics::gTouchSizes = touch;
         mPlayStageShown = false;
         HideResourceDropStrip();
+        CloseThemeFlyout();
         CloseOverlay();
         CloseDropdown();
         Fill(*mFrameSlot, BuildFrame());
@@ -825,12 +857,26 @@ void Shell::OnTick()
 
     SyncWindowChrome();
 
+    // An alert or question that waited for a stacked confirm's answer (one at a time, FIFO).
+    if (!mSuspendedOverlay && !mWaitingAsides.empty())
+    {
+        auto open = std::move(mWaitingAsides.front());
+        mWaitingAsides.erase(mWaitingAsides.begin());
+        open();
+    }
+
     // Errors and confirmations the engine sent (a save that failed, a preset saved).
     for (auto& n : mSession.Client().TakeNotifications())
     {
+        if (n.kind == guitarfx::uiclient::Notification::Kind::Error && !mLoadingPresetId.empty())
+        {
+            mLoadingPresetId.clear();
+            Mark(kPage);
+        }
+
         if (n.kind == guitarfx::uiclient::Notification::Kind::Alert)
         {
-            OpenAlert(n.title, n.detail);
+            OpenAside([this, title = n.title, detail = n.detail] { OpenAlert(title, detail); });
             continue;
         }
 

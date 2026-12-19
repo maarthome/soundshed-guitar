@@ -413,8 +413,10 @@ void Shell::RunJamSearch()
     Mark(kPage);
     const auto rawQuery = mJamQuery;
     mSession.Tones().SearchBackingTracks(
-        query, key, [this, generation, rawQuery](const std::vector<jam::Video>& videos, const std::string& error) {
-            if (generation != mJamGeneration)
+        query, key,
+        [this, alive = std::weak_ptr<bool>(mAlive), generation, rawQuery](const std::vector<jam::Video>& videos,
+                                                                          const std::string& error) {
+            if (alive.expired() || generation != mJamGeneration)
             {
                 return;
             }
@@ -1153,20 +1155,23 @@ void Shell::SyncJam()
         mPractice->Tick(UiSession::Now());
 
         // The undo banner goes after ten seconds, as the web UI's.
-        if (mPractice->DeletedLoop())
+        if (const auto& deleted = mPractice->DeletedLoop())
         {
-            if (mPracticeDeletedAt <= 0.0)
+            if (mPracticeDeletedAt <= 0.0 || deleted->id != mPracticeDeletedId)
             {
                 mPracticeDeletedAt = UiSession::Now();
+                mPracticeDeletedId = deleted->id;
             }
             else if (UiSession::Now() - mPracticeDeletedAt > 10.0)
             {
                 mPractice->ForgetDeleted();
+                mPracticeDeletedId.clear();
             }
         }
         else
         {
             mPracticeDeletedAt = 0.0;
+            mPracticeDeletedId.clear();
         }
     }
 

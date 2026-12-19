@@ -34,9 +34,26 @@ void Shell::LoadWithConfirm(const std::string& presetId)
     ConfirmDiscardThen(
         Tr("common.load2", {{"name", (summary != nullptr ? summary->name : std::string(Tr("presets.thisPreset")))}}),
         [this, presetId] {
+            mLoadingPresetId = presetId;
             mSession.Commands().LoadPreset(presetId);
             ShowPage(Page::Chain);
+            RebuildPresetChooser();
         });
+}
+
+void Shell::PreviewToneWithConfirm(const guitarfx::uiclient::tones::Tone& item, std::string sceneId,
+                                   std::function<void(bool ok)> onReady)
+{
+    if (!mSession.Tones().PreviewItemId().empty() || !mState.activePresetDirty)
+    {
+        mSession.Tones().Preview(item, std::move(sceneId), std::move(onReady));
+        return;
+    }
+
+    ConfirmDiscardThen(Tr("common.previewPreset"), [this, item, sceneId = std::move(sceneId),
+                                                    onReady = std::move(onReady)]() mutable {
+        mSession.Tones().Preview(item, std::move(sceneId), std::move(onReady));
+    });
 }
 
 void Shell::ConfirmDiscardThen(const std::string& what, std::function<void()> proceed)
@@ -254,10 +271,12 @@ void Shell::OpenFolderMenu(const std::string& folderId)
 
              PostMenu(Tr("presets.move", {{"name", name}}), std::move(rows));
          }});
+
     if (IsFeatureEnabled(mState, guitarfx::uiclient::Feature::ToneSharing))
     {
         items.push_back({Tr("common.createPack3"), false, false, [this, folderId] { OpenFolderPackFlow(folderId); }});
     }
+
     items.push_back({Tr("common.delete3"), false, false, [this, folderId, name] {
                          mSession.View().post([this, alive = std::weak_ptr<bool>(mAlive), folderId, name] {
                              if (alive.lock())
@@ -341,7 +360,7 @@ Ptr Shell::BuildFolderColumn()
         add(f->id, f->name, listed(f->id), depth, true);
     }
 
-    return VScroll(Col(rows));
+    return KeptVScroll(Col(rows), mChooserFolderScroll);
 }
 
 Ptr Shell::BuildPresetListContent()
@@ -383,7 +402,7 @@ Ptr Shell::BuildPresetListContent()
         }
     }
 
-    return VScroll(Col(rows));
+    return KeptVScroll(Col(rows), mChooserListScroll);
 }
 
 void Shell::RebuildPresetList()

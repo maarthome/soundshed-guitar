@@ -80,7 +80,7 @@ std::string DomKeyName(el::key_code key)
     case key_code::insert:
         return "Insert";
     case key_code::_delete:
-        return Tr("common.delete");
+        return "Delete";
     case key_code::right:
         return "ArrowRight";
     case key_code::left:
@@ -100,7 +100,7 @@ std::string DomKeyName(el::key_code key)
     case key_code::caps_lock:
         return "CapsLock";
     case key_code::pause:
-        return Tr("common.pause");
+        return "Pause";
     case key_code::kp_decimal:
         return ".";
     case key_code::kp_divide:
@@ -118,7 +118,7 @@ std::string DomKeyName(el::key_code key)
         return "Shift";
     case key_code::left_control:
     case key_code::right_control:
-        return Tr("common.control");
+        return "Control";
     case key_code::left_alt:
     case key_code::right_alt:
         return "Alt";
@@ -137,9 +137,6 @@ float DialogWidthFor(const el::extent& view, float wanted)
 
 /// Where the target picker hangs from: the Target button last pressed.
 el::rect gTargetAnchor;
-
-/// The shells with a redraw of the dialog already posted: a burst of MIDI Log entries redraws it once.
-std::set<const void*> gRebuildPosted;
 
 bool BoolSettingOr(const nlohmann::json& settings, const char* key, bool fallback)
 {
@@ -200,16 +197,21 @@ void Shell::OpenMidiLearnMenu(const MidiLearnTarget& target, el::point at)
         if (!item.disabled)
         {
             row.onChoose = [this, target, action = item.action] {
-                const bool toggle = action == MidiLearnMenuAction::LearnPresetToggle;
+                const bool toggle =
+                    action == MidiLearnMenuAction::LearnToggle || action == MidiLearnMenuAction::LearnPresetToggle;
                 const bool learning =
                     action == MidiLearnMenuAction::Learn || action == MidiLearnMenuAction::LearnPreset || toggle;
-                const auto message = RunMidiLearnMenuAction(mSession.Commands(), mState, action, target);
+                bool refused = false;
+                const auto message = RunMidiLearnMenuAction(mSession.Commands(), mState, action, target, &refused);
 
                 if (!message.empty())
                 {
-                    const bool refused = message.rfind("MIDI Learn unavailable", 0) == 0;
-                    ShowToast(refused ? Tr("midi.midiLearnUnavailable") : Tr("midi.midiMappingCleared"),
-                              refused ? message.substr(std::string(Tr("midi.midiLearnUnavailable2")).size()) : message,
+                    const std::string prefix = Tr("midi.midiLearnUnavailable2");
+                    const std::string detail =
+                        refused && message.size() >= prefix.size() && message.rfind(prefix, 0) == 0
+                            ? message.substr(prefix.size())
+                            : message;
+                    ShowToast(refused ? Tr("midi.midiLearnUnavailable") : Tr("midi.midiMappingCleared"), detail,
                               refused);
                     return;
                 }
@@ -219,7 +221,8 @@ void Shell::OpenMidiLearnMenu(const MidiLearnTarget& target, el::point at)
                     // Announced when the engine captures it (SyncAutomation).
                     mMenuLearnSlotId = mState.automation.midiLearnSlotId;
                     const auto* slot = mState.automation.FindSlot(mMenuLearnSlotId);
-                    const bool forPreset = action == MidiLearnMenuAction::LearnPreset || toggle;
+                    const bool forPreset =
+                        action == MidiLearnMenuAction::LearnPreset || action == MidiLearnMenuAction::LearnPresetToggle;
                     // A new per-preset slot is named by its node, before the engine has sent it.
                     mMenuLearnLabel = slot != nullptr && !slot->label.empty()  ? slot->label
                                       : forPreset && !target.nodeLabel.empty() ? target.nodeLabel
@@ -269,15 +272,16 @@ void Shell::SyncAutomation()
     // Redrawn once the event in hand is done: a change made by one of the dialog's own buttons
     // arrives here while that button is still handling its click, and must not be pulled out
     // from under it.
-    if (mMidiDialogOpen && mMidiDialogBody && gRebuildPosted.insert(this).second)
+    if (mMidiDialogOpen && mMidiDialogBody && !mMidiRebuildPosted)
     {
+        mMidiRebuildPosted = true;
         mSession.View().post([this, alive = std::weak_ptr<bool>(mAlive)] {
             if (!alive.lock())
             {
                 return;
             }
 
-            gRebuildPosted.erase(this);
+            mMidiRebuildPosted = false;
 
             if (!mMidiDialogOpen || !mMidiDialogBody)
             {

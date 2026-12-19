@@ -7,6 +7,7 @@
 
 import { postMessage } from "./bridge.js";
 import { CanvasProperties } from "./layoutDesigner/canvasProperties.js";
+import { closeLayoutSizePreview } from "./layoutDesigner/sizePreview.js";
 import { LayoutStore } from "./layoutDesigner/layoutStore.js";
 import { ElementProperties } from "./layoutDesigner/elementProperties.js";
 import { getLayoutImageUrl, imageOptionsHtml, reusableLayoutImages } from "./layoutDesigner/images.js";
@@ -27,6 +28,7 @@ import { EffectTypeRegistry } from "./presetV2.js";
 import type { ParameterDef } from "./presetV2.js";
 import { uiState } from "./state.js";
 import { escapeHtml } from "./utils.js";
+import { getUiZoom } from "./pointerDrag.js";
 import { tr, trHtml } from "./i18n.js";
 
 export class LayoutDesignerModal {
@@ -123,20 +125,7 @@ export class LayoutDesignerModal {
   private selectedElement: SelectedElement = null;
   /** The layout as it was when the drag began; becomes the undo step only if the drag moved something. */
   private dragUndoSnapshot: string | null = null;
-  private dragState: DragState = {
-    active: false,
-    element: null,
-    startX: 0,
-    startY: 0,
-    elementStartX: 0,
-    elementStartY: 0,
-    elementStartWidth: 0,
-    elementStartHeight: 0,
-    type: null,
-    mode: "move",
-    resizeHandle: null,
-    id: "",
-  };
+  private dragState: DragState = LayoutDesignerModal.emptyDragState();
 
   // UI options
   private gridVisible = true;
@@ -317,10 +306,14 @@ export class LayoutDesignerModal {
       }
     });
 
-    // Canvas mouse events for drag
-    this.canvas?.addEventListener("mousedown", (e) => this.onCanvasMouseDown(e));
-    document.addEventListener("mousemove", (e) => this.onDocumentMouseMove(e));
-    document.addEventListener("mouseup", () => this.onDocumentMouseUp());
+    // Canvas pointer events for mouse & touch drag
+    this.canvas?.addEventListener("pointerdown", (e) => this.onCanvasPointerDown(e));
+    document.addEventListener("pointermove", (e) => this.onDocumentPointerMove(e));
+    document.addEventListener("pointerup", (e) => this.onDocumentPointerUp(e));
+    document.addEventListener("pointercancel", (e) => this.onDocumentPointerCancel(e));
+    // Single persistent capture listener pushes undo once per sidebar editing session
+    this.sidebarContent?.addEventListener("input", () => this.pushSidebarUndoOnce(), true);
+    this.sidebarContent?.addEventListener("change", () => this.pushSidebarUndoOnce(), true);
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (e) => this.onKeyDown(e));
@@ -408,25 +401,10 @@ export class LayoutDesignerModal {
 
     if (this.isFactoryLayout && this.layout) {
       // Before forking, check if a non-factory user layout already exists for this key.
-      // If one does, redirect to editing it instead of creating yet another copy.
-      const existingUserEntry =
-        uiState.layoutLibrary?.byEffectType[blendKey]?.find(
-          (e) => !e.isFactory && e.isDefault
-        ) ??
-        uiState.layoutLibrary?.byEffectType[blendKey]?.find((e) => !e.isFactory);
-
-      if (existingUserEntry) {
-        // Redirect: open the existing user copy instead of forking again
-        this.layout = JSON.parse(JSON.stringify(existingUserEntry.layout));
-        this.isFactoryLayout = false;
-        this.isNewLayout = false;
-      } else {
-        // No user copy yet: fork a new one from this factory layout
-        this.layout.layoutId = generateLayoutId();
-        // Rename the fork so it is distinguishable from the factory original
-        const forkedFrom = this.layout.name || this.fallbackLayoutName;
-        this.layout.name = tr("common.copy", { forkedFrom });
-      }
+      // Fork a new user layout from this factory layout instead of redirecting to another copy.
+      this.layout.layoutId = generateLayoutId();
+      const forkedFrom = this.layout.name || this.fallbackLayoutName;
+      this.layout.name = tr("common.copy", { forkedFrom });
     }
 
     if (this.layout && !Array.isArray(this.layout.overlays)) {
@@ -464,6 +442,7 @@ export class LayoutDesignerModal {
   }
 
   close(didSave: boolean = false): void {
+    closeLayoutSizePreview();
     this.store.cancelPendingSave();
     if (this.modal) {
       this.modal.style.display = "none";
@@ -848,7 +827,7 @@ export class LayoutDesignerModal {
     [...this.layout.backgrounds].sort((a, b) => a.layerIndex - b.layerIndex).forEach((bg) => {
       const isSelected = this.selectedElement?.type === "background" && this.selectedElement.layerIndex === bg.layerIndex;
       const layer = document.createElement("div");
-      layer.className = tr("layouts.layoutDesignerBackgroundLayer", { layerIndex: bg.layerIndex, isSelected: isSelected ? " selected" : "" });
+      layer.className = `layout-designer-background layer-${bg.layerIndex}${isSelected ? " selected" : ""}`;
       layer.dataset.layerIndex = String(bg.layerIndex);
 
       // Filtered as the runtime renderer filters them: an imported gradient could otherwise
@@ -948,7 +927,7 @@ export class LayoutDesignerModal {
     if (isSelected && !this.previewMode) {
       (["top-left", "top-right", "bottom-left", "bottom-right"] as const).forEach((handle) => {
         const handleEl = document.createElement("div");
-        handleEl.className = tr("layouts.layoutResizeHandle", { handle });
+        handleEl.className = `layout-resize-handle ${handle}`;
         handleEl.dataset.overlayHandle = handle;
         el.appendChild(handleEl);
       });
@@ -1092,23 +1071,32 @@ export class LayoutDesignerModal {
     input.focus();
     input.select();
 
-    const finishEdit = () => {
-      const newText = input.value.trim();
-      if (newText) {
-        label.text = newText;
+    let done = false;
+    const finishEdit = (commit: boolean) => {
+      if (done) return;
+      done = true;
+      if (commit) {
+        const newText = input.value.trim();
+        if (newText && newText !== label.text) {
+          this.pushUndoState();
+          label.text = newText;
+        }
       }
       el.classList.remove("editing");
       el.textContent = label.text;
       this.renderSidebar();
     };
 
-    input.addEventListener("blur", finishEdit);
+    input.addEventListener("pointerdown", (e) => e.stopPropagation());
+    input.addEventListener("blur", () => finishEdit(true));
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
-        finishEdit();
+        e.preventDefault();
+        finishEdit(true);
       } else if (e.key === "Escape") {
-        el.classList.remove("editing");
-        el.textContent = label.text;
+        e.preventDefault();
+        e.stopPropagation();
+        finishEdit(false);
       }
     });
   }
@@ -1512,11 +1500,14 @@ export class LayoutDesignerModal {
   }
 
   // === Drag and Drop ===
+  private dragPointerId: number | null = null;
 
-  private onCanvasMouseDown(e: MouseEvent): void {
+  private onCanvasPointerDown(e: PointerEvent): void {
     if (this.previewMode) return;
+    if (e.pointerType !== "touch" && e.button !== 0) return;
 
     const target = e.target as HTMLElement;
+    if (target.closest("input, textarea, select")) return;
     const resizeHandle = target.closest(".layout-resize-handle") as HTMLElement;
     const rectangle = target.closest(".layout-rectangle-overlay") as HTMLElement;
     const placeholder = target.closest(".layout-control-placeholder") as HTMLElement;
@@ -1553,7 +1544,7 @@ export class LayoutDesignerModal {
   }
 
   private startDrag(
-    e: MouseEvent,
+    e: PointerEvent,
     element: HTMLElement,
     type: "control" | "label" | "overlay",
     id: string,
@@ -1561,35 +1552,30 @@ export class LayoutDesignerModal {
     resizeHandle: "top-left" | "top-right" | "bottom-left" | "bottom-right" | null = null,
   ): void {
     e.preventDefault();
+    this.dragPointerId = e.pointerId;
 
     // Not an undo step yet: a press that goes nowhere is a click to select, and pushing it
     // would clear the redo stack.
     this.dragUndoSnapshot = this.layout ? JSON.stringify(this.layout) : null;
     this.dragState = {
-      active: true,
-      element,
-      startX: e.clientX,
-      startY: e.clientY,
-      elementStartX: parseInt(element.style.left) || 0,
-      elementStartY: parseInt(element.style.top) || 0,
-      elementStartWidth: parseInt(element.style.width) || element.offsetWidth,
-      elementStartHeight: parseInt(element.style.height) || 0,
-      type,
-      mode,
-      resizeHandle,
-      id,
+      active: true, element, startX: e.clientX, startY: e.clientY,
+      elementStartX: parseInt(element.style.left) || 0, elementStartY: parseInt(element.style.top) || 0,
+      elementStartWidth: parseInt(element.style.width) || element.offsetWidth, elementStartHeight: parseInt(element.style.height) || 0,
+      type, mode, resizeHandle, id,
     };
 
     element.classList.add("dragging");
   }
 
-  private onDocumentMouseMove(e: MouseEvent): void {
+  private onDocumentPointerMove(e: PointerEvent): void {
     if (!this.dragState.active || !this.dragState.element || !this.layout) return;
+    if (this.dragPointerId !== null && e.pointerId !== this.dragPointerId) return;
     // Alt places an element freely; otherwise it snaps to the layout's grid.
     const snapAt = (value: number): number => (e.altKey ? Math.round(value) : this.snap(value));
 
-    const dx = e.clientX - this.dragState.startX;
-    const dy = e.clientY - this.dragState.startY;
+    const effectiveZoom = this.zoom * getUiZoom();
+    const dx = (e.clientX - this.dragState.startX) / effectiveZoom;
+    const dy = (e.clientY - this.dragState.startY) / effectiveZoom;
 
     if (this.dragState.type === "overlay" && this.dragState.mode === "resize") {
       const minSize = 16;
@@ -1600,25 +1586,25 @@ export class LayoutDesignerModal {
 
       switch (this.dragState.resizeHandle) {
         case "top-left":
-          newX = snapAt(this.dragState.elementStartX + dx / this.zoom);
-          newY = snapAt(this.dragState.elementStartY + dy / this.zoom);
-          newWidth = snapAt(this.dragState.elementStartWidth - dx / this.zoom);
-          newHeight = snapAt(this.dragState.elementStartHeight - dy / this.zoom);
+          newX = snapAt(this.dragState.elementStartX + dx);
+          newY = snapAt(this.dragState.elementStartY + dy);
+          newWidth = snapAt(this.dragState.elementStartWidth - dx);
+          newHeight = snapAt(this.dragState.elementStartHeight - dy);
           break;
         case "top-right":
-          newY = snapAt(this.dragState.elementStartY + dy / this.zoom);
-          newWidth = snapAt(this.dragState.elementStartWidth + dx / this.zoom);
-          newHeight = snapAt(this.dragState.elementStartHeight - dy / this.zoom);
+          newY = snapAt(this.dragState.elementStartY + dy);
+          newWidth = snapAt(this.dragState.elementStartWidth + dx);
+          newHeight = snapAt(this.dragState.elementStartHeight - dy);
           break;
         case "bottom-left":
-          newX = snapAt(this.dragState.elementStartX + dx / this.zoom);
-          newWidth = snapAt(this.dragState.elementStartWidth - dx / this.zoom);
-          newHeight = snapAt(this.dragState.elementStartHeight + dy / this.zoom);
+          newX = snapAt(this.dragState.elementStartX + dx);
+          newWidth = snapAt(this.dragState.elementStartWidth - dx);
+          newHeight = snapAt(this.dragState.elementStartHeight + dy);
           break;
         case "bottom-right":
         default:
-          newWidth = snapAt(this.dragState.elementStartWidth + dx / this.zoom);
-          newHeight = snapAt(this.dragState.elementStartHeight + dy / this.zoom);
+          newWidth = snapAt(this.dragState.elementStartWidth + dx);
+          newHeight = snapAt(this.dragState.elementStartHeight + dy);
           break;
       }
 
@@ -1649,12 +1635,12 @@ export class LayoutDesignerModal {
 
     if (this.dragState.type === "control" && this.dragState.mode === "resize") {
       const control = this.layout.controls.find((c) => c.paramKey === this.dragState.id);
-      if (control) previewControlWidth(this.dragState.element, clampControlWidth(this.layout, control, snapAt(this.dragState.elementStartWidth + dx / this.zoom), measuredMinWidth(this.dragState.element)));
+      if (control) previewControlWidth(this.dragState.element, clampControlWidth(this.layout, control, snapAt(this.dragState.elementStartWidth + dx), measuredMinWidth(this.dragState.element)));
       return;
     }
 
-    const newX = snapAt(this.dragState.elementStartX + dx / this.zoom);
-    const newY = snapAt(this.dragState.elementStartY + dy / this.zoom);
+    const newX = snapAt(this.dragState.elementStartX + dx);
+    const newY = snapAt(this.dragState.elementStartY + dy);
     const dragWidth = this.dragState.type === "overlay"
       ? (parseInt(this.dragState.element.style.width) || this.dragState.elementStartWidth || 60)
       : 60;
@@ -1670,8 +1656,10 @@ export class LayoutDesignerModal {
     this.dragState.element.style.top = `${clampedY}px`;
   }
 
-  private onDocumentMouseUp(): void {
+  private onDocumentPointerUp(e: PointerEvent): void {
     if (!this.dragState.active || !this.layout) return;
+    if (this.dragPointerId !== null && e.pointerId !== this.dragPointerId) return;
+    this.dragPointerId = null;
 
     const { element, type, id } = this.dragState;
 
@@ -1730,22 +1718,25 @@ export class LayoutDesignerModal {
       }
     }
 
-    this.dragUndoSnapshot = null;
-    this.dragState = {
-      active: false,
-      element: null,
-      startX: 0,
-      startY: 0,
-      elementStartX: 0,
-      elementStartY: 0,
-      elementStartWidth: 0,
-      elementStartHeight: 0,
-      type: null,
-      mode: "move",
-      resizeHandle: null,
-      id: "",
-    };
+    this.resetDragState();
   }
+
+  private onDocumentPointerCancel(e: PointerEvent): void {
+    if (!this.dragState.active || (this.dragPointerId !== null && e.pointerId !== this.dragPointerId)) return;
+    this.dragPointerId = null;
+    if (this.dragState.element) {
+      this.dragState.element.classList.remove("dragging");
+      this.dragState.element.style.left = `${this.dragState.elementStartX}px`;
+      this.dragState.element.style.top = `${this.dragState.elementStartY}px`;
+      if (this.dragState.mode === "resize") this.renderCanvas();
+    }
+    this.resetDragState();
+  }
+
+  private static emptyDragState(): DragState {
+    return { active: false, element: null, startX: 0, startY: 0, elementStartX: 0, elementStartY: 0, elementStartWidth: 0, elementStartHeight: 0, type: null, mode: "move", resizeHandle: null, id: "" };
+  }
+  private resetDragState(): void { this.dragUndoSnapshot = null; this.dragState = LayoutDesignerModal.emptyDragState(); }
 
   // === Keyboard Shortcuts ===
 
@@ -1796,6 +1787,7 @@ export class LayoutDesignerModal {
     }
 
     if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
       this.deleteSelectedElement();
       return;
     }
@@ -1930,14 +1922,6 @@ export class LayoutDesignerModal {
   private nudgeSelectedElement(key: string, amount: number): void {
     if (!this.layout || !this.selectedElement) return;
 
-    // Debounced undo: push once at start of a nudge sequence, not on every arrow press
-    if (!this.nudgeUndoTimer) {
-      this.pushUndoState();
-    } else {
-      clearTimeout(this.nudgeUndoTimer);
-    }
-    this.nudgeUndoTimer = setTimeout(() => { this.nudgeUndoTimer = null; }, 500);
-
     let position: { x: number; y: number } | undefined;
 
     if (this.selectedElement.type === "control") {
@@ -1956,6 +1940,14 @@ export class LayoutDesignerModal {
     }
 
     if (!position) return;
+
+    // Debounced undo: push once at start of a nudge sequence, not on every arrow press
+    if (!this.nudgeUndoTimer) {
+      this.pushUndoState();
+    } else {
+      clearTimeout(this.nudgeUndoTimer);
+    }
+    this.nudgeUndoTimer = setTimeout(() => { this.nudgeUndoTimer = null; }, 500);
 
     switch (key) {
       case "ArrowUp":

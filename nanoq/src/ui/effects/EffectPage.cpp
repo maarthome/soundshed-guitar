@@ -53,6 +53,22 @@ EffectParamInfo BoundaryTrim()
     return trim;
 }
 
+/// Whether `preset` is what the node holds now: each value it sets is the node's (a knob moved
+/// since it was loaded and it no longer is).
+bool EffectPresetLoaded(const guitarfx::GraphNode& node, const EffectPresetInfo& preset)
+{
+    if (preset.parameters.empty())
+    {
+        return false;
+    }
+
+    return std::all_of(preset.parameters.begin(), preset.parameters.end(), [&node](const auto& entry) {
+        const auto found = node.params.find(entry.first);
+        return found != node.params.end() &&
+               std::abs(found->second - entry.second) <= 1e-6 * std::max(1.0, std::abs(entry.second));
+    });
+}
+
 // The web UI's measurements (.default-effect-shell): a control's cell at least 66 px wide and
 // 78 tall (its label, 8, the 38 px knob, 8, its value), cells 12 apart in groups padded 12 by
 // 14 and 12 apart, inside a section padded 14, inside the panel padded 10; the panel at least
@@ -2387,7 +2403,7 @@ Ptr Shell::BuildEffectPage()
     // analyzer, an EQ's curve, the spatial panner, the cabinet and pickup tools, the gates'
     // Learn, the multi-band plot; then the splitter's branches.
     float liveHeight = 0.0f;
-    const Ptr live = boundary ? nullptr : BuildLiveSection(*node, liveHeight);
+    const Ptr live = boundary ? nullptr : BuildLiveSection(*node, sectionInner, liveHeight);
 
     if (live && node->type == guitarfx::EffectGuids::kInputAnalyzer)
     {
@@ -2911,7 +2927,7 @@ void Shell::OpenEffectPresets()
 
     for (const auto& preset : factory)
     {
-        items.push_back({preset.name, false, false,
+        items.push_back({preset.name, EffectPresetLoaded(*node, preset), false,
                          [this, nodeId, preset] { mSession.Commands().ApplyEffectPreset(nodeId, preset); }});
     }
 
@@ -2922,7 +2938,7 @@ void Shell::OpenEffectPresets()
 
         for (const auto& preset : custom->second)
         {
-            items.push_back({preset.name, false, false,
+            items.push_back({preset.name, EffectPresetLoaded(*node, preset), false,
                              [this, nodeId, preset] { mSession.Commands().ApplyEffectPreset(nodeId, preset); }});
         }
     }
@@ -2932,6 +2948,7 @@ void Shell::OpenEffectPresets()
                          OpenPrompt(Tr("effects.savePreset", {{"name", name}}), "", Tr("common.save"),
                                     [this, nodeId](const std::string& entered) {
                                         mSession.Commands().SaveEffectPreset(nodeId, entered);
+                                        ShowToast(Tr("presets.effectPresetSaved"), entered, false);
                                     });
                      }});
 
@@ -2939,29 +2956,30 @@ void Shell::OpenEffectPresets()
     if (const auto custom = mState.customEffectPresets.find(node->type);
         custom != mState.customEffectPresets.end() && !custom->second.empty())
     {
-        items.push_back({Tr("effects.deleteOneOfYours"), false, false,
-                         [this, effectType = node->type, name = type->name, mine = custom->second] {
-                             std::vector<MenuItem> rows;
+        items.push_back(
+            {Tr("effects.deleteOneOfYours"), false, false,
+             [this, effectType = node->type, name = type->name, mine = custom->second] {
+                 std::vector<MenuItem> rows;
 
-                             for (const auto& preset : mine)
-                             {
-                                 rows.push_back({preset.name, false, false, [this, effectType, preset] {
-                                                     OpenConfirm(
-                                                         Tr("effects.deleteEffectPreset"),
-                                                         Tr("effects.delete", {{"name", preset.name}}),
-                                                         Tr("common.delete"), [this, effectType, id = preset.id] {
-                                                             mSession.Commands().DeleteEffectPreset(effectType, id);
-                                                         });
-                                                 }});
-                             }
+                 for (const auto& preset : mine)
+                 {
+                     rows.push_back({preset.name, false, false, [this, effectType, preset] {
+                                         OpenConfirm(Tr("effects.deleteEffectPreset"),
+                                                     Tr("effects.delete", {{"name", preset.name}}), Tr("common.delete"),
+                                                     [this, effectType, id = preset.id, name = preset.name] {
+                                                         mSession.Commands().DeleteEffectPreset(effectType, id);
+                                                         ShowToast(Tr("presets.effectPresetDeleted"), name, false);
+                                                     });
+                                     }});
+                 }
 
-                             mSession.View().post([this, alive = std::weak_ptr<bool>(mAlive), name, rows] {
-                                 if (alive.lock())
-                                 {
-                                     OpenMenu(Tr("effects.deleteAPreset", {{"name", name}}), rows);
-                                 }
-                             });
-                         }});
+                 mSession.View().post([this, alive = std::weak_ptr<bool>(mAlive), name, rows] {
+                     if (alive.lock())
+                     {
+                         OpenMenu(Tr("effects.deleteAPreset", {{"name", name}}), rows);
+                     }
+                 });
+             }});
     }
 
     OpenMenu(Tr("mixer.presets", {{"count", type->name}}), std::move(items));

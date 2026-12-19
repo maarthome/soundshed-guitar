@@ -13,6 +13,7 @@ import { uiState } from "./state.js";
 import { setMetronome } from "./bridge.js";
 import { isCompact } from "./compactMode.js";
 import { GenericKnob, enhanceRangeInput } from "./controls.js";
+import { topOpenModal } from "./modalEscape.js";
 import { isWheelAdjustEnabled } from "./wheelAdjust.js";
 import type { EnvironmentState, MetronomeState, MetronomeSubdivisionOption } from "./types.js";
 import { getPlaySvg, getStopSvg } from "./iconAssets.js";
@@ -237,7 +238,9 @@ function syncMetronomeControls(): void {
     input.min = String(BPM_MIN);
     input.max = String(BPM_MAX);
     input.step = String(input === footerBpmSlider ? BPM_STEP : BPM_FINE_STEP);
-    input.value = bpm.toFixed(1);
+    if (document.activeElement !== input) {
+      input.value = bpm.toFixed(1);
+    }
     input.disabled = !editable;
   }
 
@@ -637,6 +640,16 @@ function initializeFooterControls(): void {
       footerBpmPanel.classList.remove("open");
       footerBpmPanel.setAttribute("aria-hidden", "true");
     });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || topOpenModal() || !footerBpmPanel.classList.contains("open")) {
+        return;
+      }
+      event.preventDefault();
+      footerBpmPanel.classList.remove("open");
+      footerBpmPanel.setAttribute("aria-hidden", "true");
+      footerBpmButton.focus();
+    });
   }
 
   footerBpmInput?.addEventListener("change", () => updateBpm(parseFloat(footerBpmInput.value)));
@@ -683,7 +696,8 @@ export function initializeMetronome(): void {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && metronomeState.isOpen) {
+    if (event.key === "Escape" && !event.defaultPrevented && metronomeState.isOpen && topOpenModal()?.id === "metronome-modal") {
+      event.preventDefault();
       closeMetronome();
     }
     // Space taps the tempo only while the metronome is open. Elsewhere it belongs to the page

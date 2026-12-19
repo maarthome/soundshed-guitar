@@ -24,6 +24,7 @@
 #include "ui/widgets/LongPress.h"
 #include "ui/widgets/TouchHold.h"
 #include "ui/widgets/Tooltip.h"
+#include "ui/widgets/VirtualList.h"
 
 #include <elements.hpp>
 
@@ -265,6 +266,7 @@ class KeyRouter final : public cycfi::elements::proxy_base
 
         if (btn.down)
         {
+            NoteKeyModifiers(btn.modifiers);
             Tooltips::Press();
         }
 
@@ -411,6 +413,49 @@ class KeyRouter final : public cycfi::elements::proxy_base
                 return;
             }
         }
+    }
+
+    /// After a drop-down closes with the focus: the topmost router takes it back with what it had
+    /// focused before the list opened (the control that opened it, a field typed in), where Retake
+    /// would start a dialog again at its first text box. UI thread.
+    static void Restore(cycfi::elements::view& view)
+    {
+        auto& content = view.content();
+
+        if (content.focus_index() != -1)
+        {
+            return;
+        }
+
+        for (auto i = static_cast<int>(content.size()) - 1; i >= 0; --i)
+        {
+            if (const auto* router = dynamic_cast<KeyRouter*>(&content.at(static_cast<std::size_t>(i)));
+                router != nullptr && !router->Retired())
+            {
+                content.focus(static_cast<std::size_t>(i));
+                content.at(static_cast<std::size_t>(i)).begin_focus(focus_request::restore_previous);
+                view.refresh();
+                return;
+            }
+        }
+    }
+
+    /// Whether this is the topmost router in the view: what is drawn over everything (the hover
+    /// tooltip) is drawn by it, over a dialog or a drop-down rather than under them.
+    [[nodiscard]] bool Topmost(const cycfi::elements::view& view) const
+    {
+        const auto& content = view.content();
+
+        for (auto i = static_cast<int>(content.size()) - 1; i >= 0; --i)
+        {
+            if (const auto* router = dynamic_cast<const KeyRouter*>(&content.at(static_cast<std::size_t>(i)));
+                router != nullptr && !router->Retired())
+            {
+                return router == this;
+            }
+        }
+
+        return false;
     }
 
     /// The router of the layer holding focus, or null. UI thread.
@@ -814,15 +859,22 @@ class KeyRouter final : public cycfi::elements::proxy_base
     static cycfi::elements::element* FindTextBox(
         cycfi::elements::element& e, std::vector<std::pair<cycfi::elements::composite_base*, std::size_t>>& path)
     {
-        if (dynamic_cast<cycfi::elements::basic_text_box*>(&e) != nullptr)
+        if (auto* box = dynamic_cast<cycfi::elements::basic_text_box*>(&e))
         {
-            return &e;
+            return (box->editable() && box->wants_focus()) ? &e : nullptr;
         }
 
         if (auto* c = dynamic_cast<cycfi::elements::composite_base*>(&e))
         {
+            const auto* rows = dynamic_cast<const VirtualList*>(c);
+
             for (std::size_t i = 0; i < c->size(); ++i)
             {
+                if (rows != nullptr && !rows->Held(i))
+                {
+                    continue;
+                }
+
                 path.emplace_back(c, i);
 
                 if (auto* found = FindTextBox(c->at(i), path))

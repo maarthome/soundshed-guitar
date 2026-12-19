@@ -902,6 +902,9 @@ Ptr Shell::BuildIrAlignment(const guitarfx::GraphNode& node, bool inverts)
     panel.irA = RefJson(refA);
     panel.irB = RefJson(refB);
     panel.lastQuery.clear();
+    // A pair whose analysis failed (a timeout, a file that was missing) is asked about again on
+    // each rebuild, rather than showing the error, and Auto Align off, for the rest of the session.
+    panel.failedKey.clear();
     panel.draw = std::make_shared<DrawState>();
     panel.invertA.reset();
     panel.invertB.reset();
@@ -981,9 +984,16 @@ Ptr Shell::BuildIrAlignment(const guitarfx::GraphNode& node, bool inverts)
     };
     auto offsetField = std::make_shared<OffsetField>(mTheme);
     offsetField->onStep = [setOffset, offsetNow](int direction) { setOffset(offsetNow() + 0.01 * direction); };
-    offsetField->onTyped = [setOffset](const std::string& typed) {
+    offsetField->onTyped = [this, setOffset](const std::string& typed) {
         const auto value = guitarfx::uiclient::ParseTypedNumber(typed);
-        setOffset(value && std::isfinite(*value) ? *value : 0.0);
+
+        if (!value || !std::isfinite(*value))
+        {
+            SyncIrAlignment();
+            return;
+        }
+
+        setOffset(*value);
     };
     panel.offset = offsetField;
     std::vector<Ptr> controls{Middle(caption(Tr("effects.offset"))),
@@ -1113,8 +1123,9 @@ void Shell::SyncIrAlignment()
         return;
     }
 
-    // A pair not analysed yet is asked about once; a new IR in either slot rebuilds the page with
-    // a new pair, which is asked about in turn.
+    // A pair not analysed yet is asked about once per build of the page (one that failed is asked
+    // about again on the next); a new IR in either slot rebuilds the page with a new pair, which is
+    // asked about in turn.
     if (panel.shownKey != panel.pairKey && panel.failedKey != panel.pairKey && panel.requestedKey != panel.pairKey)
     {
         panel.requestedKey = panel.pairKey;
@@ -1132,6 +1143,11 @@ void Shell::SyncIrAlignment()
                 if (p.requestedKey == key)
                 {
                     p.requestedKey.clear();
+                }
+
+                if (p.pairKey != key)
+                {
+                    return;
                 }
 
                 if (result)
@@ -1278,16 +1294,37 @@ void Shell::SyncIrAlignment()
         return;
     }
 
-    panel.lastQuery = std::move(query);
+    panel.lastQuery = query;
     std::weak_ptr<ResponsePlot> weak = plot;
     mSession.Client().GetAnalysis().RequestIrAlignmentResponse(
         panel.irA, panel.irB, params, offset,
-        [this, alive = std::weak_ptr<bool>(mAlive), weak](const std::optional<IrAlignmentResponse>& response,
-                                                          const std::string&) {
+        [this, alive = std::weak_ptr<bool>(mAlive), weak,
+         query = std::move(query)](const std::optional<IrAlignmentResponse>& response, const std::string&) {
+            if (!alive.lock())
+            {
+                return;
+            }
+
+            // A failure keeps the last curve on screen, and forgets it asked: the next sync asks again,
+            // even for the same values.
+            if (!response)
+            {
+                if (mIrAlignment && mIrAlignment->lastQuery == query)
+                {
+                    mIrAlignment->lastQuery.clear();
+                }
+
+                return;
+            }
+
+            if (!mIrAlignment || mIrAlignment->lastQuery != query)
+            {
+                return;
+            }
+
             const auto target = weak.lock();
 
-            // A failure keeps the last curve on screen: the next change asks again.
-            if (!alive.lock() || !target || !response)
+            if (!target)
             {
                 return;
             }

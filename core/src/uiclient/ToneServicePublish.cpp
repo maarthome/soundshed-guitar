@@ -140,10 +140,10 @@ void ToneService::UploadAsset(const std::string& kind, const std::string& mimeTy
                  return;
              }
 
-             const std::string uploadId =
-                 initResp.data.is_object() && initResp.data.contains("uploadId") && initResp.data["uploadId"].is_string()
-                     ? initResp.data["uploadId"].get<std::string>()
-                     : std::string{};
+             const std::string uploadId = initResp.data.is_object() && initResp.data.contains("uploadId") &&
+                                                  initResp.data["uploadId"].is_string()
+                                              ? initResp.data["uploadId"].get<std::string>()
+                                              : std::string{};
 
              if (uploadId.empty())
              {
@@ -151,38 +151,37 @@ void ToneService::UploadAsset(const std::string& kind, const std::string& mimeTy
                  return;
              }
 
-             PutBinary(tones::UploadPath(uploadId), resolvedMime, bytes,
-                       [this, uploadId, cb](const Response& putResp) {
-                           if (!putResp.ok)
-                           {
-                               cb({}, putResp.error.empty() ? Tr("toneSharing.uploadFailed2") : putResp.error);
-                               return;
-                           }
+             PutBinary(tones::UploadPath(uploadId), resolvedMime, bytes, [this, uploadId, cb](const Response& putResp) {
+                 if (!putResp.ok)
+                 {
+                     cb({}, putResp.error.empty() ? Tr("toneSharing.uploadFailed2") : putResp.error);
+                     return;
+                 }
 
-                           Post(tones::kUploadsCompletePath, nlohmann::json{{"uploadId", uploadId}},
-                                [cb](const Response& completeResp) {
-                                    if (!completeResp.ok)
-                                    {
-                                        cb({}, completeResp.error.empty() ? Tr("toneSharing.uploadCompleteFailed")
-                                                                          : completeResp.error);
-                                        return;
-                                    }
+                 Post(tones::kUploadsCompletePath, nlohmann::json{{"uploadId", uploadId}},
+                      [cb](const Response& completeResp) {
+                          if (!completeResp.ok)
+                          {
+                              cb({}, completeResp.error.empty() ? Tr("toneSharing.uploadCompleteFailed")
+                                                                : completeResp.error);
+                              return;
+                          }
 
-                                    const std::string assetId =
-                                        completeResp.data.is_object() && completeResp.data.contains("assetId") &&
-                                                completeResp.data["assetId"].is_string()
-                                            ? completeResp.data["assetId"].get<std::string>()
-                                            : std::string{};
+                          const std::string assetId = completeResp.data.is_object() &&
+                                                              completeResp.data.contains("assetId") &&
+                                                              completeResp.data["assetId"].is_string()
+                                                          ? completeResp.data["assetId"].get<std::string>()
+                                                          : std::string{};
 
-                                    if (assetId.empty())
-                                    {
-                                        cb({}, Tr("toneSharing.uploadCompleteReturnedNoAssetid"));
-                                        return;
-                                    }
+                          if (assetId.empty())
+                          {
+                              cb({}, Tr("toneSharing.uploadCompleteReturnedNoAssetid"));
+                              return;
+                          }
 
-                                    cb(assetId, {});
-                                });
-                       });
+                          cb(assetId, {});
+                      });
+             });
          });
 }
 
@@ -213,11 +212,11 @@ void ToneService::CheckPublishConsent(
 
             if (!localValid)
             {
-                mCommands.SetSetting(tones::kPublishConsentSettingKey,
-                                     nlohmann::json{{"version", status.version},
-                                                    {"acceptedAt",
-                                                     status.acceptedAt.empty() ? NowIsoUtc() : status.acceptedAt},
-                                                    {"userId", userId}});
+                mCommands.SetSetting(
+                    tones::kPublishConsentSettingKey,
+                    nlohmann::json{{"version", status.version},
+                                   {"acceptedAt", status.acceptedAt.empty() ? NowIsoUtc() : status.acceptedAt},
+                                   {"userId", userId}});
             }
         }
 
@@ -329,9 +328,8 @@ void ToneService::UpdatePresetItem(
     std::function<void(const std::optional<tones::Tone>& item, const std::string& error)> callback)
 {
     mClient.RequestToneSharingPresetArchives(
-        presetId, [this, itemId, presetId, meta, cb = std::move(callback)](std::string publicZip,
-                                                                           std::string privateZip,
-                                                                           std::string archiveErr) {
+        presetId, [this, itemId, presetId, meta,
+                   cb = std::move(callback)](std::string publicZip, std::string privateZip, std::string archiveErr) {
             if (!archiveErr.empty())
             {
                 cb(std::nullopt, archiveErr);
@@ -451,7 +449,15 @@ void ToneService::AddItemToExistingPack(const std::string& packId, const std::st
 
 void ToneService::SavePack(const PackSaveRequest& request, std::function<void(const PackSaveResult& result)> callback)
 {
-    auto afterThumbnail = [this, request, cb = std::move(callback)](const std::string& thumbnailAssetId) {
+    auto sharedCb = std::make_shared<std::function<void(const PackSaveResult& result)>>(std::move(callback));
+    auto cb = [sharedCb](const PackSaveResult& result) {
+        if (*sharedCb)
+        {
+            (*sharedCb)(result);
+        }
+    };
+
+    auto afterThumbnail = [this, request, cb](const std::string& thumbnailAssetId) {
         auto afterPackRecord = [this, request, cb](const std::string& packId) {
             Post(tones::PackItemsPath(packId), nlohmann::json{{"itemIds", request.itemIds}},
                  [this, request, packId, cb](const Response& itemsResp) {
@@ -482,6 +488,7 @@ void ToneService::SavePack(const PackSaveRequest& request, std::function<void(co
                              PublishItem(draftId, [step, cb, packId](bool ok, bool, const std::string& err) {
                                  if (!ok)
                                  {
+                                     *step = nullptr;
                                      cb({false, packId, false, {}, err});
                                      return;
                                  }
@@ -491,21 +498,25 @@ void ToneService::SavePack(const PackSaveRequest& request, std::function<void(co
                              return;
                          }
 
-                         Post(tones::PackPublishPath(packId), nlohmann::json::object(),
-                              [packId, cb](const Response& pubResp) {
-                                  if (!pubResp.ok)
-                                  {
-                                      cb({false,
-                                          packId,
-                                          false,
-                                          {},
-                                          pubResp.error.empty() ? Tr("toneSharing.failedToPublishPack")
-                                                                : pubResp.error});
-                                      return;
-                                  }
+                         auto* self = this;
+                         auto id = packId;
+                         auto done = cb;
+                         *step = nullptr;
+                         self->Post(tones::PackPublishPath(id), nlohmann::json::object(),
+                                    [id, done](const Response& pubResp) {
+                                        if (!pubResp.ok)
+                                        {
+                                            done({false,
+                                                  id,
+                                                  false,
+                                                  {},
+                                                  pubResp.error.empty() ? Tr("toneSharing.failedToPublishPack")
+                                                                        : pubResp.error});
+                                            return;
+                                        }
 
-                                  cb({true, packId, IsLiveModeration(pubResp.data), {}, {}});
-                              });
+                                        done({true, id, IsLiveModeration(pubResp.data), {}, {}});
+                                    });
                      };
                      (*step)();
                  });
@@ -548,6 +559,7 @@ void ToneService::SavePack(const PackSaveRequest& request, std::function<void(co
                 if (!r.ok)
                 {
                     std::string conflictId;
+
                     if (r.data.is_object() && r.data.contains("packId") && r.data["packId"].is_string())
                     {
                         conflictId = r.data["packId"].get<std::string>();
@@ -562,6 +574,7 @@ void ToneService::SavePack(const PackSaveRequest& request, std::function<void(co
                 }
 
                 std::string packId;
+
                 if (r.data.is_object() && r.data.contains("pack") && r.data["pack"].is_object() &&
                     r.data["pack"].contains("id") && r.data["pack"]["id"].is_string())
                 {
@@ -582,7 +595,7 @@ void ToneService::SavePack(const PackSaveRequest& request, std::function<void(co
     if (!request.thumbnailBytes.empty())
     {
         UploadAsset("thumbnail", request.thumbnailMimeType, request.thumbnailBytes,
-                    [afterThumbnail, cb = callback](const std::string& assetId, const std::string& err) {
+                    [afterThumbnail, cb](const std::string& assetId, const std::string& err) {
                         if (!err.empty())
                         {
                             cb({false, {}, false, {}, err});

@@ -5,6 +5,8 @@
 #include "ui/library/ModelsIrsPage.h"
 #include "uiclient/ChainLayout.h"
 
+#include <algorithm>
+
 // The keyboard shortcuts, as the web UI's (docs/user-interface.md, keyboard shortcuts): chain
 // undo and redo; Space bypasses the effect whose card was clicked last, or taps the tempo;
 // Delete removes that effect (a splitter or mixer goes back to one lane); F2 renames the scene;
@@ -68,6 +70,14 @@ Ptr Shell::KeyLayer(Ptr layer)
     auto router = std::make_shared<KeyRouter>(std::move(layer), true);
     router->onKey = [this](const el::key_info& k) { return HandleKey(k); };
     router->ringColour = [this] { return FocusRingColour(mTheme.Accent(), mTheme.ModalBg()); };
+    // The hover tooltip, over this layer while it is the top one (the page's router draws it
+    // otherwise, under this layer).
+    router->drawOver = [this, self = router.get()](const el::context& ctx) {
+        if (self->Topmost(ctx.view))
+        {
+            Tooltips::Draw(ctx, mTheme);
+        }
+    };
     router->keyboard = mKeyboard;
     return router;
 }
@@ -130,7 +140,14 @@ bool Shell::HandleKey(const el::key_info& k)
 
     if (k.key == key_code::escape)
     {
-        if (mFilePicker)
+        // The file picker, unless an alert or a confirm came up over it (the engine's): that goes
+        // first, as the top layer.
+        const auto layerIndex = [&layers = mSession.View().content()](const Ptr& layer) {
+            const auto found = std::find(layers.begin(), layers.end(), layer);
+            return found != layers.end() ? static_cast<int>(found - layers.begin()) : -1;
+        };
+
+        if (mFilePicker && !(mOverlay && layerIndex(mOverlay) > layerIndex(mFilePickerLayer)))
         {
             CloseFilePicker({});
             return true;
@@ -300,19 +317,25 @@ bool Shell::HandleKey(const el::key_info& k)
 
     case key_code::_delete:
     case key_code::backspace: {
+        if (repeat)
+        {
+            return false;
+        }
+
+        // A focused chain card takes Delete/Backspace before the Pads page's pad-clear shortcut.
+        if (node != nullptr)
+        {
+            return RemoveChainNode(node->id);
+        }
+
         // On the pads, Delete clears the pad playing (asking first), as the web UI's.
-        if (mPage == Page::Pads && k.key == key_code::_delete && !repeat)
+        if (mPage == Page::Pads && k.key == key_code::_delete)
         {
             ClearSetlistPad(mState.setlistCursor);
             return true;
         }
 
-        if (node == nullptr || repeat)
-        {
-            return false;
-        }
-
-        return RemoveChainNode(node->id);
+        return false;
     }
 
     case key_code::f2: {

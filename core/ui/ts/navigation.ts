@@ -413,11 +413,13 @@ export function initializeControlBarTabs(): void {
   };
 
   const applyTabVisuals = () => {
+    const compact = isCompact();
     tabs.forEach((tab) => {
+      const isControlsToggle = compact && tab.dataset.controlBarTab === "controls";
       const isActive = tab.dataset.controlBarTab === activeTabId;
       tab.classList.toggle("is-active", isActive);
       tab.setAttribute("aria-selected", isActive ? "true" : "false");
-      tab.tabIndex = isActive ? 0 : -1;
+      tab.tabIndex = isActive || isControlsToggle ? 0 : -1;
       if (tab.dataset.controlBarTab === "controls") {
         tab.setAttribute("aria-expanded", compactControlsOpen ? "true" : "false");
       }
@@ -469,7 +471,7 @@ export function initializeControlBarTabs(): void {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !compactControlsOpen || !isCompact()) {
+    if (event.key !== "Escape" || event.defaultPrevented || topOpenModal() || !compactControlsOpen || !isCompact()) {
       return;
     }
     setCompactControlsOpen(false);

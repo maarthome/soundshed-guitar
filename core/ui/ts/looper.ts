@@ -8,12 +8,14 @@
  * reports. docs/plans/looper.md is the design.
  */
 
+import { topOpenModal } from "./modalEscape.js";
 import {
   requestLooperProjects,
   requestLooperState,
   sendDeleteLooperProject,
   sendDismissLooperRecovery,
   sendExportLooperLayer,
+  sendExportLooperProject,
   sendLoadLooperProject,
   sendLooperCommand,
   sendLooperLayer,
@@ -41,6 +43,7 @@ import {
 } from "./looper/state.js";
 import { renderLooperStrip, updateLooperStrip } from "./looper/strip.js";
 import { showNotification } from "./notifications.js";
+import { uiState } from "./state.js";
 import { SHARED_LOOPER_LIMITS, SHARED_LOOPER_NOTICES } from "./generated/uiShared.js";
 import { tr, trText } from "./i18n.js";
 
@@ -64,11 +67,12 @@ function shapeKey(): string {
     return "";
   }
 
-  const { positionSec: _p, armWaitingSec: _a, recordedSec: _r, barIndex: _b, memoryMb: _m, notice: _n, settings, ...shape } = status;
+  const { positionSec: _p, armWaitingSec: _a, recordedSec: _r, barIndex: _b, memoryMb: _m, addingRiffProgress: _ar, notice: _n, settings, ...shape } = status;
   const { level: _lvl, armThresholdDb: _thr, ...settingsShape } = settings;
-  const layers = getLooperLayers().map((l) => [l.id, l.title, l.muted, l.solo, l.recording, l.presetName, l.toneChanged, l.wetSource, l.canRevert, l.retoneProgress]);
+  const layers = getLooperLayers().map((l) => [l.id, l.title, l.muted, l.solo, l.recording, l.presetName, l.toneChanged, l.wetSource, l.canRevert, l.retoneProgress !== undefined]);
   const projects = getLooperProjects().map((p) => [p.id, p.title, p.layerCount]);
-  return JSON.stringify([shape, settingsShape, isLooperLayersOpen() ? layers : layers.length, projects]);
+  const riffs = (uiState.riffLibrary?.riffs ?? []).map((r) => [r.id, r.title, r.takes?.length ?? 0]);
+  return JSON.stringify([shape, settingsShape, isLooperLayersOpen() ? layers : layers.length, projects, riffs]);
 }
 
 function render(full: boolean): void {
@@ -202,6 +206,12 @@ function closeOpenDetails(): boolean {
   return closed;
 }
 
+/** The Loops menu's work is done: the strip has what comes next to show. */
+function closeLoopsMenu(): void {
+  closeOpenDetails();
+  setMoreOpen(false);
+}
+
 /** A tap anywhere outside the compact sheet or open popovers closes them. */
 function closeMoreOnOutsideClick(event: MouseEvent): void {
   if (!strip) {
@@ -274,6 +284,7 @@ function handleClick(event: MouseEvent): void {
 
   if (projectId && target.closest("[data-looper-open]")) {
     setMoreOpen(false);
+    closeLoopsMenu();
 
     if (!status.dirty) {
       sendLoadLooperProject(projectId);
@@ -301,6 +312,15 @@ function handleClick(event: MouseEvent): void {
 
   if (riffTake) {
     sendAddRiffAsLooperLayer(riffTake);
+    closeLoopsMenu();
+    return;
+  }
+
+  const exportButton = target.closest<HTMLElement>("[data-looper-export]");
+
+  if (exportButton) {
+    sendExportLooperProject(exportButton.dataset.looperExport === "stems" ? "stems" : "mix", Number(exportButton.dataset.repeats ?? 1));
+    closeLoopsMenu();
     return;
   }
 
@@ -543,8 +563,9 @@ export function initializeLooper(): void {
   document.addEventListener(FEATURE_FLAGS_CHANGED_EVENT, () => render(true));
   document.addEventListener("click", closeMoreOnOutsideClick);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !event.defaultPrevented && !topOpenModal()) {
       if (isMoreOpen()) {
+        event.preventDefault();
         setMoreOpen(false, true);
       } else {
         closeOpenDetails();

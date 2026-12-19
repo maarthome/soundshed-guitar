@@ -13,6 +13,7 @@ import { showAlert, showConfirm } from "../dialogs.js";
 import type { IncomingPayload } from "../messages/types.js";
 import { showNotification } from "../notifications.js";
 import { setActivePresetId } from "../presetLibraryStore.js";
+import { setPresetDirty, uiState } from "../state.js";
 import type { RemoteResourceRef } from "../remoteResources.js";
 import { getLibraryResource } from "../resourceLibrary.js";
 import { arrayBufferToBase64 } from "../utils.js";
@@ -33,25 +34,39 @@ export type InstallEntry = { id: string; title: string; source: "toneSharingApi"
 const INSTALL_TIMEOUT_MS = 300_000;
 const DELETE_TIMEOUT_MS = 60_000;
 
-type Pending = { resolve: (payload: Record<string, unknown>) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = {
+  resolve: (payload: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  promise: Promise<Record<string, unknown>>;
+};
 const pending = new Map<string, Pending>();
 let nextRequestId = 0;
 
 function awaitReply(key: string, timeoutMs: number, send: () => void): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(key);
-      reject(new Error(tr("toneSharing.timedOutWaitingForThe")));
-    }, timeoutMs);
-    pending.set(key, { resolve, reject, timer });
-    try {
-      send();
-    } catch (error) {
-      clearTimeout(timer);
-      pending.delete(key);
-      reject(error instanceof Error ? error : new Error(String(error)));
-    }
+  const existing = pending.get(key);
+  if (existing) {
+    return existing.promise;
+  }
+  let resolveFn!: (payload: Record<string, unknown>) => void;
+  let rejectFn!: (error: Error) => void;
+  const promise = new Promise<Record<string, unknown>>((resolve, reject) => {
+    resolveFn = resolve;
+    rejectFn = reject;
   });
+  const timer = setTimeout(() => {
+    pending.delete(key);
+    rejectFn(new Error(tr("toneSharing.timedOutWaitingForThe")));
+  }, timeoutMs);
+  pending.set(key, { resolve: resolveFn, reject: rejectFn, timer, promise });
+  try {
+    send();
+  } catch (error) {
+    clearTimeout(timer);
+    pending.delete(key);
+    rejectFn(error instanceof Error ? error : new Error(String(error)));
+  }
+  return promise;
 }
 
 function settle(key: string, payload: Record<string, unknown>, error?: Error): void {
@@ -196,9 +211,18 @@ export async function installDownloadedArchives(request: {
   const presetIds = stringList(reply.presetIds);
   const latestId = presetIds[presetIds.length - 1];
   if (latestId) {
-    // The engine leaves the running preset alone; the last one installed is the one shown.
-    setActivePresetId(latestId);
-    postMessage({ type: "loadPreset", presetId: latestId });
+    let shouldLoad = true;
+    if (uiState.presetDirty && uiState.activePresetId) {
+      shouldLoad = await showConfirm(tr("common.discardUnsavedChanges"), tr("common.unsavedChanges"));
+      if (shouldLoad) {
+        setPresetDirty(false);
+      }
+    }
+    if (shouldLoad) {
+      // The engine leaves the running preset alone; the last one installed is the one shown.
+      setActivePresetId(latestId);
+      postMessage({ type: "loadPreset", presetId: latestId });
+    }
   }
 
   const name = request.downloads.length === 1 ? request.downloads[0].title : request.entry.title;
