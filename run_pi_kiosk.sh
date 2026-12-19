@@ -60,7 +60,7 @@ start() {
 
     if [[ ! -x "$APP" ]]; then
         echo "✗ No executable at ${APP}" >&2
-        echo "  Build first (./build_pi.sh), or set SOUNDSHED_APP." >&2
+        echo "  Build first (./build-soundshed-guitar.sh), or set SOUNDSHED_APP." >&2
         exit 1
     fi
 

@@ -59,7 +59,7 @@ models works without it; only your Tone3000 Favourites need the sign-in.
    **publishable** key (`client_id`). Leave its redirect URIs empty, since once any are registered
    Tone3000 accepts only those.
 2. Give it to the build in the environment variable `GUITARFX_TONE3000_PUBLISHABLE_KEY`. On a
-   Raspberry Pi, `build_pi.sh` reads it from a file outside the repository, so it never ends up in
+   Raspberry Pi, `build-soundshed-guitar.sh` reads it from a file outside the repository, so it never ends up in
    git:
 
    ```

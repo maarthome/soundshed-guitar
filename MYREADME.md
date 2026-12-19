@@ -32,11 +32,11 @@ The full list of my changes is in `CHANGELOG.md` under **Unreleased**: every ent
 ### Linux and Pi builds
 
 - **The Pi keeps the WebView UI.** Upstream made Linux use only the native (Nano) UI. `my_gui`
-  keeps the WebView UI for builds without the native UI, which is how `build_pi.sh` builds,
+  keeps the WebView UI for builds without the native UI, which is how `build-soundshed-guitar.sh` builds,
   because all of the interface changes above live there.
-- `build_pi.sh` leaves the native UI out (`--native-ui` builds it after all).
+- `build-soundshed-guitar.sh` leaves the native UI out (`--native-ui` builds it after all).
 - **Tuned for the Pi 5** (`-mcpu=cortex-a76`). Such a build does not run on a Pi 4. Use
-  `GUITARFX_CPU_FLAGS= ./build_pi.sh` for a generic build.
+  `./build-soundshed-guitar.sh --generic` for a generic build.
 - **ccache** is used when installed, so rebuilds after a merge are much faster.
   `GUITARFX_NO_CCACHE=1` turns it off.
 - **Kiosk screen keyboard for plugin windows.** Every hosted plugin (LV2, VST3, CLAP) draws its
@@ -54,7 +54,7 @@ tmux new -A -s build
 cd ~/git/soundshed-guitar
 git pull
 git submodule update --init --recursive --force
-JOBS=4 ./build_pi.sh
+JOBS=4 ./build-soundshed-guitar.sh
 ./run_pi_kiosk.sh restart
 ```
 
@@ -83,7 +83,7 @@ carry Soundshed's own). Searching and downloading Tone3000 models works without 
 Tone3000 Favourites need the sign-in.
 
 Make your own key at https://www.tone3000.com/settings (API keys, the *publishable* one; leave its
-redirect URIs empty). Put it in a file outside the repository, which `build_pi.sh` reads:
+redirect URIs empty). Put it in a file outside the repository, which `build-soundshed-guitar.sh` reads:
 
 ```
 mkdir -p ~/.config/soundshed-guitar

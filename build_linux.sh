@@ -540,7 +540,7 @@ build_for_arch() {
             echo "  (No libcurl: Tone3000 sign-in and downloads unavailable. sudo apt install libcurl4-openssl-dev)"
         fi
 
-        # GUITARFX_CPU_FLAGS tunes the compile for one CPU (build_pi.sh sets -mcpu=cortex-a76 on
+        # GUITARFX_CPU_FLAGS tunes the compile for one CPU (build-soundshed-guitar.sh sets -mcpu=cortex-a76 on
         # a Pi 5). The binary then runs only on that CPU or newer. Unset, the flags are cleared,
         # so a build tree that had them goes back to a generic build.
         configure_args+=(
