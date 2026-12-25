@@ -926,7 +926,7 @@ class HostedPluginEditorWindow final : public juce::DocumentWindow, private juce
         const auto mouse = juce::Desktop::getMousePosition();
         const auto* content = getContentComponent();
         const bool inside = isShowing() && content != nullptr && content->getScreenBounds().contains(mouse) &&
-                            juce::PopupMenu::getNumCurrentlyModalMenus() == 0;
+                            juce::Component::getNumCurrentlyModalComponents() == 0;
 
         if (!down || !inside)
         {
