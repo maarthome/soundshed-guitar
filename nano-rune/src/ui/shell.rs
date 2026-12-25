@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::app_config;
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_args, tr_upper};
@@ -126,26 +124,21 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .pb(safe_bottom)
         .pl(safe_left)
         .child(frame);
-    // Rune fades in what is new over 0.3 s. A page appears at once instead, as in the other UIs,
-    // unless transition animations are on.
-    let page_changed = s.page_changed();
-    let frame = if page_changed && !s.transition_animations() {
-        frame.instant_changes()
-    } else {
-        frame
-    };
 
     let mut root = el()
         .key("root")
         .w_full()
         .h_full()
         .fill(theme.bg())
-        .on_layout(|s: &mut AppState, r| {
+        .on_drop_files(|s: &mut AppState, files, _tx| s.handle_dropped_files(files))
+        .on_layout_tx(|s: &mut AppState, r, tx| {
             // on_layout reports [x, y, width, height].
             let (w, h) = (r[2], r[3]);
 
             if (s.viewport[0] - w).abs() > 1.0 || (s.viewport[1] - h).abs() > 1.0 {
                 s.viewport = [w, h];
+            } else {
+                tx.live_only();
             }
         })
         .accepts_payload(|_s: &AppState, payload| payload.is::<chain::ChainNodeDrag>())
@@ -157,17 +150,17 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             }
         })
         .on_payload_drop_as::<AppState, chain::ChainNodeDrag>(|s, drag, pt, _tx| {
-            if let Some([sx, sy]) = s.chain_drag_start {
-                if chain::is_bypass_flick(pt.window_x - sx, pt.window_y - sy) {
-                    let next_enabled = s
-                        .client
-                        .active_preset
-                        .as_ref()
-                        .and_then(|p| p.graph.find_node(&drag.node_id))
-                        .map(|n| !n.enabled)
-                        .unwrap_or(true);
-                    s.proto.set_node_bypassed(&mut s.client, &drag.node_id, next_enabled);
-                }
+            if let Some([sx, sy]) = s.chain_drag_start
+                && chain::is_bypass_flick(pt.window_x - sx, pt.window_y - sy)
+            {
+                let next_enabled = s
+                    .client
+                    .active_preset
+                    .as_ref()
+                    .and_then(|p| p.graph.find_node(&drag.node_id))
+                    .map(|n| !n.enabled)
+                    .unwrap_or(true);
+                s.proto.set_node_bypassed(&mut s.client, &drag.node_id, next_enabled);
             }
 
             s.chain_drag_start = None;
@@ -190,6 +183,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     if s.save_preset_modal_open {
         root = root.child(control_bar::build_save_preset_modal_overlay(s, &theme));
+    }
+
+    if s.multi_rig_save_modal_open {
+        root = root.child(chain::build_save_multi_rig_modal_overlay(s, &theme));
     }
 
     if s.preset_details_id.is_some() {
@@ -222,6 +219,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(footer::build_bpm_popover_overlay(s, &theme));
     }
 
+    if s.record_menu_open {
+        root = root.child(footer::build_record_menu_overlay(s, &theme));
+    }
+
     if s.demo_clip_menu_open {
         root = root.child(footer::build_demo_clip_menu_overlay(s, &theme));
     }
@@ -239,11 +240,17 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     if s.global_eq_open {
-        root = root.child(control_bar::build_global_eq_overlay(s, &theme));
+        root = root.child(crate::ui::eq_panel::build_eq4_modal_overlay(
+            s,
+            &theme,
+            crate::ui::eq_panel::Eq4Target::Global,
+        ));
     }
 
     if s.tuner_modal_open {
         root = root.child(tools_modals::build_tuner_modal_overlay(s, &theme));
+    } else {
+        s.tuner_puck_snapped.set(false);
     }
 
     if s.metronome_modal_open {
@@ -258,7 +265,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(jam::build_riff_capture_modal_overlay(s, &theme));
     }
 
-    if s.effect_picker.is_some() {
+    if s.effect_picker.is_some() && !s.fx_picker_docked() {
         root = root.child(chain::build_effect_picker_overlay(s, &theme));
     }
 
@@ -268,6 +275,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     if s.dragging_library.is_some() {
         root = root.child(tones::build_library_drop_strip(s, &theme));
+    }
+
+    if s.blend_editor.open {
+        root = root.child(designers::build_blend_editor_modal_overlay(s, &theme));
     }
 
     if s.resource_picker.is_some() {
@@ -282,6 +293,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(effect_panel::build_enum_menu_overlay(s, &theme));
     }
 
+    if s.sharing.folder_menu.is_some() {
+        root = root.child(tones::build_folder_menu_overlay(s, &theme));
+    }
+
     if s.context_menu.is_some() {
         root = root.child(chain::build_node_context_menu_overlay(s, &theme));
     }
@@ -291,7 +306,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     if s.layout_picker_open {
-        root = root.child(effect_panel::build_layout_picker_overlay(s, &theme));
+        root = root.child(crate::ui::layout_choice::build_layout_picker_overlay(s, &theme));
     }
 
     if s.pending_preset_action.is_some() {
@@ -314,12 +329,16 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(tones::build_ts_pack_modal_overlay(s, &theme));
     }
 
-    if s.ts_profile_modal_open {
-        root = root.child(tones::build_ts_profile_modal_overlay(s, &theme));
+    if s.sharing.terms_open {
+        root = root.child(tones::build_ts_terms_modal_overlay(s, &theme));
     }
 
     if s.client.ext.community_pack_detail.is_some() {
         root = root.child(tones::build_ts_pack_detail_modal_overlay(s, &theme));
+    }
+
+    if s.sharing.admin.is_some() {
+        root = root.child(tones::build_ts_admin_edit_modal_overlay(s, &theme));
     }
 
     if s.client.ext.community_item_detail.is_some() {
@@ -327,24 +346,26 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     if s.practice_eq_modal_open {
-        root = root.child(jam::build_practice_eq_modal_overlay(s, &theme));
+        root = root.child(crate::ui::eq_panel::build_eq4_modal_overlay(
+            s,
+            &theme,
+            crate::ui::eq_panel::Eq4Target::Practice,
+        ));
     }
 
-    if s.blend_editor_open {
-        root = root.child(designers::build_blend_editor_modal_overlay(s, &theme));
-    }
-
-    if s.composite_editor_open {
+    if s.composite_editor.open {
         root = root.child(designers::build_composite_editor_modal_overlay(s, &theme));
     }
 
-    if s.layout_designer_open {
+    if s.layout_designer.open {
         root = root.child(designers::build_layout_designer_modal_overlay(s, &theme));
     }
 
-    if s.wasm_designer_open {
+    if s.wasm_designer.open {
         root = root.child(designers::build_wasm_designer_modal_overlay(s, &theme));
     }
+
+    root = root.children(crate::ui::library::view::build_overlays(s, &theme));
 
     if s.command_palette_open {
         root = root.child(build_command_palette_overlay(s, &theme));
@@ -352,6 +373,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     if s.confirm_modal.is_some() {
         root = root.child(build_confirm_modal_overlay(s, &theme));
+    }
+
+    if s.pt_mix_open {
+        root = root.child(jam::build_practice_mix_overlay(s, &theme));
     }
 
     if s.sg_setup_open {
@@ -385,46 +410,55 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         } else {
             tr_args("app.pressAKeyToMap", &[("label", &label)])
         };
-        let pill_w = s.fit_w(340.0);
+        let bottom_offset = if s.looper_strip_shown() {
+            if s.looper_layers_open { 240.0 } else { 118.0 }
+        } else {
+            72.0
+        } + safe_bottom
+            + if s.client.toast.is_some() { 48.0 } else { 0.0 };
+        let max_pill_w = (s.viewport[0] - safe_left - safe_right - 32.0).clamp(240.0, 560.0);
+        let hud_pill = row()
+            .key("learn-hud")
+            .max_w(max_pill_w)
+            .px(14.0)
+            .py(8.0)
+            .gap(10.0)
+            .center_y()
+            .radius(20.0)
+            .fill(theme.modal_bg_raised())
+            .border(1.5, theme.accent())
+            .shadow(6.0, 18.0, argb(0x77000000))
+            .child(el().size(8.0, 8.0).min_w(8.0).radius(4.0).fill(theme.accent()))
+            .child(
+                text(banner_msg)
+                    .font(theme.ui_font(11.5, 600.0))
+                    .color(theme.modal_text())
+                    .wrap(),
+            )
+            .child(skinned_button(
+                "learn-hud/cancel",
+                &theme,
+                &s.assets,
+                ButtonLook::Edged,
+                None,
+                Some(tr("common.cancel")),
+                None,
+                22.0,
+                10.0,
+                false,
+                |s| {
+                    s.proto.cancel_midi_learn();
+                    s.proto.arm_key_learn("");
+                    s.client.ext.automation.midi_learn_slot_id.clear();
+                    s.client.ext.automation.key_learn_slot_id.clear();
+                },
+            ));
         root = root.child(
             row()
-                .key("learn-hud")
-                .absolute(((s.viewport[0] - pill_w) * 0.5).max(12.0), 46.0)
-                .w(pill_w)
-                .px(14.0)
-                .py(8.0)
-                .gap(10.0)
-                .center_y()
-                .radius(20.0)
-                .fill(theme.modal_bg_raised())
-                .border(1.5, theme.accent())
-                .shadow(6.0, 18.0, argb(0x77000000))
-                .child(el().size(8.0, 8.0).radius(4.0).fill(theme.accent()))
-                .child(
-                    text(banner_msg)
-                        .font(theme.ui_font(11.5, 600.0))
-                        .color(theme.modal_text())
-                        .truncate()
-                        .grow(1.0),
-                )
-                .child(skinned_button(
-                    "learn-hud/cancel",
-                    &theme,
-                    &s.assets,
-                    ButtonLook::Edged,
-                    None,
-                    Some(tr("common.cancel")),
-                    None,
-                    22.0,
-                    10.0,
-                    false,
-                    |s| {
-                        s.proto.send("cancelMidiLearn", json!({}));
-                        s.proto.send("armKeyLearn", json!({ "slotId": "" }));
-                        s.client.ext.automation.midi_learn_slot_id.clear();
-                        s.client.ext.automation.key_learn_slot_id.clear();
-                    },
-                )),
+                .absolute(safe_left, (s.viewport[1] - bottom_offset - 40.0).max(12.0))
+                .w((s.viewport[0] - safe_left - safe_right).max(0.0))
+                .justify_center()
+                .child(hud_pill),
         );
     }
 
@@ -446,8 +480,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .center_y()
             .radius(8.0)
             .fill(theme.modal_bg_raised())
-            .border(1.0, theme.accent())
+            .border(1.0, theme.modal_border())
             .shadow(4.0, 14.0, argb(0x66000000))
+            .on_press(|s: &mut AppState| {
+                s.client.toast = None;
+                s.client.toast_at = None;
+            })
             .child(
                 text(msg.as_str())
                     .font(theme.ui_font(12.0, 500.0))
@@ -455,19 +493,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .wrap()
                     .grow(1.0)
                     .min_w(0.0),
-            )
-            .child(
-                el().size(18.0, 18.0)
-                    .role("button")
-                    .focusable(true)
-                    .label(tr("app.dismissNotification"))
-                    .center()
-                    .cursor(Cursor::Pointer)
-                    .on_press(|s: &mut AppState| {
-                        s.client.toast = None;
-                        s.client.toast_at = None;
-                    })
-                    .child(icon_el(&s.assets, "ui-close", 12.0, theme.modal_text_muted())),
             );
         root = root.child(
             row()
@@ -477,7 +502,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         );
     }
 
-    let _ = cx;
+    // Rune fades mounted/removed elements in over 0.3 s and out over 0.24 s by default.
+    // Land all view, panel, and overlay changes at once unless transition animations are enabled.
+    if !s.transition_animations() {
+        root = root.instant_changes();
+    }
+
     root
 }
 
@@ -548,16 +578,7 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
         )
         .hover_fill(set_alpha(theme.text(), 0.06))
         .cursor(Cursor::Pointer)
-        .on_press(|s: &mut AppState| {
-            s.close_all_popovers();
-
-            if s.page == Page::Settings {
-                s.page = s.page_before_settings;
-            } else {
-                s.page_before_settings = s.page;
-                s.page = Page::Settings;
-            }
-        })
+        .on_press(|s: &mut AppState| s.toggle_settings())
         .child(icon_el(
             &s.assets,
             "ui-gear",
@@ -621,7 +642,125 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
         nav_tabs = nav_tabs.child(tab(tr("app.jamCaps"), s.page == Page::Jam, Page::Jam));
     }
 
-    let mut right_actions = row().w(180.0).justify_end().center_y().gap(6.0);
+    let mut right_actions = row().min_w(180.0).justify_end().center_y().gap(6.0);
+
+    // Docked minimised YouTube backing player chip in the app header (A5-40)
+    if s.backing_player_open
+        && s.backing_player_minimized
+        && let Some(v) = s.client.ext.active_backing_track.clone()
+    {
+        let is_fav = s.client.ext.backing_favorites.iter().any(|x| x.video_id == v.video_id);
+        let v_fav = v.clone();
+        right_actions = right_actions.child(
+            row()
+                .key("hdr/yt-mini")
+                .w(268.0)
+                .h(26.0)
+                .px(8.0)
+                .gap(6.0)
+                .center_y()
+                .radius(6.0)
+                .fill(theme.accent_tint())
+                .border(1.0, set_alpha(theme.accent(), 0.55))
+                .child(icon_el(&s.assets, "ui-play", 10.0, theme.accent()))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .cursor(Cursor::Pointer)
+                        .help(tr("jam.restoreMinimizedYoutubeBackingPlayer"))
+                        .on_press(|s: &mut AppState| {
+                            s.backing_player_minimized = false;
+                            s.proto.set_app_setting(
+                                &mut s.client,
+                                app_config::JAM_PLAYER_UI,
+                                json!({
+                                    "x": s.backing_player_pos[0],
+                                    "y": s.backing_player_pos[1],
+                                    "minimized": false,
+                                }),
+                            );
+                        })
+                        .child(
+                            text(v.title.as_str())
+                                .font(theme.ui_font(10.0, 600.0))
+                                .color(theme.text())
+                                .truncate(),
+                        )
+                        .children((!v.channel.is_empty()).then(|| {
+                            text(v.channel.as_str())
+                                .font(theme.ui_font(8.0, 500.0))
+                                .color(theme.text_muted())
+                                .truncate()
+                        })),
+                )
+                .child(
+                    skinned_button(
+                        "hdr/yt-fav",
+                        theme,
+                        &s.assets,
+                        ButtonLook::Tool,
+                        Some(if is_fav { "ui-heart-filled" } else { "ui-heart" }),
+                        None,
+                        Some(20.0),
+                        20.0,
+                        10.0,
+                        false,
+                        move |s| {
+                            crate::ui::jam::toggle_backing_favorite(s, &v_fav);
+                        },
+                    )
+                    .help(tr("common.favourites")),
+                )
+                .child(
+                    skinned_button(
+                        "hdr/yt-exp",
+                        theme,
+                        &s.assets,
+                        ButtonLook::Tool,
+                        Some("ui-caret-up"),
+                        None,
+                        Some(20.0),
+                        20.0,
+                        10.0,
+                        false,
+                        |s| {
+                            s.backing_player_minimized = false;
+                            s.proto.set_app_setting(
+                                &mut s.client,
+                                app_config::JAM_PLAYER_UI,
+                                json!({
+                                    "x": s.backing_player_pos[0],
+                                    "y": s.backing_player_pos[1],
+                                    "minimized": false,
+                                }),
+                            );
+                        },
+                    )
+                    .help(tr("jam.expandPlayer")),
+                )
+                .child(
+                    skinned_button(
+                        "hdr/yt-close",
+                        theme,
+                        &s.assets,
+                        ButtonLook::Tool,
+                        Some("ui-close"),
+                        None,
+                        Some(20.0),
+                        20.0,
+                        10.0,
+                        false,
+                        |s| {
+                            s.backing_player_open = false;
+                            s.backing_player_minimized = false;
+                            s.client.ext.active_backing_track = None;
+                        },
+                    )
+                    .help(tr("jam.closePlayer")),
+                ),
+        );
+    }
 
     if !s.client.ext.app_info.update_available_version.is_empty() {
         let ver = s.client.ext.app_info.update_available_version.clone();
@@ -630,11 +769,11 @@ fn build_wide_tab_bar(s: &AppState, theme: &Theme) -> El {
             theme,
             &s.assets,
             ButtonLook::Primary,
-            None,
-            Some(&format!("v{ver}")),
+            Some("ui-download"),
+            Some(&tr_args("app.update", &[("version", &ver)])),
             None,
             24.0,
-            10.0,
+            10.5,
             false,
             |s| {
                 s.close_all_popovers();
@@ -770,21 +909,13 @@ fn build_compact_rail(s: &AppState, theme: &Theme, split: bool) -> El {
             ));
     }
 
-    top_items = top_items
-        .child(rail_item(
-            "rail/setlist",
-            "ui-pads",
-            tr_upper("common.setlist"),
-            s.page == Page::Setlist,
-            Page::Setlist,
-        ))
-        .child(rail_item(
-            "rail/tones",
-            "ui-tones",
-            tr("app.tonesCaps"),
-            s.page == Page::Tones,
-            Page::Tones,
-        ));
+    top_items = top_items.child(rail_item(
+        "rail/tones",
+        "ui-tones",
+        tr("app.tonesCaps"),
+        s.page == Page::Tones,
+        Page::Tones,
+    ));
 
     if s.client.ext.is_jam_experience_enabled() {
         top_items = top_items.child(rail_item(
@@ -801,18 +932,7 @@ fn build_compact_rail(s: &AppState, theme: &Theme, split: bool) -> El {
             .items_center()
             .gap(gap)
             .child(tool_btn("rail/tuner", "ui-tuner", s.tuner_modal_open, |s| {
-                let open = !s.tuner_modal_open;
-                s.close_all_popovers();
-                s.tuner_modal_open = open;
-
-                if open {
-                    s.proto.tuner_action(
-                        "start",
-                        json!({ "referenceFrequency": s.client.ext.tuner.reference_hz }),
-                    );
-                    s.proto
-                        .tuner_action("setLiveMode", json!({ "liveMode": s.client.ext.tuner.live_mode }));
-                }
+                s.toggle_tuner();
             }));
 
     if s.looper_available() {
@@ -832,14 +952,7 @@ fn build_compact_rail(s: &AppState, theme: &Theme, split: bool) -> El {
     }
 
     bottom_items = bottom_items.child(tool_btn("rail/settings", "ui-gear", s.page == Page::Settings, |s| {
-        s.close_all_popovers();
-
-        if s.page == Page::Settings {
-            s.page = s.page_before_settings;
-        } else {
-            s.page_before_settings = s.page;
-            s.page = Page::Settings;
-        }
+        s.toggle_settings();
     }));
 
     let inner = col()
@@ -928,81 +1041,68 @@ fn build_portrait_nav_bar(s: &AppState, theme: &Theme) -> El {
     bar = bar.child(spacer());
 
     if !s.client.ext.app_info.update_available_version.is_empty() {
-        bar = bar.child(skinned_button(
-            "pnav/update",
-            theme,
-            &s.assets,
-            ButtonLook::Active,
-            Some("ui-download"),
-            None,
-            Some(28.0),
-            28.0,
-            12.0,
-            false,
-            |s| {
-                s.close_all_popovers();
-                s.update_modal_open = true;
-            },
-        ));
+        bar = bar.child(
+            skinned_button(
+                "pnav/update",
+                theme,
+                &s.assets,
+                ButtonLook::Active,
+                Some("ui-download"),
+                None,
+                Some(28.0),
+                28.0,
+                12.0,
+                false,
+                |s| {
+                    s.close_all_popovers();
+                    s.update_modal_open = true;
+                },
+            )
+            .help(tr("app.updateAvailable")),
+        );
     }
 
     bar = bar
-        .child(skinned_button(
-            "pnav/tuner",
-            theme,
-            &s.assets,
-            if s.tuner_modal_open {
-                ButtonLook::Active
-            } else {
-                ButtonLook::Tool
-            },
-            Some("ui-tuner"),
-            None,
-            Some(28.0),
-            28.0,
-            13.0,
-            false,
-            |s| {
-                let open = !s.tuner_modal_open;
-                s.close_all_popovers();
-                s.tuner_modal_open = open;
-
-                if open {
-                    s.proto.tuner_action(
-                        "start",
-                        json!({ "referenceFrequency": s.client.ext.tuner.reference_hz }),
-                    );
-                    s.proto
-                        .tuner_action("setLiveMode", json!({ "liveMode": s.client.ext.tuner.live_mode }));
-                }
-            },
-        ))
-        .child(skinned_button(
-            "pnav/settings",
-            theme,
-            &s.assets,
-            if s.page == Page::Settings {
-                ButtonLook::Active
-            } else {
-                ButtonLook::Tool
-            },
-            Some("ui-gear"),
-            None,
-            Some(28.0),
-            28.0,
-            13.0,
-            false,
-            |s| {
-                s.close_all_popovers();
-
-                if s.page == Page::Settings {
-                    s.page = s.page_before_settings;
+        .child(
+            skinned_button(
+                "pnav/tuner",
+                theme,
+                &s.assets,
+                if s.tuner_modal_open {
+                    ButtonLook::Active
                 } else {
-                    s.page_before_settings = s.page;
-                    s.page = Page::Settings;
-                }
-            },
-        ));
+                    ButtonLook::Tool
+                },
+                Some("ui-tuner"),
+                None,
+                Some(28.0),
+                28.0,
+                13.0,
+                false,
+                |s| s.toggle_tuner(),
+            )
+            .help(tr("common.tuner")),
+        )
+        .child(
+            skinned_button(
+                "pnav/settings",
+                theme,
+                &s.assets,
+                if s.page == Page::Settings {
+                    ButtonLook::Active
+                } else {
+                    ButtonLook::Tool
+                },
+                Some("ui-gear"),
+                None,
+                Some(28.0),
+                28.0,
+                13.0,
+                false,
+                |s| s.toggle_settings(),
+            )
+            .help(tr("common.settings")),
+        );
     dressed(theme, &s.assets, theme.bar(), &theme.skin.backdrops.header, 0.0, bar)
         .w_full()
         .h(38.0)
@@ -1047,12 +1147,6 @@ fn build_compact_stage_tabs(s: &AppState, theme: &Theme) -> El {
             tr("common.effect"),
             s.page == Page::Effect,
             Page::Effect,
-        ))
-        .child(tab(
-            "cstage/setlist",
-            tr("common.setlist"),
-            s.page == Page::Setlist,
-            Page::Setlist,
         ))
 }
 
@@ -1100,7 +1194,8 @@ fn build_page_content(s: &AppState, theme: &Theme, wide: bool, split: bool) -> E
     .w_full()
 }
 
-/// Draggable split handle under the signal chain (double-click toggles icon tiles).
+/// The handle under the signal chain picks one of its two sizes: up for compact tiles, down or a
+/// double-click for full cards.
 fn play_split_handle(theme: &Theme) -> El {
     el().key("play/split-handle")
         .w_full()
@@ -1112,31 +1207,9 @@ fn play_split_handle(theme: &Theme) -> El {
             use rune::Phase;
 
             match drag.phase {
-                Phase::Down => {
-                    let (tiles, height) = s.chain_shown.get();
-
-                    if drag.clicks >= 2 {
-                        s.chain_icons_mode = !tiles;
-                        s.chain_size_chosen |= !s.is_wide();
-                    }
-
-                    drag.data = if tiles { 92.0 } else { height };
-                }
-                Phase::Move if drag.dy.abs() < 3.0 => {}
-                Phase::Move => {
-                    s.chain_size_chosen |= !s.is_wide();
-                    let wanted = (drag.data + drag.dy).clamp(64.0, 420.0);
-                    s.chain_icons_mode = wanted < 104.0;
-
-                    if !s.chain_icons_mode {
-                        s.chain_area_height = wanted;
-                    }
-                }
-                Phase::Up => {
-                    let h = s.chain_area_height.round() as i64;
-                    s.proto
-                        .set_app_setting(&mut s.client, app_config::UI_SIGNAL_PATH_HEIGHT, json!(h));
-                }
+                Phase::Down if drag.clicks >= 2 => s.set_chain_tiles(false),
+                Phase::Move if drag.dy.abs() >= 24.0 => s.set_chain_tiles(drag.dy < 0.0),
+                _ => {}
             }
         })
         .child(
@@ -1153,7 +1226,11 @@ fn build_play_split_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
 
     let split_handle = play_split_handle(theme);
 
-    let editor_part = effect_panel::build_effect_stage(s, theme, wide);
+    let bottom_part = if s.fx_picker_docked() {
+        chain::build_effect_picker_docked(s, theme)
+    } else {
+        effect_panel::build_effect_stage(s, theme, wide)
+    };
 
     col()
         .w_full()
@@ -1161,7 +1238,7 @@ fn build_play_split_stage(s: &AppState, theme: &Theme, wide: bool) -> El {
         .min_h(0.0)
         .child(chain_part)
         .child(split_handle)
-        .child(editor_part)
+        .child(bottom_part)
 }
 
 /// Reusable confirmation dialog for destructive actions (delete preset/scene/riff/folder/bank/layer/clear looper).
@@ -1176,11 +1253,10 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
         ButtonLook::Primary
     };
     let mut card = col()
-        .w(420.0)
+        .w(520.0)
         .max_w((s.viewport[0] - 32.0).max(280.0))
-        .padding(20.0)
-        .gap(14.0)
         .radius(12.0)
+        .clip_rounded(12.0)
         .fill(theme.modal_bg())
         .border(1.0, theme.border_medium())
         .shadow(10.0, 32.0, argb(0x88000000))
@@ -1188,6 +1264,8 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
         .child(
             row()
                 .w_full()
+                .px(20.0)
+                .py(12.0)
                 .center_y()
                 .child(
                     text(cm.title.as_str())
@@ -1195,37 +1273,41 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
                         .color(theme.modal_text()),
                 )
                 .child(spacer())
-                .child(skinned_button(
-                    "confirm/close",
-                    theme,
-                    &s.assets,
-                    ButtonLook::Tool,
-                    Some("ui-close"),
-                    None,
-                    Some(24.0),
-                    24.0,
-                    12.0,
-                    false,
-                    |s| s.confirm_modal = None,
-                )),
-        )
-        .child(
-            col()
-                .key("confirm/body-scroll")
-                .w_full()
-                .max_h((s.dialog_room() - 160.0).max(80.0))
-                .scroll(ScrollSpec::default())
                 .child(
-                    text(cm.message.as_str())
-                        .font(theme.ui_font(12.0, 400.0))
-                        .color(theme.modal_text_muted())
-                        .wrap(),
+                    skinned_button(
+                        "confirm/close",
+                        theme,
+                        &s.assets,
+                        ButtonLook::Tool,
+                        Some("ui-close"),
+                        None,
+                        Some(24.0),
+                        24.0,
+                        12.0,
+                        false,
+                        |s| s.cancel_confirm(),
+                    )
+                    .help(tr("common.close")),
                 ),
-        );
+        )
+        .child(el().w_full().h(1.0).fill(theme.modal_border()));
+    let mut body = col().w_full().padding(20.0).gap(14.0).child(
+        col()
+            .key("confirm/body-scroll")
+            .w_full()
+            .max_h((s.dialog_room() - 160.0).max(80.0))
+            .scroll(ScrollSpec::default())
+            .child(
+                text(cm.message.as_str())
+                    .font(theme.ui_font(12.0, 400.0))
+                    .color(theme.modal_text_muted())
+                    .wrap(),
+            ),
+    );
 
     if let Some((ph, edit)) = &cm.prompt {
         let act_sub = action.clone();
-        card = card.child(
+        body = body.child(
             el().w_full()
                 .h(32.0)
                 .px(10.0)
@@ -1235,16 +1317,27 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
                 .border(1.0, theme.accent())
                 .child(
                     rune::text_input(edit, theme.ui_font(12.5, 400.0))
+                        .key("confirm/prompt-input")
                         .single_line()
+                        .label(ph.as_str())
                         .placeholder(ph.as_str(), theme.modal_text_muted())
                         .color(theme.modal_text())
                         .w_full()
                         .autofocus()
+                        .select_all_on_focus(true)
+                        .on_layout_tx(|s: &mut AppState, _r, tx: &mut rune::Tx| {
+                            if s.pending_focus_key.as_deref() == Some("confirm/prompt-input") {
+                                s.pending_focus_key = None;
+                                tx.focus("confirm/prompt-input", true);
+                            } else {
+                                tx.live_only();
+                            }
+                        })
                         .on_edit(|s: &mut AppState| {
-                            if let Some(m) = &mut s.confirm_modal {
-                                if let Some((_, ed)) = &mut m.prompt {
-                                    return ed;
-                                }
+                            if let Some(m) = &mut s.confirm_modal
+                                && let Some((_, ed)) = &mut m.prompt
+                            {
+                                return ed;
                             }
 
                             &mut s.knob_edit_dummy
@@ -1265,21 +1358,30 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
 
     let mut actions = row().w_full().justify_end().gap(8.0);
 
-    if !cm.alert_only {
-        actions = actions.child(skinned_button(
-            "confirm/cancel",
-            theme,
-            &s.assets,
-            ButtonLook::Edged,
-            None,
-            Some(tr("common.cancel")),
-            None,
-            30.0,
-            12.0,
-            false,
-            |s| s.confirm_modal = None,
-        ));
-    }
+    let (other_label, other_action) = match &cm.other {
+        Some((label, act)) => (label.as_str(), Some(act.clone())),
+        None => (tr("common.cancel"), None),
+    };
+
+    actions = actions.child(skinned_button(
+        "confirm/cancel",
+        theme,
+        &s.assets,
+        ButtonLook::Edged,
+        None,
+        Some(other_label),
+        None,
+        30.0,
+        12.0,
+        false,
+        move |s| {
+            s.cancel_confirm();
+
+            if let Some(act) = &other_action {
+                s.execute_confirm_action(act.clone());
+            }
+        },
+    ));
 
     actions = actions.child(skinned_button(
         "confirm/ok",
@@ -1303,14 +1405,14 @@ fn build_confirm_modal_overlay(s: &AppState, theme: &Theme) -> El {
             s.execute_confirm_action_with_text(action.clone(), &val);
         },
     ));
-    card = card.child(actions);
+    card = card.child(body.child(actions));
 
     el().key("confirm-modal-backdrop")
         .absolute(0.0, 0.0)
         .size(s.viewport[0], s.viewport[1])
         .fill(argb(0x77000000))
         .center()
-        .on_press(|s: &mut AppState| s.confirm_modal = None)
+        .on_press(|s: &mut AppState| s.cancel_confirm())
         .child(card)
 }
 
@@ -1338,7 +1440,8 @@ fn collect_command_palette_entries(s: &AppState) -> Vec<CommandPaletteEntry> {
         }
     };
 
-    let actions: &[(&'static str, &str, &str, fn(&mut AppState))] = &[
+    type PaletteAction<'a> = (&'static str, &'a str, &'a str, fn(&mut AppState));
+    let actions: &[PaletteAction<'_>] = &[
         (
             tr("app.tool"),
             tr("app.openChromaticTuner"),
@@ -1362,7 +1465,7 @@ fn collect_command_palette_entries(s: &AppState) -> Vec<CommandPaletteEntry> {
             tr("app.mappingsKeyboard"),
             |s| {
                 s.midi_modal_open = true;
-                s.proto.send("getAutomation", json!({}));
+                s.proto.get_automation();
             },
         ),
         (
@@ -1624,6 +1727,7 @@ fn build_command_palette_overlay(s: &AppState, theme: &Theme) -> El {
                 .child(
                     text_input(&s.command_palette_query, theme.ui_font(13.0, 500.0))
                         .single_line()
+                        .label(tr("app.jumpToPresetAddEffect"))
                         .placeholder(tr("app.jumpToPresetAddEffect"), theme.modal_text_muted())
                         .color(theme.modal_text())
                         .grow(1.0)

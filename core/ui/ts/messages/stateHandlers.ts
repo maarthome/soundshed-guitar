@@ -50,6 +50,19 @@ import { normalizeGlobalSignalChain, normalizePresetResources } from "./normaliz
 import type { IncomingPayload } from "./types.js";
 import { tr, useLanguage } from "../i18n.js";
 
+let themeAppliedFromState = false;
+let firstStateAppliedCallback: (() => void) | null = null;
+let firstStateApplied = false;
+
+/** Registers a one-shot hook that runs right after the first `state` message renders. */
+export function onFirstStateApplied(callback: () => void): void {
+  if (firstStateApplied) {
+    callback();
+    return;
+  }
+  firstStateAppliedCallback = callback;
+}
+
 export function onState(payload: IncomingPayload): void {
   const activeSceneId = (payload as { activeSceneId?: string }).activeSceneId;
   setActivePresetId((payload as { activePresetId?: string }).activePresetId ?? null);
@@ -95,6 +108,11 @@ export function onState(payload: IncomingPayload): void {
   const appSettings = (payload as { appSettings?: Record<string, unknown> }).appSettings;
   if (appSettings) {
     replaceAppSettings(appSettings as AppSettings);
+    const nextTheme = normalizeThemeName(appSettings.theme);
+    if (!themeAppliedFromState || themeSwitcher.getCurrentTheme() !== nextTheme) {
+      themeAppliedFromState = true;
+      themeSwitcher.applyTheme(nextTheme);
+    }
     applyDensityAppSettings(appSettings);
     applyEffectGroupAppSettings(appSettings);
     applyVisualizerBackground();
@@ -128,7 +146,7 @@ export function onState(payload: IncomingPayload): void {
       standalone: Boolean(environment.standalone),
       audioDeviceSettings: environment.audioDeviceSettings === true,
       nativeEditor: environment.nativeEditor === true,
-      runeNativeEditor: environment.runeNativeEditor === true,
+      compareEditors: environment.compareEditors === true,
       language: environment.language,
       languages: environment.languages,
       version: environment.version ?? uiState.environment?.version,
@@ -177,6 +195,7 @@ export function onState(payload: IncomingPayload): void {
         mute: Boolean(entry?.mute),
         solo: Boolean(entry?.solo),
         inputSource: normalizePresetInputSource(entry?.inputSource),
+        unsaved: Boolean(entry?.unsaved),
       };
     };
 
@@ -251,6 +270,12 @@ export function onState(payload: IncomingPayload): void {
   updatePresetActionButtons();
   updatePresetDropdownSelection();
   refreshSettingsView();
+  if (!firstStateApplied) {
+    firstStateApplied = true;
+    const cb = firstStateAppliedCallback;
+    firstStateAppliedCallback = null;
+    cb?.();
+  }
   // A project or preset whose models have left the library: name them, offer to fetch them.
   void offerMissingPresetResources();
 }
@@ -325,7 +350,7 @@ export function onAppInfo(payload: IncomingPayload): void {
     standalone: uiState.environment?.standalone ?? false,
     audioDeviceSettings: uiState.environment?.audioDeviceSettings ?? false,
     nativeEditor: uiState.environment?.nativeEditor ?? false,
-    runeNativeEditor: uiState.environment?.runeNativeEditor ?? false,
+    compareEditors: uiState.environment?.compareEditors ?? false,
     language: uiState.environment?.language,
     languages: uiState.environment?.languages,
     version: infoPayload.version ?? uiState.environment?.version,

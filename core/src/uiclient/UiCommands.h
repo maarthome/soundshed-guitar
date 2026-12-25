@@ -314,8 +314,6 @@ class UiCommands
     // ── Settings and device ─────────────────────────────────────────────────
     void SetSetting(const std::string& key, const nlohmann::json& value);
     void SetTheme(const std::string& theme);
-    /// Merges into the "native" part of the UI settings, leaving the web UI's own alone.
-    void PatchNativeUiSettings(const nlohmann::json& patch);
     /// Merges `patch` into the shared UI settings, at the top level, for what every UI reads
     /// (the web UI's own keys, such as the effect chooser's fxFavorites). An array replaces
     /// the stored one whole.
@@ -451,6 +449,9 @@ class UiCommands
         double trimEndRatio = 1.0;
     };
 
+    /// The user threw the pending take away. The engine lets go of Auto Record's, and of the playing
+    /// it was made from (riffCaptureCanceled); another waits for the next.
+    void DiscardRiffTake(const std::string& takeId);
     /// Saves the pending take (riffSaved, then riffLibraryState).
     void SaveRiffTake(const RiffSave& save);
 
@@ -515,6 +516,12 @@ class UiCommands
                               bool useRiffPreset = false, const std::string& presetId = {});
     /// Loads a library take's waveform and saved trim bounds for the editor's Advanced section.
     void LoadRiffTakeForEdit(const std::string& takeId);
+
+    // ── Auto Record (Topic::AutoRecord) ───────────────────────────────────────────────
+    void SetAutoRecordEnabled(bool enabled);
+    void SetAutoRecordSeconds(int seconds);
+    /// What it holds as the pending riff take (riffCaptureStopped, source "autoRecord").
+    void KeepAutoRecord();
 
     // ── Looper (Topic::Looper) ────────────────────────────────────────────────────────
     /// "recPlayDub", "stop", "undo", "redo" or "clear".

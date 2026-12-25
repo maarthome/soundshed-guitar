@@ -199,6 +199,16 @@
   color: var(--color-preset-favorite);
 }
 
+.models-bulk-fav {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.models-fav-btn[aria-pressed="true"] .favourite-icon {
+  fill: currentColor;
+}
+
 .models-fav-btn,
 .models-tools-btn {
   min-width: 34px;
@@ -468,6 +478,10 @@
 
 .models-pack-row > .resource-row-menu-btn {
   flex: none;
+}
+
+.models-pack-row > .resource-row-menu-btn.is-empty {
+  visibility: hidden;
 }
 
 /* Expanded group contents: indent clearly on both sides under the pack header with a left guide

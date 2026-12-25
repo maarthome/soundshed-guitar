@@ -639,10 +639,8 @@ void Shell::OpenOptions(el::rect anchor)
 
     // The chain's history and A/B (the bar has the demo clip in their place), and the demo's repeat.
     // It changes in place, through a binding, as TAP and the metronome's switch do.
-    const auto repeating = [this] { return BoolSetting(mState.appSettings, kDemoRepeatSetting, false); };
-    auto loop = ToolButton(
-        mTheme, mIcons, "ui-loop",
-        [this, repeating] { mSession.Commands().SetSetting(kDemoRepeatSetting, !repeating()); }, 28.0f, 15.0f);
+    const auto repeating = [this] { return mDemoRepeat; };
+    auto loop = ToolButton(mTheme, mIcons, "ui-loop", [this] { SetDemoRepeat(!mDemoRepeat); }, 28.0f, 15.0f);
     loop->Label(Tr("app.repeatDemo"), 11.0f).AccessName(Tr("app.repeatDemo"));
     mLive.Bind(loop, repeating,
                [this](IconButton& b, bool on) { b.Lit(on).Ink(on ? mTheme.Accent() : mTheme.TextSecondary()); });
@@ -702,7 +700,7 @@ void Shell::OpenOptions(el::rect anchor)
         tempo, [this] { return mState.metronome.bpm; },
         [](Text& t, double value) {
             char bpm[32];
-            std::snprintf(bpm, sizeof(bpm), "%.1f BPM", value);
+            std::snprintf(bpm, sizeof(bpm), "%.0f BPM", std::round(value));
             t.Set(bpm);
         });
     auto tap = std::make_shared<IconButton>(mTheme, mIcons, "", IconButton::Look::Boxed);
@@ -767,6 +765,15 @@ void Shell::OpenOptions(el::rect anchor)
     const float rowHeight = touch ? 40.0f : 28.0f;
     const float space = touch ? 0.0f : 10.0f;
     auto rule = [this] { return FixedHeight(1, Fill(mTheme.Text().opacity(0.07f), std::make_shared<el::element>())); };
+    std::vector<Ptr> tempoRow{HGap(8), FixedWidth(72, tempo), HGap(6)};
+
+    // In a DAW the project sets the tempo, so there is none to tap.
+    if (mState.environment.standalone)
+    {
+        tempoRow.insert(tempoRow.end(), {tap, HGap(space)});
+    }
+
+    tempoRow.insert(tempoRow.end(), {metronome, HGap(touch ? 0 : 6), tick, Stretch()});
     std::vector<Ptr> rows{FixedHeight(rowHeight, Row({BuildHistoryControls(), Stretch(), loop})),
                           VGap(8),
                           rule(),
@@ -776,8 +783,7 @@ void Shell::OpenOptions(el::rect anchor)
                           VGap(8),
                           rule(),
                           VGap(8),
-                          FixedHeight(rowHeight, Row({HGap(8), FixedWidth(72, tempo), HGap(6), tap, HGap(space),
-                                                      metronome, HGap(touch ? 0 : 6), tick, Stretch()})),
+                          FixedHeight(rowHeight, Row(tempoRow)),
                           VGap(8),
                           rule(),
                           VGap(8),

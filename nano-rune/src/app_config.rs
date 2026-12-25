@@ -142,9 +142,6 @@ pub const MIDI_SETLIST_OUT_CHANNEL_MIN: i32 = 1;
 pub const MIDI_SETLIST_OUT_CHANNEL_MAX: i32 = 16;
 pub const MIDI_SETLIST_OUT_ENABLED: &str = "midi.setlistOut.enabled";
 pub const MIDI_SETLIST_OUT_ENABLED_DEFAULT: bool = false;
-/// Nano Q only.
-pub const NATIVE_UI_DEMO_REPEAT: &str = "nativeUi.demoRepeat";
-pub const NATIVE_UI_DEMO_REPEAT_DEFAULT: bool = false;
 pub const PERFORMANCE_PADS_ASSIGNMENTS: &str = "performancePads.assignments";
 pub const PERFORMANCE_PADS_MODE: &str = "performancePads.mode";
 pub const PERFORMANCE_PADS_MODE_DEFAULT: &str = "setlist";
@@ -170,6 +167,11 @@ pub const RESOURCES_LIBRARY_GROUP_PACKS: &str = "resources.library.groupPacks";
 pub const RESOURCES_LIBRARY_GROUP_PACKS_DEFAULT: bool = true;
 pub const RESOURCES_MODELS_IRS_SOURCE: &str = "resources.modelsIrs.source";
 pub const RESOURCES_SAVED_FILTERS: &str = "resources.savedFilters";
+/// Unset is on for desktop and off for phones and tablets; the engine says which in autoRecordState.
+pub const RIFF_LIBRARY_AUTO_RECORD_ENABLED: &str = "riffLibrary.autoRecord.enabled";
+/// One of ui-shared.json's autoRecordSecondsOptions.
+pub const RIFF_LIBRARY_AUTO_RECORD_SECONDS: &str = "riffLibrary.autoRecord.seconds";
+pub const RIFF_LIBRARY_AUTO_RECORD_SECONDS_DEFAULT: i32 = 120;
 pub const RIFF_LIBRARY_PATH: &str = "riffLibrary.path";
 pub const RIFF_LIBRARY_USE_PRESET_ON_PLAYBACK: &str = "riffLibrary.usePresetOnPlayback";
 pub const RIFF_LIBRARY_USE_PRESET_ON_PLAYBACK_DEFAULT: bool = false;
@@ -196,11 +198,9 @@ pub const TONES_LOCAL_SETLIST_PANEL: &str = "tones.local.setlistPanel";
 pub const TONES_LOCAL_SETLIST_PANEL_DEFAULT: bool = true;
 /// The single switch that came before the feature switches.
 pub const UI_ADVANCED_OPTIONS_ENABLED: &str = "ui.advancedOptionsEnabled";
-/// Rune only, as are controlsCollapsed and signalPathHeight; the web UI keeps its own in browser storage.
-pub const UI_CHAIN_COLLAPSED: &str = "ui.chainCollapsed";
-pub const UI_CHAIN_COLLAPSED_DEFAULT: bool = false;
-pub const UI_CONTROLS_COLLAPSED: &str = "ui.controlsCollapsed";
-pub const UI_CONTROLS_COLLAPSED_DEFAULT: bool = false;
+/// Debug: the desktop app shows the WebView, Nano Q and Rune UIs in tabs, all open at once (UiCompareEditor).
+pub const UI_COMPARE_EDITORS: &str = "ui.compareEditors";
+pub const UI_COMPARE_EDITORS_DEFAULT: bool = false;
 pub const UI_DENSITY: &str = "ui.density";
 pub const UI_DENSITY_DEFAULT: &str = "auto";
 pub const UI_DSP_STATUS_ITEMS: &str = "ui.dspStatus.items";
@@ -215,13 +215,10 @@ pub const UI_NATIVE_EDITOR: &str = "ui.nativeEditor";
 pub const UI_NATIVE_EDITOR_BETA_NOTICE_SHOWN: &str = "ui.nativeEditorBetaNoticeShown";
 pub const UI_NATIVE_EDITOR_BETA_NOTICE_SHOWN_DEFAULT: bool = false;
 pub const UI_OUTPUT_STATUS_ITEMS: &str = "ui.outputStatus.items";
-pub const UI_RUNE_NATIVE_EDITOR: &str = "ui.runeNativeEditor";
-pub const UI_RUNE_NATIVE_EDITOR_DEFAULT: bool = false;
-pub const UI_SIGNAL_PATH_HEIGHT: &str = "ui.signalPathHeight";
 /// Nano Q only.
 pub const UI_TOUCH_CONTROLS: &str = "ui.touchControls";
 pub const UI_TOUCH_CONTROLS_DEFAULT: &str = "auto";
-/// Whether a change of view may be animated. Only Rune's page changes follow it so far; a new one, in any UI, should too.
+/// Whether view, panel, and overlay changes may be animated. Only Rune follows it so far; a new transition in any UI should too.
 pub const UI_TRANSITION_ANIMATIONS: &str = "ui.transitionAnimations";
 pub const UI_TRANSITION_ANIMATIONS_DEFAULT: bool = false;
 pub const UI_VISUALIZER_BACKGROUND_FADE: &str = "ui.visualizerBackground.fade";
@@ -263,7 +260,7 @@ pub const FEATURES: &[Feature] = &[
     Feature { id: "effectLayouts", key: "features.effectLayouts.enabled", label: "Effect Layout Editor", description: "Shows custom effect layout editing controls and the layout manager.", core: false, legacy_advanced: true },
     Feature { id: "resourceCleanup", key: "features.resourceCleanup.enabled", label: "Resource Cleanup Tools", description: "Enables bulk cleanup of unused imported NAM and IR resources.", core: false, legacy_advanced: true },
     Feature { id: "factoryPresetArchives", key: "features.factoryPresetArchives.enabled", label: "Factory Preset Archive Tools", description: "Enables factory preset archive authoring controls used during development.", core: false, legacy_advanced: true },
-    Feature { id: "debugStateCapture", key: "features.debugStateCapture.enabled", label: "Capture Debug State", description: "Shows a footer action that writes the current UI and backend debug snapshot for agent inspection.", core: false, legacy_advanced: true },
+    Feature { id: "debugStateCapture", key: "features.debugStateCapture.enabled", label: "Capture Debug State", description: "Shows a footer action that writes the current UI and backend debug snapshot for agent inspection, and the switch that opens every UI in tabs in Settings > User Interface.", core: false, legacy_advanced: true },
     Feature { id: "effectsPerformancePads", key: "features.effectsPerformancePads.enabled", label: "Effects Performance Pads", description: "Enables experimental Performance Pad assignments for toggling individual effects. These controls may change or be removed over time.", core: false, legacy_advanced: true },
 ];
 

@@ -47,7 +47,6 @@
     { "key": "midi.setlistOut.bankSelect", "type": "string", "default": "msbLsb" },
     { "key": "midi.setlistOut.channel", "type": "int", "default": 1, "min": 1, "max": 16 },
     { "key": "midi.setlistOut.enabled", "type": "bool", "default": false },
-    { "key": "nativeUi.demoRepeat", "type": "bool", "default": false, "note": "Nano Q only." },
     { "key": "performancePads.assignments", "type": "object" },
     { "key": "performancePads.mode", "type": "string", "default": "setlist" },
     { "key": "performancePads.padCount", "type": "int", "default": 8 },
@@ -68,6 +67,8 @@
     { "key": "resources.library.groupPacks", "type": "bool", "default": true },
     { "key": "resources.modelsIrs.source", "type": "string" },
     { "key": "resources.savedFilters", "type": "array" },
+    { "key": "riffLibrary.autoRecord.enabled", "type": "bool", "note": "Unset is on for desktop and off for phones and tablets; the engine says which in autoRecordState." },
+    { "key": "riffLibrary.autoRecord.seconds", "type": "int", "default": 120, "note": "One of ui-shared.json's autoRecordSecondsOptions." },
     { "key": "riffLibrary.path", "type": "string" },
     { "key": "riffLibrary.usePresetOnPlayback", "type": "bool", "default": false },
     { "key": "scaleGuide.progressions", "type": "array" },
@@ -88,8 +89,7 @@
     { "key": "toneSharing.user", "type": "object" },
     { "key": "tones.local.setlistPanel", "type": "bool", "default": true },
     { "key": "ui.advancedOptionsEnabled", "type": "bool", "note": "The single switch that came before the feature switches." },
-    { "key": "ui.chainCollapsed", "type": "bool", "default": false, "note": "Rune only, as are controlsCollapsed and signalPathHeight; the web UI keeps its own in browser storage." },
-    { "key": "ui.controlsCollapsed", "type": "bool", "default": false },
+    { "key": "ui.compareEditors", "type": "bool", "default": false, "note": "Debug: the desktop app shows the WebView, Nano Q and Rune UIs in tabs, all open at once (UiCompareEditor)." },
     { "key": "ui.density", "type": "string", "default": "auto" },
     { "key": "ui.dspStatus.items", "type": "array" },
     { "key": "ui.effectLayoutPreferences", "type": "array" },
@@ -98,10 +98,8 @@
     { "key": "ui.nativeEditor", "type": "bool", "note": "No default: missing is the WebView, except in a native UI, which must already be on." },
     { "key": "ui.nativeEditorBetaNoticeShown", "type": "bool", "default": false },
     { "key": "ui.outputStatus.items", "type": "array" },
-    { "key": "ui.runeNativeEditor", "type": "bool", "default": false },
-    { "key": "ui.signalPathHeight", "type": "number" },
     { "key": "ui.touchControls", "type": "string", "default": "auto", "note": "Nano Q only." },
-    { "key": "ui.transitionAnimations", "type": "bool", "default": false, "note": "Whether a change of view may be animated. Only Rune's page changes follow it so far; a new one, in any UI, should too." },
+    { "key": "ui.transitionAnimations", "type": "bool", "default": false, "note": "Whether view, panel, and overlay changes may be animated. Only Rune follows it so far; a new transition in any UI should too." },
     { "key": "ui.visualizerBackground.fade", "type": "int", "default": 30, "min": 0, "max": 90 },
     { "key": "ui.visualizerBackground.image", "type": "string" }
   ],
@@ -119,6 +117,11 @@
     "diagnostics.signalLevelsEnabled",
     "autoLevelInput",
     "autoLevelOutput",
-    "app.lastUpdateCheck"
+    "app.lastUpdateCheck",
+    "nativeUi.demoRepeat",
+    "ui.chainCollapsed",
+    "ui.controlsCollapsed",
+    "ui.runeNativeEditor",
+    "ui.signalPathHeight"
   ]
 }

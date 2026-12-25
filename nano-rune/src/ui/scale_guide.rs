@@ -8,10 +8,9 @@
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_args, tr_upper};
 use crate::model_ext::{ScaleGuideShape, parse_pitch_class};
-use crate::theme::{Theme, set_alpha};
+use crate::theme::{Theme, argb, set_alpha};
 use crate::ui::widgets::{ButtonLook, fill_circle, icon_el, skinned_button};
 use rune::{Align, Cursor, El, LineCap, Shape, canvas, col, el, row, spacer, text};
-use serde_json::json;
 
 const CHROMATIC_SHARP: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -41,28 +40,37 @@ pub fn active_heard_note(s: &AppState) -> Option<(usize, i32, String)> {
 
     let heard = &s.client.ext.tuner;
 
-    if heard.detected {
-        if let Some(pc) = parse_pitch_class(&heard.note_name) {
-            let midi = (heard.octave + 1) * 12 + pc as i32;
-            let short = heard.note_name.split('/').next().unwrap_or(&heard.note_name);
-            return Some((pc, midi, format!("{short}{}", heard.octave)));
-        }
+    if heard.detected
+        && let Some(pc) = parse_pitch_class(&heard.note_name)
+    {
+        let midi = (heard.octave + 1) * 12 + pc as i32;
+        let short = heard.note_name.split('/').next().unwrap_or(&heard.note_name);
+        return Some((pc, midi, format!("{short}{}", heard.octave)));
     }
 
-    if let Some((pc, midi, ref lbl, at)) = sg.last_heard_note {
-        if at.elapsed().as_millis() <= 1800 {
-            return Some((pc, midi, lbl.clone()));
-        }
+    if let Some((pc, midi, ref lbl, at)) = sg.last_heard_note
+        && at.elapsed().as_millis() <= 1800
+    {
+        return Some((pc, midi, lbl.clone()));
     }
 
     None
 }
 
 /// Live Heard / Detected Match bar shown across Scales, Chords, and Arpeggios.
+/// Hidden at rest when no guitar note/chord is heard so the fretboard and Summary Card
+/// stay compact inside 1280×820 (matching WebView's `heardView.ts`).
 pub fn build_heard_match_bar(s: &AppState, theme: &Theme) -> El {
     let sg = &s.client.ext.scale_guide;
 
     if !sg.listen_enabled {
+        return el();
+    }
+
+    let heard_now = active_heard_note(s);
+
+    if heard_now.is_none() && sg.heard_key.is_empty() && sg.heard_chord.is_empty() && sg.heard_recent_chords.is_empty()
+    {
         return el();
     }
 
@@ -279,7 +287,10 @@ pub fn build_heard_match_bar(s: &AppState, theme: &Theme) -> El {
                         g.set_key_pitch_class(root);
                         g.chord = hc_id.clone();
                         g.progression.clear();
+                        g.progression_step = 0;
+                        g.progression_anchor_step = 0;
                         g.position = 1;
+                        g.view_position = 1;
                         sg_commit(s);
                     }
                 })
@@ -318,7 +329,10 @@ pub fn build_heard_match_bar(s: &AppState, theme: &Theme) -> El {
                         g.set_key_pitch_class(r);
                         g.chord = id.clone();
                         g.progression.clear();
+                        g.progression_step = 0;
+                        g.progression_anchor_step = 0;
                         g.position = 1;
+                        g.view_position = 1;
                         sg_commit(s);
                     }
                 })
@@ -387,135 +401,110 @@ pub fn build_heard_match_bar(s: &AppState, theme: &Theme) -> El {
         .child(scope_btn)
 }
 
-/// Renders one vector chord box with muted (`×`), open (`○`), barres, fretted dots with finger numbers,
-/// and fret label (`3fr`) — matching WebView's `chordBox.ts`.
-pub fn render_chord_box_canvas(
-    theme: &Theme,
-    shape: &ScaleGuideShape,
-    capo: i32,
-    left_handed: bool,
-    box_w: f32,
-    box_h: f32,
-    highlighted: bool,
-) -> El {
+/// One chord box, as the web UI's `chordBox.ts` draws it: the root in the accent, × for a muted
+/// string, o for an open one, and the box's lowest fret at the left when that is not the nut's.
+pub fn render_chord_box_canvas(s: &AppState, theme: &Theme, shape: &ScaleGuideShape, root_pc: i32) -> El {
+    const STRING_GAP: f32 = 16.0;
+    const FRET_GAP: f32 = 17.0;
+    const PAD_X: f32 = 22.0;
+    const TOP: f32 = 22.0;
+    const MIN_ROWS: i32 = 5;
+
+    let sg = &s.client.ext.scale_guide;
     let nstr = shape.frets.len().max(2);
-    let capo = capo.max(0);
-    let fretted: Vec<i32> = shape.frets.iter().copied().filter(|&f| f > capo).collect();
-    let highest = fretted.iter().copied().max().unwrap_or(capo + 1);
-    let base_f = if highest - capo <= 4 {
+    let capo = sg.capo.max(0);
+    let fretted = || shape.frets.iter().copied().filter(|f| *f > capo);
+    let highest = fretted().max().unwrap_or(capo + 1);
+    let base = if highest - capo <= MIN_ROWS {
         capo + 1
     } else {
-        fretted.iter().copied().min().unwrap_or(capo + 1)
+        fretted().min().unwrap_or(capo + 1)
     };
-    let rows = (highest - base_f + 1).max(4);
-    let at_nut = base_f == capo + 1;
-
-    let x0 = 20.0_f32;
-    let y0 = 18.0_f32;
-    let gw = box_w - 30.0;
-    let gh = box_h - 26.0;
-    let sx = gw / (nstr - 1) as f32;
-    let fy = gh / rows as f32;
-    let string_x = |si: usize| x0 + (if left_handed { nstr - 1 - si } else { si }) as f32 * sx;
-
+    let rows = (highest - base + 1).max(MIN_ROWS);
+    let at_nut = base == capo + 1;
+    let box_w = PAD_X * 2.0 + (nstr - 1) as f32 * STRING_GAP;
+    let bottom = TOP + rows as f32 * FRET_GAP;
+    let box_h = bottom + 4.0;
+    let string_x = |st: usize| PAD_X + (if sg.left_handed { nstr - 1 - st } else { st }) as f32 * STRING_GAP;
+    let row_y = |fret: i32| TOP + ((fret - base) as f32 + 0.5) * FRET_GAP;
+    let is_root = |st: usize, fret: i32| {
+        let open = s.client.ext.scale_open_midis.get(st).copied();
+        open.is_some_and(|midi| (midi + fret).rem_euclid(12) == root_pc.rem_euclid(12))
+    };
+    let (line, dot, ink) = if theme.is_light() {
+        (argb(0x99282C38), argb(0xFF22252C), argb(0xFFFFFFFF))
+    } else {
+        (argb(0x8CDCE0EC), argb(0xFFE6E6EE), argb(0xFF15151A))
+    };
+    let red = argb(0xFFE0675F);
     let mut sh = Shape::new().view_box(box_w, box_h);
 
-    // String vertical lines
-    for si in 0..nstr {
-        let x = string_x(si);
-        sh = sh.line([x, y0], [x, y0 + gh], 1.0, LineCap::Butt, set_alpha(theme.text(), 0.36));
+    for st in 0..nstr {
+        let x = string_x(st);
+        sh = sh.line([x, TOP], [x, bottom], 1.0, LineCap::Butt, line);
     }
 
-    // Fret horizontal lines + nut
-    for fi in 0..=rows {
-        let y = y0 + fi as f32 * fy;
-        let nut = fi == 0 && at_nut;
-        sh = sh.line(
-            [x0, y],
-            [x0 + gw, y],
-            if nut { 3.0 } else { 1.0 },
-            LineCap::Butt,
-            set_alpha(theme.text(), if nut { 0.85 } else { 0.28 }),
-        );
+    for r in 0..=rows {
+        let y = TOP + r as f32 * FRET_GAP;
+        let width = if r == 0 && at_nut { 4.0 } else { 1.0 };
+        sh = sh.line([PAD_X, y], [box_w - PAD_X, y], width, LineCap::Butt, line);
     }
 
-    let dot_r = (fy * 0.38).min(6.2);
-    let dot_fill = if highlighted {
-        theme.accent()
-    } else {
-        set_alpha(theme.accent(), 0.88)
-    };
-
-    // Barres
-    for b in &shape.barres {
-        if b.fret < base_f || b.fret > base_f + rows - 1 {
-            continue;
-        }
-
-        let s1 = (b.from_string.max(0) as usize).min(nstr - 1);
-        let s2 = (b.to_string.max(0) as usize).min(nstr - 1);
-        let x1 = string_x(s1);
-        let x2 = string_x(s2);
-        let y = y0 + ((b.fret - base_f) as f32 + 0.5) * fy;
-        sh = sh.line([x1, y], [x2, y], dot_r * 1.9, LineCap::Round, dot_fill);
+    for b in shape.barres.iter().filter(|b| (base..base + rows).contains(&b.fret)) {
+        let x = |st: i32| string_x((st.max(0) as usize).min(nstr - 1));
+        let y = row_y(b.fret);
+        sh = sh.line([x(b.from_string), y], [x(b.to_string), y], 11.0, LineCap::Round, dot);
     }
 
-    // Muted, open, and fretted dots
-    for (si, &fr) in shape.frets.iter().enumerate() {
-        let x = string_x(si);
+    let mut numbers: Vec<El> = Vec::new();
 
-        if fr < 0 {
-            let r = 3.0_f32;
-            let cy = y0 - 8.0;
-            let col = set_alpha(theme.text(), 0.65);
-            sh = sh.line([x - r, cy - r], [x + r, cy + r], 1.4, LineCap::Round, col);
-            sh = sh.line([x - r, cy + r], [x + r, cy - r], 1.4, LineCap::Round, col);
-        } else if fr <= capo {
-            let cy = y0 - 8.0;
-            sh = fill_circle(sh, [x, cy], 3.8, set_alpha(theme.text(), 0.72));
-            sh = fill_circle(sh, [x, cy], 2.2, theme.card());
+    for (st, &fret) in shape.frets.iter().enumerate() {
+        let x = string_x(st);
+        let color = if is_root(st, fret) { theme.accent() } else { dot };
+
+        if fret < 0 {
+            let cy = TOP - 10.0;
+            sh = sh.line([x - 3.5, cy - 3.5], [x + 3.5, cy + 3.5], 2.0, LineCap::Round, red);
+            sh = sh.line([x - 3.5, cy + 3.5], [x + 3.5, cy - 3.5], 2.0, LineCap::Round, red);
+        } else if fret <= capo {
+            let ring = (0..=20).map(|i| {
+                let a = i as f32 / 20.0 * std::f32::consts::TAU;
+                [x + 4.2 * a.cos(), TOP - 10.0 + 4.2 * a.sin()]
+            });
+            sh = sh.stroke(ring.collect::<Vec<_>>(), 1.4, color);
         } else {
-            let y = y0 + ((fr - base_f) as f32 + 0.5) * fy;
-            sh = fill_circle(sh, [x, y], dot_r, dot_fill);
+            sh = fill_circle(sh, [x, row_y(fret)], 6.5, color);
+            let finger = shape.fingers.get(st).copied().unwrap_or(0);
+
+            if finger > 0 {
+                numbers.push(
+                    text(finger.to_string())
+                        .font(theme.ui_font(9.0, 700.0))
+                        .color(ink)
+                        .absolute(x - 6.0, row_y(fret) - 6.0)
+                        .size(12.0, 12.0)
+                        .align(Align::Center)
+                        .align_y(Align::Center),
+                );
+            }
         }
     }
 
-    let mut box_el = el().size(box_w, box_h).child(canvas(sh).size(box_w, box_h));
-
-    // Base fret label on the left when above the nut
     if !at_nut {
-        box_el = box_el.child(
-            text(format!("{base_f}fr"))
-                .font(theme.ui_font(8.0, 700.0))
+        numbers.push(
+            text(base.to_string())
+                .font(theme.ui_font(10.0, 500.0))
                 .color(theme.text_muted())
-                .absolute(1.0, y0 + fy * 0.5 - 5.0),
+                .absolute(if sg.left_handed { box_w - 18.0 } else { 0.0 }, row_y(base) - 7.0)
+                .size(18.0, 14.0)
+                .align(Align::Center)
+                .align_y(Align::Center),
         );
     }
 
-    // Finger numbers inside dots
-    for (si, &fr) in shape.frets.iter().enumerate() {
-        if fr <= capo {
-            continue;
-        }
-
-        let finger = shape.fingers.get(si).copied().unwrap_or(0);
-
-        if finger > 0 {
-            let x = string_x(si);
-            let y = y0 + ((fr - base_f) as f32 + 0.5) * fy;
-            box_el = box_el.child(
-                text(format!("{finger}"))
-                    .font(theme.ui_font(8.0, 800.0))
-                    .color(theme.on_accent())
-                    .absolute(x - 5.0, y - 5.5)
-                    .size(10.0, 11.0)
-                    .align(Align::Center)
-                    .align_y(Align::Center),
-            );
-        }
-    }
-
-    box_el
+    el().size(box_w, box_h)
+        .child(canvas(sh).size(box_w, box_h))
+        .children(numbers)
 }
 
 /// Clickable Chord Shapes Grid (single chord) OR Progression Chord Box Strip (progression mode).
@@ -534,9 +523,9 @@ pub fn build_chord_boxes_section(s: &AppState, theme: &Theme) -> El {
             let active = sg.progression_step as usize == idx;
             let frets_for_play = item.shape.as_ref().map(|sh| sh.frets.clone());
             let box_visual = if let Some(sh) = &item.shape {
-                render_chord_box_canvas(theme, sh, sg.capo, sg.left_handed, 112.0, 100.0, active)
+                render_chord_box_canvas(s, theme, sh, item.root_pc)
             } else {
-                el().size(112.0, 100.0).center().child(
+                el().size(124.0, 111.0).center().child(
                     text(tr("scaleGuide.noShape"))
                         .font(theme.ui_font(10.0, 500.0))
                         .color(theme.text_muted()),
@@ -568,22 +557,17 @@ pub fn build_chord_boxes_section(s: &AppState, theme: &Theme) -> El {
                             s.proto.scale_guide_play_chord_frets(&s.client.ext.scale_guide, frets);
                         }
                     })
+                    .child(text(item.name.as_str()).font(theme.title_font(12.5)).color(if active {
+                        theme.accent()
+                    } else {
+                        theme.text()
+                    }))
+                    .child(box_visual)
                     .child(
-                        row()
-                            .gap(5.0)
-                            .center_y()
-                            .child(
-                                text(item.numeral.as_str())
-                                    .font(theme.ui_font(10.0, 700.0))
-                                    .color(theme.text_muted()),
-                            )
-                            .child(text(item.name.as_str()).font(theme.title_font(12.5)).color(if active {
-                                theme.accent()
-                            } else {
-                                theme.text()
-                            })),
-                    )
-                    .child(box_visual),
+                        text(item.numeral.as_str())
+                            .font(theme.ui_font(10.0, 500.0))
+                            .color(theme.text_muted()),
+                    ),
             );
         }
 
@@ -595,6 +579,7 @@ pub fn build_chord_boxes_section(s: &AppState, theme: &Theme) -> El {
         return el();
     }
 
+    let root_pc = sg.tones.first().map_or(-1, |t| t.pitch_class);
     let mut grid = row().w_full().gap(10.0).flex_wrap();
 
     for (idx, sh) in sg.shapes.iter().enumerate() {
@@ -623,24 +608,18 @@ pub fn build_chord_boxes_section(s: &AppState, theme: &Theme) -> El {
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut AppState| {
                     s.client.ext.scale_guide.position = (idx + 1) as i32;
+                    s.client.ext.scale_guide.view_position = (idx + 1) as i32;
                     sg_commit(s);
                     s.proto
                         .scale_guide_play_chord_frets(&s.client.ext.scale_guide, &frets_play);
                 })
-                .child(text(title).font(theme.ui_font(10.5, 700.0)).color(if active {
+                .help(tr("scaleGuide.showThisShapeAndHear"))
+                .child(render_chord_box_canvas(s, theme, sh, root_pc))
+                .child(text(title).font(theme.ui_font(10.0, 500.0)).color(if active {
                     theme.accent()
                 } else {
-                    theme.text()
-                }))
-                .child(render_chord_box_canvas(
-                    theme,
-                    sh,
-                    sg.capo,
-                    sg.left_handed,
-                    112.0,
-                    100.0,
-                    active,
-                )),
+                    theme.text_muted()
+                })),
         );
     }
 
@@ -662,11 +641,36 @@ pub fn build_chord_tab_card(s: &AppState, theme: &Theme) -> El {
     } else if sg.position > 0 {
         sg.shapes.get((sg.position - 1) as usize)
     } else {
-        sg.shapes.first()
+        None
     };
 
     let Some(shape) = shape else {
-        return el();
+        let hint = if !sg.progression_chord_items.is_empty() {
+            tr("scaleGuide.noShapeForThisChord")
+        } else if !sg.shapes.is_empty() {
+            tr("scaleGuide.pickAShapeToSee")
+        } else {
+            return el();
+        };
+        return col()
+            .w_full()
+            .padding(12.0)
+            .gap(6.0)
+            .radius(10.0)
+            .fill(theme.card())
+            .border(1.0, theme.border())
+            .child(
+                text(sg.summary_name.split(" · ").next().unwrap_or_default())
+                    .font(theme.title_font(15.0))
+                    .color(theme.text()),
+            )
+            .child(
+                text(hint)
+                    .font(theme.ui_font(12.0, 400.0))
+                    .color(theme.text_muted())
+                    .w_full()
+                    .wrap(),
+            );
     };
 
     if shape.frets.is_empty() {
@@ -857,55 +861,6 @@ pub fn build_run_tab_card(s: &AppState, theme: &Theme) -> El {
     }
 
     let Some(run) = &sg.run else {
-        // In Scales mode when All (position == 0) is selected, offer quick position picks to reveal tab!
-        if sg.mode == "scale" && sg.position == 0 && !sg.position_titles.is_empty() {
-            let mut picks = row().gap(6.0).center_y().flex_wrap();
-
-            for (i, title) in sg.position_titles.iter().enumerate() {
-                let pos_num = (i + 1) as i32;
-                picks = picks.child(
-                    row()
-                        .key(format!("sg/pos-pick/{pos_num}"))
-                        .role("button")
-                        .focusable(true)
-                        .px(9.0)
-                        .h(24.0)
-                        .center_y()
-                        .radius(12.0)
-                        .fill(theme.input())
-                        .border(1.0, theme.border())
-                        .hover_border(theme.accent())
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |s: &mut AppState| {
-                            s.client.ext.scale_guide.position = pos_num;
-                            sg_commit(s);
-                        })
-                        .child(
-                            text(title.as_str())
-                                .font(theme.ui_font(10.0, 600.0))
-                                .color(theme.text_secondary()),
-                        ),
-                );
-            }
-
-            return row()
-                .w_full()
-                .px(12.0)
-                .py(10.0)
-                .gap(10.0)
-                .center_y()
-                .flex_wrap()
-                .radius(10.0)
-                .fill(theme.card())
-                .border(1.0, theme.border())
-                .child(
-                    text(tr("scaleGuide.pickAPositionToSee"))
-                        .font(theme.ui_font(11.0, 500.0))
-                        .color(theme.text_muted()),
-                )
-                .child(picks);
-        }
-
         return el();
     };
 
@@ -1067,7 +1022,7 @@ pub fn build_run_tab_card(s: &AppState, theme: &Theme) -> El {
                     |s| {
                         if s.client.ext.scale_guide.play_busy() {
                             s.client.ext.scale_guide.play_requested_at = None;
-                            s.proto.send("scaleGuide", json!({ "action": "stop" }));
+                            s.proto.stop_scale_guide();
                         } else {
                             s.client.ext.scale_guide.play_requested_at = Some(std::time::Instant::now());
                             s.proto.scale_guide_play(&s.client.ext.scale_guide);
@@ -1301,7 +1256,7 @@ pub fn build_progression_tab_card(s: &AppState, theme: &Theme) -> El {
                     |s| {
                         if s.client.ext.scale_guide.play_busy() {
                             s.client.ext.scale_guide.play_requested_at = None;
-                            s.proto.send("scaleGuide", json!({ "action": "stop" }));
+                            s.proto.stop_scale_guide();
                         } else {
                             s.client.ext.scale_guide.play_requested_at = Some(std::time::Instant::now());
                             s.proto.scale_guide_play(&s.client.ext.scale_guide);

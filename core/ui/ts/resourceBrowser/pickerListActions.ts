@@ -25,8 +25,9 @@ import { buildFolderTransferPayload, sendLocalIndexEdit } from "./folderSuperpow
 import { lookUpFolderFileOnTone3000 } from "./folderTone3000.js";
 import { isDoubleClickExempt, isSecondClickOfDouble } from "./helpers.js";
 import { copyLibraryResourcePath } from "./libraryDetails.js";
+import { blendSourceNode, openBlendForResources, pressedPackBlend } from "./packBlend.js";
 import type { PickerFolderState } from "./pickerFolderState.js";
-import { resourceRowMenu, rowFromFolderFile, rowFromLibraryResource, type ResourceRowContext } from "./resourceRow.js";
+import { folderFavoriteKey, resourceRowMenu, rowFromFolderFile, rowFromLibraryResource, type ResourceRowContext } from "./resourceRow.js";
 import { copyPath, deleteRows, removeRowFromIndex, revealPath } from "./rowActions.js";
 import type { FolderListingFile, ResourceBrowserOptions, ResourceType } from "./types.js";
 import { tr } from "../i18n.js";
@@ -47,6 +48,7 @@ export interface PickerListActionsHost {
   previewFolderFile(path: string): void;
   cancelTone3000Preview(): void;
   confirmSelection(): void;
+  closeModal(): void;
   isResourceFavorite(id: string): boolean;
   setResourceFavorite(id: string, fav: boolean): void;
   openEditPopover(id: string, type: ResourceType): void;
@@ -116,13 +118,31 @@ async function handleLibraryClick(event: Event, target: HTMLElement, host: Picke
     return;
   }
 
+  const packBlend = pressedPackBlend(target);
+  if (packBlend) {
+    // Read before closing, which forgets what the picker was opened for.
+    const sourceNode = blendSourceNode(options.nodeId);
+    host.closeModal();
+    openBlendForResources(packBlend.title, packBlend.packKey, packBlend.modelIds, sourceNode);
+    return;
+  }
+
   const rowAction = target.closest<HTMLElement>("[data-row-action]");
   const rowId = rowAction?.closest<HTMLElement>(".resource-browser-item-row")?.dataset.resourceId ?? "";
   if (rowAction && rowAction.dataset.rowAction !== "listen") {
     if (!rowId) return;
     const action = rowAction.dataset.rowAction;
     if (action === "favourite") {
-      host.setResourceFavorite(rowId, !host.isResourceFavorite(rowId));
+      const res = findResourceById(uiState.resourceLibrary[options.resourceType] ?? [], rowId);
+      const contentHash = (res?.metadata?.contentHash ?? "").trim();
+      const idxKey = contentHash ? `idx:${contentHash}` : "";
+      const wasFav = host.isResourceFavorite(rowId) || Boolean(idxKey && host.isResourceFavorite(idxKey));
+      if (wasFav) {
+        if (host.isResourceFavorite(rowId)) host.setResourceFavorite(rowId, false);
+        if (idxKey && host.isResourceFavorite(idxKey)) host.setResourceFavorite(idxKey, false);
+      } else {
+        host.setResourceFavorite(rowId, true);
+      }
       host.draw(false);
     } else if (action === "details") {
       host.toggleExpandedLibraryItem(rowId);
@@ -238,17 +258,28 @@ async function handleFolderClick(event: Event, target: HTMLElement, host: Picker
 function toggleFolderFavourite(path: string, resourceType: ResourceType, host: PickerListActionsHost): void {
   const file = host.folders.findFileByPath(path);
   const match = file ? folderFileLibraryMatch(file) : { inLibrary: false, id: "" };
-  const fav = Boolean(match.id) && host.isResourceFavorite(match.id);
-  if (match.inLibrary && match.id) {
-    host.setResourceFavorite(match.id, !fav);
-    showNotification(fav ? tr("library.removedFromFavourites") : tr("library.addedToFavourites"), host.folders.folderFileDisplayName(path));
+  const idxKey = file ? folderFavoriteKey(file) : "";
+  const libFav = Boolean(match.inLibrary && match.id) && host.isResourceFavorite(match.id);
+  const idxFav = Boolean(idxKey) && host.isResourceFavorite(idxKey);
+  const fav = libFav || idxFav;
+  if (fav) {
+    if (libFav) host.setResourceFavorite(match.id, false);
+    if (idxFav) host.setResourceFavorite(idxKey, false);
+    showNotification(tr("library.removedFromFavourites"), host.folders.folderFileDisplayName(path));
+  } else if (match.inLibrary && match.id) {
+    host.setResourceFavorite(match.id, true);
+    showNotification(tr("library.addedToFavourites"), host.folders.folderFileDisplayName(path));
+  } else if (idxKey) {
+    host.setResourceFavorite(idxKey, true);
+    showNotification(tr("library.addedToFavourites"), host.folders.folderFileDisplayName(path));
   } else {
     host.folders.pendingFolderFavoritePaths.add(path.replace(/\\/g, "/").toLowerCase());
     postMessage(host.folders.buildFolderImportPayload(path, resourceType));
     showNotification(tr("library.addedToYourLibraryAnd"), host.folders.folderFileDisplayName(path));
     if (file) file.alreadyInLibrary = true;
   }
-  host.draw(false);
+  if (host.getFilter().favouritesOnly && host.getSourceGroup() !== "library") host.reload();
+  else host.draw(false);
 }
 
 export function handlePickerListDoubleClick(event: Event, host: PickerListActionsHost): void {

@@ -1,10 +1,18 @@
-#![allow(dead_code)]
-
 use rune::tok::{Family, TextStyle};
 use rune::{Color, El, Pixels, Shadow, SurfaceFit, el};
 use std::f32::consts::PI;
 
-include!(concat!(env!("OUT_DIR"), "/theme_generated.rs"));
+#[path = "theme_types.rs"]
+mod theme_types;
+pub use theme_types::*;
+
+#[allow(dead_code)]
+mod generated_theme_data {
+    use super::theme_types::*;
+    include!("theme_tokens.generated.rs");
+    include!("theme_controls.generated.rs");
+}
+pub use generated_theme_data::{CONTROL_SKINS, THEMES};
 
 /// Decodes 8-bit sRGB channel (0..255) into Rune's linear sRGB float space.
 #[inline]
@@ -53,14 +61,6 @@ pub fn color_to_argb(c: Color) -> u32 {
 #[inline]
 pub fn visible(argb_val: u32) -> bool {
     (argb_val >> 24) != 0
-}
-
-#[inline]
-pub fn with_alpha(c: Color, alpha: f32) -> Color {
-    Color {
-        a: (c.a * alpha).clamp(0.0, 1.0),
-        ..c
-    }
 }
 
 #[inline]
@@ -155,6 +155,24 @@ impl Theme {
         !self.info.dark
     }
 
+    /// Theme-aware corner radius. Stage uses crisp near-square corners (2–4 px)
+    /// matching `stage.css` `--radius-*`, while other themes keep their rounded radii.
+    pub fn corner(&self, r: f32) -> f32 {
+        if self.id() == "stage" {
+            if r <= 0.0 {
+                0.0
+            } else if r <= 4.0 {
+                2.0
+            } else if r <= 9.0 {
+                3.0
+            } else {
+                4.0
+            }
+        } else {
+            r
+        }
+    }
+
     pub fn t(&self) -> &'static ThemeTokens {
         self.info.tokens
     }
@@ -227,6 +245,9 @@ impl Theme {
     pub fn text_on_dark(&self) -> Color {
         argb(self.t().text_on_dark)
     }
+    pub fn text_on_dark_secondary(&self) -> Color {
+        argb(self.t().text_on_dark_secondary)
+    }
 
     pub fn border(&self) -> Color {
         argb(self.t().border_light)
@@ -268,9 +289,6 @@ impl Theme {
     }
     pub fn plot_spectrum_top(&self) -> Color {
         argb(self.t().eq_curve_spectrum_fill_top)
-    }
-    pub fn plot_spectrum_bottom(&self) -> Color {
-        argb(self.t().eq_curve_spectrum_fill_bottom)
     }
     pub fn plot_spectrum_line(&self) -> Color {
         argb(self.t().eq_curve_spectrum_line)
@@ -445,10 +463,16 @@ pub fn apply_control_box(mut node: El, b: &ControlBox, radius_override: Option<f
 }
 
 /// Builds background overlay layers for a `Backdrop` (CSS layers are stored topmost-first, so we paint bottom-to-top).
+/// Delegates to a non-generic core so call sites do not monomorphize 190 lines of layer code.
+#[inline]
 pub fn backdrop_layers<F>(bd: &Backdrop, radius: f32, get_image: F) -> Vec<El>
 where
     F: Fn(&str) -> Option<Pixels>,
 {
+    backdrop_layers_dyn(bd, radius, &get_image)
+}
+
+fn backdrop_layers_dyn(bd: &Backdrop, radius: f32, get_image: &dyn Fn(&str) -> Option<Pixels>) -> Vec<El> {
     let mut out = Vec::new();
 
     for layer in bd.layers.iter().rev() {
@@ -524,6 +548,8 @@ where
                     } else if !full_w || !full_h {
                         // Fixed-size positioned image (e.g. Studio 2003 13x13 corner screws)
                         layer_el = layer_el.pixels_fit(&px, SurfaceFit::Fit);
+                    } else if layer.size_mode == 1 && layer.place_y >= 0.99 {
+                        layer_el = cover_from_bottom(layer_el, &px, radius);
                     } else {
                         let fit = if layer.size_mode == 2 {
                             SurfaceFit::Fit
@@ -592,50 +618,57 @@ where
                 }
             }
             // Radial gradient (always full-box positioned via center fraction)
-            2 => {
-                if layer.stop_count >= 2 {
-                    let stops_slice = &layer.stops[..layer.stop_count];
-                    let max_px = stops_slice
-                        .iter()
-                        .filter(|s| s.px && s.at > 0.0)
-                        .map(|s| s.at)
-                        .fold(0.0_f32, f32::max);
-                    let mut stops: Vec<(f32, Color)> = Vec::with_capacity(layer.stop_count);
+            2 if layer.stop_count >= 2 => {
+                let stops_slice = &layer.stops[..layer.stop_count];
+                let max_px = stops_slice
+                    .iter()
+                    .filter(|s| s.px && s.at > 0.0)
+                    .map(|s| s.at)
+                    .fold(0.0_f32, f32::max);
+                let mut stops: Vec<(f32, Color)> = Vec::with_capacity(layer.stop_count);
 
-                    for s in stops_slice {
-                        let t = if max_px > 0.0 && s.px { s.at / max_px } else { s.at };
-                        stops.push((t.clamp(0.0, 1.0), argb(s.colour)));
-                    }
-
-                    let rx = if layer.width > 0.0 && layer.width_unit == 0 {
-                        layer.width.max(40.0)
-                    } else if max_px > 0.0 {
-                        max_px.max(24.0)
-                    } else {
-                        360.0
-                    };
-                    let ry = if layer.height > 0.0 && layer.height_unit == 0 {
-                        layer.height.max(40.0)
-                    } else if max_px > 0.0 {
-                        max_px.max(24.0)
-                    } else {
-                        rx
-                    };
-                    let mut rad_el = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-
-                    if radius > 0.0 {
-                        rad_el = rad_el.radius(radius);
-                    }
-
-                    rad_el = rad_el.radial_gradient([layer.place_x, layer.place_y], [rx, ry], &stops);
-                    out.push(rad_el);
+                for s in stops_slice {
+                    let t = if max_px > 0.0 && s.px { s.at / max_px } else { s.at };
+                    stops.push((t.clamp(0.0, 1.0), argb(s.colour)));
                 }
+
+                let rx = if layer.width > 0.0 && layer.width_unit == 0 {
+                    layer.width.max(40.0)
+                } else if max_px > 0.0 {
+                    max_px.max(24.0)
+                } else {
+                    360.0
+                };
+                let ry = if layer.height > 0.0 && layer.height_unit == 0 {
+                    layer.height.max(40.0)
+                } else if max_px > 0.0 {
+                    max_px.max(24.0)
+                } else {
+                    rx
+                };
+                let mut rad_el = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+
+                if radius > 0.0 {
+                    rad_el = rad_el.radius(radius);
+                }
+
+                rad_el = rad_el.radial_gradient([layer.place_x, layer.place_y], [rx, ry], &stops);
+                out.push(rad_el);
             }
             _ => {}
         }
     }
 
     out
+}
+
+/// CSS `center bottom / cover`: the picture is as wide as the box and stands on its bottom edge, so
+/// only its top is cropped. In a box taller than the picture it grows and is cropped at the sides.
+fn cover_from_bottom(layer: El, px: &Pixels, radius: f32) -> El {
+    let picture = el().w_full().grow(1.0).shrink_by(0.0).pixels_fit(px, SurfaceFit::Fill);
+    layer
+        .clip_rounded(radius)
+        .child(rune::col().w_full().h_full().justify_end().child(picture))
 }
 
 /// Synthesizes (and caches) a tiny repeating linear-gradient tile (`Pixels`) for CSS scanlines,
@@ -763,6 +796,87 @@ pub fn node_class_accent(node_class: &str) -> Color {
 pub fn branch_colour(branch: usize) -> Color {
     const COLOURS: [u32; 4] = [0xFFF0A06B, 0xFF8794FF, 0xFF48E078, 0xFFE048A8];
     argb(COLOURS[branch % 4])
+}
+
+/// Parses `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(...)`, or `rgba(...)` CSS color strings.
+pub fn parse_css_color(raw: &str) -> Option<Color> {
+    let s = raw.trim();
+
+    if s.is_empty() || s.eq_ignore_ascii_case("transparent") {
+        return None;
+    }
+
+    if let Some(hex) = s.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
+
+        if hex.len() == 3 {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            return Some(argb(0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)));
+        }
+
+        if hex.len() == 6 {
+            let rgb = u32::from_str_radix(hex, 16).ok()?;
+            return Some(argb(0xFF00_0000 | rgb));
+        }
+
+        if hex.len() == 8 {
+            let rgba = u32::from_str_radix(hex, 16).ok()?;
+            let a = rgba & 0xFF;
+            let rgb = rgba >> 8;
+            return Some(argb((a << 24) | rgb));
+        }
+    }
+
+    if let Some(inner) = s
+        .strip_prefix("rgba(")
+        .or_else(|| s.strip_prefix("rgb("))
+        .and_then(|x| x.strip_suffix(')'))
+    {
+        let parts: Vec<&str> = inner.split(',').map(|p| p.trim()).collect();
+
+        if parts.len() >= 3 {
+            let r = parts[0].parse::<f32>().ok()?.clamp(0.0, 255.0) as u32;
+            let g = parts[1].parse::<f32>().ok()?.clamp(0.0, 255.0) as u32;
+            let b = parts[2].parse::<f32>().ok()?.clamp(0.0, 255.0) as u32;
+            let a = if parts.len() >= 4 {
+                parts[3].parse::<f32>().ok()?.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            return Some(set_alpha(argb(0xFF00_0000 | (r << 16) | (g << 8) | b), a));
+        }
+    }
+
+    None
+}
+
+/// Converts HSL (`h` in 0..360, `s`/`l` in 0..1) into an opaque `Color`.
+pub fn hsl_to_color(hue_deg: f32, s: f32, l: f32) -> Color {
+    let hue = hue_deg.rem_euclid(360.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c * 0.5;
+    let (r1, g1, b1) = if hue < 60.0 {
+        (c, x, 0.0)
+    } else if hue < 120.0 {
+        (x, c, 0.0)
+    } else if hue < 180.0 {
+        (0.0, c, x)
+    } else if hue < 240.0 {
+        (0.0, x, c)
+    } else if hue < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let r = ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let g = ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let b = ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    argb(0xFF00_0000 | (r << 16) | (g << 8) | b)
 }
 
 #[cfg(test)]

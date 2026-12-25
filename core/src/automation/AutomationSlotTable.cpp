@@ -200,7 +200,8 @@ void AutomationSlotTable::InitializeRegistry(
     const std::function<int()>& getSetlistBankBase, const std::function<void(int)>& selectSetlistBank,
     const std::function<int()>& getSetlistBankNumber, const std::function<void(int)>& selectSceneByIndex,
     const std::function<int()>& getActiveSceneIndex, const std::function<void(int)>& stepPreset,
-    const std::function<void(bool)>& setTunerActive, const std::function<bool()>& getTunerActive)
+    const std::function<void(bool)>& setTunerActive, const std::function<bool()>& getTunerActive,
+    const std::function<void()>& keepAutoRecord)
 {
     mMixer = &mixer;
     mGetSetlistCursor = getSetlistCursor;
@@ -216,6 +217,7 @@ void AutomationSlotTable::InitializeRegistry(
     mStepPreset = stepPreset;
     mSetTunerActive = setTunerActive;
     mGetTunerActive = getTunerActive;
+    mKeepAutoRecord = keepAutoRecord;
 
     // global.inputTrim
     {
@@ -284,6 +286,25 @@ void AutomationSlotTable::InitializeRegistry(
             };
             mRegistry.Register(e);
         }
+    }
+
+    // riffs.keepAutoRecord — the last performance into the Riff Library, for a footswitch. Parked for
+    // the message thread, which writes the file. Not in kDefaultSlots either.
+    {
+        ParamRegistryEntry e;
+        e.address = "riffs.keepAutoRecord";
+        e.label = "Keep Auto Record";
+        e.minValue = 0.0;
+        e.maxValue = 1.0;
+        e.isTrigger = true;
+        e.get = []() { return 0.0; };
+        e.apply = [this](double, bool) {
+            if (mKeepAutoRecord)
+            {
+                mKeepAutoRecord();
+            }
+        };
+        mRegistry.Register(e);
     }
 
     // looper.level — every layer's level together
@@ -1273,13 +1294,13 @@ const EffectRegistry& AutomationSlotTable::TypeRegistry() const
 void AutomationSlotTable::SetEffectRegistry(const EffectRegistry* registry)
 {
     mEffectRegistry = registry;
+    // Read first: a type another instance registers meanwhile then leaves the bindings stale.
+    mNodeBindingsGeneration = TypeRegistry().GetGeneration();
 
     for (auto& slot : mSlots)
     {
         slot.nodeBinding = BindNodeAddress(slot.address, slot.nodeSelector);
     }
-
-    mNodeBindingsGeneration = TypeRegistry().GetGeneration();
 }
 
 std::shared_ptr<const NodeAddressBinding> AutomationSlotTable::BindNodeAddress(const std::string& address,
@@ -1305,7 +1326,7 @@ std::shared_ptr<const NodeAddressBinding> AutomationSlotTable::BindNodeAddress(c
         return binding;
     }
 
-    if (const auto* def = mEffectRegistry ? mEffectRegistry->FindParameter(binding->effectType, paramId) : nullptr)
+    if (const auto def = mEffectRegistry ? mEffectRegistry->FindParameter(binding->effectType, paramId) : nullptr)
     {
         binding->hasRange = true;
         binding->minValue = def->minValue;

@@ -8,7 +8,8 @@ import { classNames, htmlAttrs, htmlTag, htmlText } from "../../htmlBuild.js";
 import { renderIcon } from "../../iconAssets.js";
 import { groupCountLabel, renderGroupHeader, sharedCreator } from "../../resourceBrowser/groupHeader.js";
 import { hasLibraryPackDetails, renderLibraryPackDetailsPanel } from "../../resourceBrowser/libraryDetails.js";
-import { groupLibraryByPack, nameWithinPack } from "../../resourceBrowser/libraryPacks.js";
+import { canBlendModels } from "../../resourceBrowser/packBlend.js";
+import { groupLibraryByPack, nameWithinPack, renderPackSectionTabs, type PackSection } from "../../resourceBrowser/libraryPacks.js";
 import { compareNames } from "../../resourceBrowser/nameOrder.js";
 import { libraryThumbnailAttr, libraryThumbnailSlot } from "../../resourceBrowser/libraryThumbnails.js";
 import { renderResourceRow, type ResourceRow } from "../../resourceBrowser/resourceRow.js";
@@ -18,9 +19,7 @@ import {
 import { tone3000ToneFromResource } from "../../tone3000Shared.js";
 import type { FolderListingDir } from "../../resourceBrowser/types.js";
 import type { LibraryResource } from "../../types.js";
-import { tr, trHtml } from "../../i18n.js";
-
-export type PackSection = "models" | "details";
+import { tr } from "../../i18n.js";
 
 export interface PackEntry {
   key: string;
@@ -35,8 +34,11 @@ export interface PackTabsEntry {
   key: string;
   kind: "pack-tabs";
   packKey: string;
+  title: string;
   section: PackSection;
   modelsLabel: string;
+  /** What Create blend makes a blend of. */
+  modelIds: string[];
 }
 
 export interface PackDetailsEntry {
@@ -62,6 +64,15 @@ export function rowEntries(rows: ResourceRow[]): ListEntry[] {
 function packResourceKind(rows: ResourceRow[]): "nam" | "ir" | "mixed" {
   const first = rows[0]?.resourceType ?? "nam";
   return rows.some((row) => row.resourceType !== first) ? "mixed" : first;
+}
+
+function packModelIds(rows: ResourceRow[]): string[] {
+  return rows.filter((row) => row.resourceType === "nam").map((row) => row.libraryId);
+}
+
+/** The members a pack's "Delete unused" would take. */
+export function unusedPackRows(rows: ResourceRow[]): ResourceRow[] {
+  return rows.filter((row) => !row.inUse && !row.builtIn);
 }
 
 function packToneInfo(rows: ResourceRow[]): { title?: string; representativeId?: string } {
@@ -113,12 +124,14 @@ export function packEntries(
     if (open) {
       const items = members.map((row) => row.resource).filter((item): item is LibraryResource => Boolean(item));
       const tone = packToneInfo(members);
-      const showTabs = hasLibraryPackDetails(items, tone.title);
+      const modelIds = packModelIds(members);
+      // The tabs also hold Create blend.
+      const showTabs = hasLibraryPackDetails(items, tone.title) || canBlendModels(modelIds);
       const section: PackSection = showTabs ? (sectionOf?.(pack.key) ?? "models") : "models";
       if (showTabs) {
         const kind = packResourceKind(members);
         const modelsLabel = kind === "ir" ? tr("common.irs") : kind === "mixed" ? tr("library.modelsIrs") : tr("common.models");
-        entries.push({ key: `pack-tabs:${pack.key}`, kind: "pack-tabs", packKey: pack.key, section, modelsLabel });
+        entries.push({ key: `pack-tabs:${pack.key}`, kind: "pack-tabs", packKey: pack.key, title: pack.title, section, modelsLabel, modelIds });
       }
       if (section === "details") {
         entries.push({ key: `pack-details:${pack.key}`, kind: "pack-details", packKey: pack.key, rows: members });
@@ -173,8 +186,11 @@ function renderPack(entry: PackEntry, highlighted: boolean): string {
     thumbAttr: first?.resource ? libraryThumbnailAttr(resourceType, first.resource) : "",
     thumbSlot: libraryThumbnailSlot(resourceType, first?.resource),
   });
+  // Kept in its place with nothing to offer, so that the arrows of all packs line up.
+  const empty = !unusedPackRows(entry.rows).length;
   const menu = htmlTag("button", {
-    class: "resource-browser-action-icon-btn resource-row-menu-btn",
+    class: classNames("resource-browser-action-icon-btn", "resource-row-menu-btn", empty && "is-empty"),
+    disabled: empty,
     type: "button",
     "data-pack-menu": entry.packKey,
     title: tr("library.moreActions"),
@@ -190,17 +206,9 @@ function renderPack(entry: PackEntry, highlighted: boolean): string {
 }
 
 function renderPackTabs(entry: PackTabsEntry): string {
-  const tab = (section: PackSection, label: string): string => htmlTag("button", {
-    class: classNames("resource-browser-tone-section-tab", "resource-browser-pack-section-tab", entry.section === section && "is-active"),
-    type: "button",
-    role: "tab",
-    "aria-selected": String(entry.section === section),
-    "data-pack-key": entry.packKey,
-    "data-pack-section": section,
-  }, htmlText(label));
+  const blend = { packKey: entry.packKey, title: entry.title, modelIds: entry.modelIds };
   return `<div${htmlAttrs({ class: "models-pack-tabs-entry", "data-entry-key": entry.key })}>`
-    + `<div class="resource-browser-tone-section-tabs" role="tablist" aria-label="${trHtml("library.packSections")}">`
-    + `${tab("models", entry.modelsLabel)}${tab("details", tr("common.details"))}</div></div>`;
+    + `${renderPackSectionTabs(entry.packKey, entry.section, entry.modelsLabel, blend)}</div>`;
 }
 
 function renderPackDetails(entry: PackDetailsEntry): string {

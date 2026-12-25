@@ -4,7 +4,6 @@
  * rows it acts on; the page only ever hands it rows that are listed.
  */
 
-import { BLEND_EDITOR_OPEN_EVENT, findBlendForToneGroup, type BlendEditorOpenDetail } from "../../blendUtils.js";
 import { postMessage } from "../../bridge.js";
 import { showNotification } from "../../notifications.js";
 import { showBulkCategoryModal, showSelectionTagsModal } from "../../resourceBrowser/bulkTagModal.js";
@@ -12,16 +11,15 @@ import { buildFolderTransferPayload, sendLocalIndexEdit } from "../../resourceBr
 import { folderFileTone3000Metadata } from "../../resourceBrowser/folderTone3000.js";
 import { getAllLibraryTagSuggestions } from "../../resourceBrowser/libraryTagActions.js";
 import { describeRows } from "../../resourceBrowser/rowActions.js";
-import { isRowAvailable, isRowInLibrary, rowLibraryId, type ResourceRow } from "../../resourceBrowser/resourceRow.js";
+import { folderFavoriteKey, isRowAvailable, isRowInLibrary, rowLibraryId, type ResourceRow } from "../../resourceBrowser/resourceRow.js";
 
 import { countTags } from "../../resourceBrowser/tagBar.js";
 import { suggestTagsForMany } from "../../resourceBrowser/tagSuggestions.js";
 import type { ResourceItemDragPayload } from "../../signalPath/resourceItemDragEvents.js";
-import { uiState } from "../../state.js";
-import type { BlendDefinition } from "../../types.js";
 import { favouriteIds, setFavourites } from "./data.js";
 import { tr } from "../../i18n.js";
 
+export { openBlendForResources } from "../../resourceBrowser/packBlend.js";
 export { copyPath, deleteRows, describeRows, removeRowFromIndex, revealPath } from "../../resourceBrowser/rowActions.js";
 
 /** The category a file is added to the library under: its own, else "cab" for an IR, else none. */
@@ -40,7 +38,7 @@ export function rowPayload(row: ResourceRow): ResourceItemDragPayload | null {
 
 // ── Add to library ─────────────────────────────────────────────────────────────
 
-/** Files being added whose library entry is to be starred once the engine has made it. */
+/** Files being added whose library entry is to be a favourite once the engine has made it. */
 const pendingFavourites = new Set<string>();
 const pathKey = (path: string): string => path.replace(/\\/g, "/").toLowerCase();
 let importListenerBound = false;
@@ -96,11 +94,24 @@ export function addRowsToLibrary(rows: ResourceRow[], options: { favourite?: boo
 
 // ── Favourites ─────────────────────────────────────────────────────────────────
 
-/** The star: a file that is not in the library is added to it, and says so. */
+/** The heart: favourites a library entry or an indexed folder file directly; only an unindexed file is added first. */
 export function toggleRowFavourite(row: ResourceRow): void {
+  const favs = favouriteIds();
   const id = rowLibraryId(row);
+  const resContentHash = (row.resource?.metadata?.contentHash ?? "").trim();
+  const idxKey = folderFavoriteKey(row) || (resContentHash ? `idx:${resContentHash}` : "");
+  const libFav = Boolean(id) && favs.has(id);
+  const idxFav = Boolean(idxKey) && favs.has(idxKey);
+  if (libFav || idxFav) {
+    setFavourites([libFav ? id : "", idxFav ? idxKey : ""].filter(Boolean), false);
+    return;
+  }
   if (id) {
-    setFavourites([id], !favouriteIds().has(id));
+    setFavourites([id], true);
+    return;
+  }
+  if (idxKey) {
+    setFavourites([idxKey], true);
     return;
   }
   if (row.origin === "file" && !isRowInLibrary(row) && addRowsToLibrary([row], { favourite: true, quiet: true })) {
@@ -108,11 +119,17 @@ export function toggleRowFavourite(row: ResourceRow): void {
   }
 }
 
-/** The bulk bar's star: favourites every row, adding to the library the files that are not in it. */
+/** The bulk bar's heart: favourites library entries and indexed folder files directly; only unindexed files are added. */
 export function favouriteRows(rows: ResourceRow[]): void {
-  const ids = rows.map(rowLibraryId).filter(Boolean);
+  const ids: string[] = [];
+  const unindexed: ResourceRow[] = [];
+  for (const row of rows) {
+    const key = rowLibraryId(row) || folderFavoriteKey(row);
+    if (key) ids.push(key);
+    else unindexed.push(row);
+  }
   if (ids.length) setFavourites(ids, true);
-  const added = addRowsToLibrary(rows, { favourite: true, quiet: true });
+  const added = unindexed.length ? addRowsToLibrary(unindexed, { favourite: true, quiet: true }) : 0;
   showNotification(
     added ? tr("library.addedToYourLibraryAnd") : tr("library.addedToFavourites"),
     rows.length === 1 ? rows[0].name : describeRows(rows),
@@ -214,22 +231,6 @@ export async function setRowsCategory(rows: ResourceRow[], categories: string[])
   });
   showNotification(tr("library.categorySet"), tr("library.movedTo", { entries: describeRows(entries), category }));
   return true;
-}
-
-export function openBlendForResources(title: string, packKey: string, modelIds: string[]): void {
-  if (modelIds.length < 2) return;
-  const existing = packKey ? findBlendForToneGroup(uiState.blendLibrary ?? [], packKey, modelIds) : undefined;
-  const blend: BlendDefinition = existing ?? {
-    id: typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    name: title,
-    category: "amp",
-    models: modelIds,
-    modelMappings: [],
-    blendMode: "interpolate",
-  };
-  document.dispatchEvent(new CustomEvent<BlendEditorOpenDetail>(BLEND_EDITOR_OPEN_EVENT, { detail: { blend } }));
 }
 
 /** The models among `rows` that a blend can be made of: those in the library. */

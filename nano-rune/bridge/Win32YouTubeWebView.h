@@ -2,6 +2,8 @@
 
 #if defined(_WIN32)
 
+#include "Win32WebView2Base.h"
+
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -9,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -26,19 +29,10 @@ class Win32YouTubeWebView
 
     Win32YouTubeWebView(HWND parent, const std::filesystem::path& dataFolder, OpenUrlFn onOpenUrl,
                         bool initCom = false)
-        : mParent(parent), mOnOpenUrl(std::move(onOpenUrl))
+        : mParent(parent), mOnOpenUrl(std::move(onOpenUrl)), mCom(initCom)
     {
         using Microsoft::WRL::Callback;
-        if (mParent != nullptr)
-        {
-            SetWindowLongPtrW(mParent, GWL_STYLE, GetWindowLongPtrW(mParent, GWL_STYLE) | WS_CLIPCHILDREN);
-        }
-
-        if (initCom)
-        {
-            const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            mUninit = (co == S_OK || co == S_FALSE);
-        }
+        win32_wv2::EnsureClipChildren(mParent);
 
         auto opts = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
         opts->put_AdditionalBrowserArguments(L"--autoplay-policy=no-user-gesture-required");
@@ -51,7 +45,8 @@ class Win32YouTubeWebView
             nullptr, dataFolder.wstring().c_str(), opts.Get(),
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                 [this, alive](HRESULT res, ICoreWebView2Environment* env) -> HRESULT {
-                    if (!alive->load(std::memory_order_acquire) || FAILED(res) || env == nullptr || mParent == nullptr)
+                    if (!alive->load(std::memory_order_acquire) || FAILED(res) || env == nullptr ||
+                        mParent == nullptr || !IsWindow(mParent))
                     {
                         return S_OK;
                     }
@@ -59,7 +54,7 @@ class Win32YouTubeWebView
                         mParent,
                         Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                             [this, alive](HRESULT made, ICoreWebView2Controller* ctrl) -> HRESULT {
-                                if (!alive->load(std::memory_order_acquire))
+                                if (!alive->load(std::memory_order_acquire) || mParent == nullptr || !IsWindow(mParent))
                                 {
                                     if (ctrl != nullptr)
                                     {
@@ -82,26 +77,33 @@ class Win32YouTubeWebView
                                         settings->put_AreDevToolsEnabled(FALSE);
                                         settings->put_IsStatusBarEnabled(FALSE);
                                     }
-                                    EventRegistrationToken tok{};
                                     auto openFn = mOnOpenUrl;
-                                    mWebView->add_NewWindowRequested(
-                                        Callback<ICoreWebView2NewWindowRequestedEventHandler>(
-                                            [openFn](ICoreWebView2*,
-                                                     ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
-                                                LPWSTR uri = nullptr;
-                                                if (SUCCEEDED(args->get_Uri(&uri)) && uri != nullptr)
-                                                {
-                                                    if (openFn)
+                                    if (SUCCEEDED(mWebView->add_NewWindowRequested(
+                                            Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+                                                [alive, openFn](ICoreWebView2*,
+                                                                ICoreWebView2NewWindowRequestedEventArgs* args)
+                                                    -> HRESULT {
+                                                    if (!alive->load(std::memory_order_acquire))
                                                     {
-                                                        openFn(WideToUtf8(uri));
+                                                        return S_OK;
                                                     }
-                                                    CoTaskMemFree(uri);
-                                                }
-                                                args->put_Handled(TRUE);
-                                                return S_OK;
-                                            })
-                                            .Get(),
-                                        &tok);
+                                                    LPWSTR uri = nullptr;
+                                                    if (SUCCEEDED(args->get_Uri(&uri)) && uri != nullptr)
+                                                    {
+                                                        if (openFn)
+                                                        {
+                                                            openFn(win32_wv2::WideToUtf8(uri));
+                                                        }
+                                                        CoTaskMemFree(uri);
+                                                    }
+                                                    args->put_Handled(TRUE);
+                                                    return S_OK;
+                                                })
+                                                .Get(),
+                                            &mNewWindowToken)))
+                                    {
+                                        mHasNewWindowToken = true;
+                                    }
                                 }
                                 ApplyState();
                                 return S_OK;
@@ -116,16 +118,17 @@ class Win32YouTubeWebView
     ~Win32YouTubeWebView()
     {
         mAlive->store(false, std::memory_order_release);
+        if (mWebView != nullptr && mHasNewWindowToken)
+        {
+            mWebView->remove_NewWindowRequested(mNewWindowToken);
+            mHasNewWindowToken = false;
+        }
         if (mController != nullptr)
         {
             mController->Close();
             mController.Reset();
         }
         mWebView.Reset();
-        if (mUninit)
-        {
-            CoUninitialize();
-        }
     }
 
     void Update(const std::string& url, float x, float y, float w, float h, bool visible)
@@ -140,51 +143,13 @@ class Win32YouTubeWebView
     }
 
   private:
-    static std::wstring Utf8ToWide(const std::string& s)
-    {
-        if (s.empty())
-        {
-            return {};
-        }
-        const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-        if (n <= 0)
-        {
-            return {};
-        }
-        std::wstring out(static_cast<size_t>(n), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-        return out;
-    }
-
-    static std::string WideToUtf8(const std::wstring& w)
-    {
-        if (w.empty())
-        {
-            return {};
-        }
-        const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-        if (n <= 0)
-        {
-            return {};
-        }
-        std::string out(static_cast<size_t>(n), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
-        return out;
-    }
-
     void ApplyState()
     {
-        if (mController == nullptr || mWebView == nullptr || mParent == nullptr)
+        if (mController == nullptr || mWebView == nullptr || mParent == nullptr || !IsWindow(mParent))
         {
             return;
         }
-        const float dpi = static_cast<float>(GetDpiForWindow(mParent)) / 96.0f;
-        const float scale = dpi > 0.5f ? dpi : 1.0f;
-        RECT bounds{};
-        bounds.left = static_cast<LONG>(mX * scale);
-        bounds.top = static_cast<LONG>(mY * scale);
-        bounds.right = static_cast<LONG>((mX + std::max(1.0f, mW)) * scale);
-        bounds.bottom = static_cast<LONG>((mY + std::max(1.0f, mH)) * scale);
+        const RECT bounds = win32_wv2::LogicalToPhysicalBounds(mParent, mX, mY, mW, mH);
         mController->put_Bounds(bounds);
         mController->put_IsVisible(mVisible ? TRUE : FALSE);
 
@@ -192,16 +157,18 @@ class Win32YouTubeWebView
         if (target != mNavigatedUrl)
         {
             mNavigatedUrl = target;
-            mWebView->Navigate(Utf8ToWide(target).c_str());
+            mWebView->Navigate(win32_wv2::Utf8ToWide(target).c_str());
         }
     }
 
     HWND mParent = nullptr;
     OpenUrlFn mOnOpenUrl;
-    bool mUninit = false;
+    win32_wv2::ScopedComApt mCom;
     std::shared_ptr<std::atomic<bool>> mAlive = std::make_shared<std::atomic<bool>>(true);
     Microsoft::WRL::ComPtr<ICoreWebView2Controller> mController;
     Microsoft::WRL::ComPtr<ICoreWebView2> mWebView;
+    EventRegistrationToken mNewWindowToken{};
+    bool mHasNewWindowToken = false;
     std::string mUrl;
     std::string mNavigatedUrl;
     float mX = 0.0f;

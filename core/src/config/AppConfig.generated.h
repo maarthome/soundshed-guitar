@@ -147,9 +147,6 @@ inline constexpr int kMidiSetlistOutChannelMin = 1;
 inline constexpr int kMidiSetlistOutChannelMax = 16;
 inline constexpr const char* kMidiSetlistOutEnabled = "midi.setlistOut.enabled";
 inline constexpr bool kMidiSetlistOutEnabledDefault = false;
-/// Nano Q only.
-inline constexpr const char* kNativeUiDemoRepeat = "nativeUi.demoRepeat";
-inline constexpr bool kNativeUiDemoRepeatDefault = false;
 inline constexpr const char* kPerformancePadsAssignments = "performancePads.assignments";
 inline constexpr const char* kPerformancePadsMode = "performancePads.mode";
 inline constexpr const char* kPerformancePadsModeDefault = "setlist";
@@ -175,6 +172,11 @@ inline constexpr const char* kResourcesLibraryGroupPacks = "resources.library.gr
 inline constexpr bool kResourcesLibraryGroupPacksDefault = true;
 inline constexpr const char* kResourcesModelsIrsSource = "resources.modelsIrs.source";
 inline constexpr const char* kResourcesSavedFilters = "resources.savedFilters";
+/// Unset is on for desktop and off for phones and tablets; the engine says which in autoRecordState.
+inline constexpr const char* kRiffLibraryAutoRecordEnabled = "riffLibrary.autoRecord.enabled";
+/// One of ui-shared.json's autoRecordSecondsOptions.
+inline constexpr const char* kRiffLibraryAutoRecordSeconds = "riffLibrary.autoRecord.seconds";
+inline constexpr int kRiffLibraryAutoRecordSecondsDefault = 120;
 inline constexpr const char* kRiffLibraryPath = "riffLibrary.path";
 inline constexpr const char* kRiffLibraryUsePresetOnPlayback = "riffLibrary.usePresetOnPlayback";
 inline constexpr bool kRiffLibraryUsePresetOnPlaybackDefault = false;
@@ -201,11 +203,9 @@ inline constexpr const char* kTonesLocalSetlistPanel = "tones.local.setlistPanel
 inline constexpr bool kTonesLocalSetlistPanelDefault = true;
 /// The single switch that came before the feature switches.
 inline constexpr const char* kUiAdvancedOptionsEnabled = "ui.advancedOptionsEnabled";
-/// Rune only, as are controlsCollapsed and signalPathHeight; the web UI keeps its own in browser storage.
-inline constexpr const char* kUiChainCollapsed = "ui.chainCollapsed";
-inline constexpr bool kUiChainCollapsedDefault = false;
-inline constexpr const char* kUiControlsCollapsed = "ui.controlsCollapsed";
-inline constexpr bool kUiControlsCollapsedDefault = false;
+/// Debug: the desktop app shows the WebView, Nano Q and Rune UIs in tabs, all open at once (UiCompareEditor).
+inline constexpr const char* kUiCompareEditors = "ui.compareEditors";
+inline constexpr bool kUiCompareEditorsDefault = false;
 inline constexpr const char* kUiDensity = "ui.density";
 inline constexpr const char* kUiDensityDefault = "auto";
 inline constexpr const char* kUiDspStatusItems = "ui.dspStatus.items";
@@ -220,13 +220,10 @@ inline constexpr const char* kUiNativeEditor = "ui.nativeEditor";
 inline constexpr const char* kUiNativeEditorBetaNoticeShown = "ui.nativeEditorBetaNoticeShown";
 inline constexpr bool kUiNativeEditorBetaNoticeShownDefault = false;
 inline constexpr const char* kUiOutputStatusItems = "ui.outputStatus.items";
-inline constexpr const char* kUiRuneNativeEditor = "ui.runeNativeEditor";
-inline constexpr bool kUiRuneNativeEditorDefault = false;
-inline constexpr const char* kUiSignalPathHeight = "ui.signalPathHeight";
 /// Nano Q only.
 inline constexpr const char* kUiTouchControls = "ui.touchControls";
 inline constexpr const char* kUiTouchControlsDefault = "auto";
-/// Whether a change of view may be animated. Only Rune's page changes follow it so far; a new one, in any UI, should too.
+/// Whether view, panel, and overlay changes may be animated. Only Rune follows it so far; a new transition in any UI should too.
 inline constexpr const char* kUiTransitionAnimations = "ui.transitionAnimations";
 inline constexpr bool kUiTransitionAnimationsDefault = false;
 inline constexpr const char* kUiVisualizerBackgroundFade = "ui.visualizerBackground.fade";
@@ -236,7 +233,7 @@ inline constexpr int kUiVisualizerBackgroundFadeMax = 90;
 inline constexpr const char* kUiVisualizerBackgroundImage = "ui.visualizerBackground.image";
 
 /// Keys old builds wrote and nothing reads; the engine erases them.
-inline constexpr std::array<const char*, 14> kRetired{{
+inline constexpr std::array<const char*, 19> kRetired{{
     "appSettings",
     "audioSettings",
     "lastPresetJson",
@@ -251,6 +248,11 @@ inline constexpr std::array<const char*, 14> kRetired{{
     "autoLevelInput",
     "autoLevelOutput",
     "app.lastUpdateCheck",
+    "nativeUi.demoRepeat",
+    "ui.chainCollapsed",
+    "ui.controlsCollapsed",
+    "ui.runeNativeEditor",
+    "ui.signalPathHeight",
 }};
 } // namespace guitarfx::settings
 
@@ -313,7 +315,7 @@ inline constexpr std::array<Definition, 21> kAll{{
     {Id::EffectLayouts, "features.effectLayouts.enabled", "Effect Layout Editor", "Shows custom effect layout editing controls and the layout manager.", false, true},
     {Id::ResourceCleanup, "features.resourceCleanup.enabled", "Resource Cleanup Tools", "Enables bulk cleanup of unused imported NAM and IR resources.", false, true},
     {Id::FactoryPresetArchives, "features.factoryPresetArchives.enabled", "Factory Preset Archive Tools", "Enables factory preset archive authoring controls used during development.", false, true},
-    {Id::DebugStateCapture, "features.debugStateCapture.enabled", "Capture Debug State", "Shows a footer action that writes the current UI and backend debug snapshot for agent inspection.", false, true},
+    {Id::DebugStateCapture, "features.debugStateCapture.enabled", "Capture Debug State", "Shows a footer action that writes the current UI and backend debug snapshot for agent inspection, and the switch that opens every UI in tabs in Settings > User Interface.", false, true},
     {Id::EffectsPerformancePads, "features.effectsPerformancePads.enabled", "Effects Performance Pads", "Enables experimental Performance Pad assignments for toggling individual effects. These controls may change or be removed over time.", false, true},
 }};
 

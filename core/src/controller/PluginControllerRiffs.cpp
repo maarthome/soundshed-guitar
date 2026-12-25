@@ -60,6 +60,10 @@ int BarsInTake(std::size_t samples, double sampleRate, const RiffCaptureConfig& 
     return std::max(1, static_cast<int>(std::round(static_cast<double>(samples) / std::max(1.0, samplesPerBar))));
 }
 
+/// Kept each side of the marks when a take is saved cropped to them (RiffTake::cropToMarks), so they
+/// can still be moved out a little.
+constexpr double kCropHandleSeconds = 2.0;
+
 /// riffCaptureStopped for a finished take: its length in samples and bars, and its waveform.
 nlohmann::json BuildRiffStoppedMessage(const RiffTake& take)
 {
@@ -145,7 +149,8 @@ void PluginController::HandleStartRiffCaptureRequest(const nlohmann::json& paylo
     }
 
     RiffCaptureConfig config;
-    config.tempoBpm = ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm);
+    config.tempoBpm =
+        std::round(ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm));
     config.timeSigNum = std::max(1, payload.value("timeSigNum", 4));
     config.timeSigDen = std::max(1, payload.value("timeSigDen", 4));
     config.bars = std::max(1, payload.value("bars", 1));
@@ -219,7 +224,8 @@ void PluginController::HandleArmRiffCaptureRequest(const nlohmann::json& payload
     }
 
     RiffCaptureConfig config;
-    config.tempoBpm = ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm);
+    config.tempoBpm =
+        std::round(ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm));
     config.timeSigNum = std::max(1, payload.value("timeSigNum", 4));
     config.timeSigDen = std::max(1, payload.value("timeSigDen", 4));
     // ARM mode: no fixed bar count; allocate 16 bars max
@@ -345,7 +351,7 @@ void PluginController::HandleImportRiffWavRequest(const nlohmann::json& payload)
     imported.complete = true;
     imported.takeId = BuildRiffTakeId();
     imported.config.tempoBpm =
-        ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm);
+        std::round(ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm));
     imported.config.timeSigNum = std::max(1, payload.value("timeSigNum", 4));
     imported.config.timeSigDen = std::max(1, payload.value("timeSigDen", 4));
     imported.config.countInBars = 0;
@@ -450,6 +456,8 @@ void PluginController::HandleTrimCapturedRiffRequest(const nlohmann::json& paylo
     captureSnapshot->right.assign(sourceCapture->right.begin() + startSample, sourceCapture->right.begin() + endSample);
     captureSnapshot->sampleRate = sourceCapture->sampleRate;
     captureSnapshot->bitsPerSample = sourceCapture->bitsPerSample;
+    captureSnapshot->cropToMarks = sourceCapture->cropToMarks;
+    captureSnapshot->autoRecordEnd = sourceCapture->autoRecordEnd;
     captureSnapshot->startedAt = sourceCapture->startedAt;
     captureSnapshot->endedAt = std::chrono::steady_clock::now();
     const auto waveformPeaks = BuildWaveformPeaks(captureSnapshot->left, captureSnapshot->right, 256);
@@ -605,7 +613,6 @@ void PluginController::HandleLoadRiffTakeForEditRequest(const nlohmann::json& pa
 void PluginController::HandleSaveRiffTakeRequest(const nlohmann::json& payload)
 {
     std::shared_ptr<const RiffTake> capture;
-    nlohmann::json updatedLibrary = nlohmann::json::object();
     {
         std::lock_guard<std::mutex> lock(mDSPMutex);
 
@@ -621,6 +628,22 @@ void PluginController::HandleSaveRiffTakeRequest(const nlohmann::json& payload)
         return;
     }
 
+    if (!SaveRiffTake(capture, payload))
+    {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mDSPMutex);
+
+    if (mRiffCapture == capture)
+    {
+        mRiffCapture.reset();
+    }
+}
+
+bool PluginController::SaveRiffTake(const std::shared_ptr<const RiffTake>& capture, const nlohmann::json& payload)
+{
+    nlohmann::json updatedLibrary = nlohmann::json::object();
     RiffCaptureConfig config = capture->config;
 
     if (payload.contains("tempoBpm"))
@@ -686,10 +709,31 @@ void PluginController::HandleSaveRiffTakeRequest(const nlohmann::json& payload)
         }
     }
 
-    const RiffTrimRange trimRange =
+    RiffTrimRange trimRange =
         (payload.contains("trimStartRatio") || payload.contains("trimEndRatio"))
             ? NormalizeRiffTrimRange(payload.value("trimStartRatio", 0.0), payload.value("trimEndRatio", 1.0))
             : RiffTrimRange{};
+
+    std::vector<float> croppedLeft;
+    std::vector<float> croppedRight;
+
+    if (capture->cropToMarks && IsRiffTrimmed(trimRange))
+    {
+        const auto total = static_cast<double>(capture->left.size());
+        const double handles = kCropHandleSeconds * capture->sampleRate;
+        const double markStart = trimRange.startRatio * total;
+        const double markEnd = trimRange.endRatio * total;
+        const double first = std::floor(std::max(0.0, markStart - handles));
+        const double last = std::ceil(std::min(total, markEnd + handles));
+        const auto from = static_cast<std::ptrdiff_t>(first);
+        const auto to = static_cast<std::ptrdiff_t>(last);
+        croppedLeft.assign(capture->left.begin() + from, capture->left.begin() + to);
+        croppedRight.assign(capture->right.begin() + from, capture->right.begin() + to);
+        trimRange = NormalizeRiffTrimRange((markStart - first) / (last - first), (markEnd - first) / (last - first));
+    }
+
+    const auto& left = croppedLeft.empty() ? capture->left : croppedLeft;
+    const auto& right = croppedRight.empty() ? capture->right : croppedRight;
 
     const std::string riffId =
         payload.value("riffId", std::string{}).empty() ? BuildRiffId() : payload.value("riffId", std::string{});
@@ -700,15 +744,14 @@ void PluginController::HandleSaveRiffTakeRequest(const nlohmann::json& payload)
     const auto fileName = safeTitle + "_" + capture->takeId + ".wav";
     const auto wavPath = takesDir / fileName;
 
-    if (!util::WriteStereo16BitWav(wavPath, capture->left, capture->right,
-                                   static_cast<int>(std::llround(capture->sampleRate))))
+    if (!util::WriteStereo16BitWav(wavPath, left, right, static_cast<int>(std::llround(capture->sampleRate))))
     {
         ReportErrorToUI(Tr("jam.riffLibrary"), Tr("engine.failedToWriteWavFile"));
-        return;
+        return false;
     }
 
     const double fullDurationSec =
-        capture->sampleRate > 0.0 ? static_cast<double>(capture->left.size()) / capture->sampleRate : 0.0;
+        capture->sampleRate > 0.0 ? static_cast<double>(left.size()) / capture->sampleRate : 0.0;
     const double effectiveDurationSec = fullDurationSec * (trimRange.endRatio - trimRange.startRatio);
 
     nlohmann::json takeJson;
@@ -837,23 +880,22 @@ void PluginController::HandleSaveRiffTakeRequest(const nlohmann::json& payload)
         mRiffLibraryIndex = updatedLibrary;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(mDSPMutex);
-
-        if (mRiffCapture == capture)
-        {
-            mRiffCapture.reset();
-        }
-    }
-
     nlohmann::json msg;
     msg["type"] = "riffSaved";
     msg["riffId"] = riffId;
     msg["takeId"] = capture->takeId;
     msg["path"] = util::PathToUtf8(wavPath);
     msg["library"] = updatedLibrary;
+
+    if (payload.contains("source"))
+    {
+        msg["source"] = payload["source"];
+    }
+
     SendMessageToUI(msg.dump());
     SendRiffLibraryStateToUI();
+    ClearAutoRecordOf(*capture);
+    return true;
 }
 
 void PluginController::HandleDeleteRiffRequest(const nlohmann::json& payload)
@@ -1111,8 +1153,9 @@ void PluginController::HandlePreviewRiffTakeRequest(const nlohmann::json& payloa
     preview["region"] = {{"startSec", regionStartSec}, {"endSec", regionEndSec}, {"looping", repeat}};
 
     RiffCaptureConfig guideConfig;
-    guideConfig.tempoBpm = ClampValue(payload.value("tempoBpm", take->value("tempoBpm", GetEffectiveTempoBpm())),
-                                      kMetronomeMinBpm, kMetronomeMaxBpm);
+    guideConfig.tempoBpm =
+        std::round(ClampValue(payload.value("tempoBpm", take->value("tempoBpm", GetEffectiveTempoBpm())),
+                              kMetronomeMinBpm, kMetronomeMaxBpm));
     guideConfig.timeSigNum = std::max(1, payload.value("timeSigNum", take->value("timeSigNum", 4)));
     guideConfig.timeSigDen = std::max(1, payload.value("timeSigDen", take->value("timeSigDen", 4)));
     guideConfig.metronomeClickEnabled =
@@ -1196,7 +1239,7 @@ void PluginController::HandlePreviewCapturedRiffRequest(const nlohmann::json& pa
 
 /// Retunes the loop of a preview that is already playing, so dragging the trim
 /// markers mid-preview moves the loop instead of leaving the audio on the range
-/// it started with while the on-screen markers say otherwise.
+/// it started with while the on-screen markers say otherwise. A moved start is played from at once.
 void PluginController::HandleSetRiffPreviewRegionRequest(const nlohmann::json& payload)
 {
     if (!mDemoPreview)
@@ -1206,7 +1249,18 @@ void PluginController::HandleSetRiffPreviewRegionRequest(const nlohmann::json& p
 
     const double startRatio = std::clamp(payload.value("startRatio", 0.0), 0.0, 1.0);
     const double endRatio = std::clamp(payload.value("endRatio", 1.0), 0.0, 1.0);
-    mDemoPreview->SetPreviewRegionByRatio(startRatio, endRatio, payload.value("repeat", false));
+    const bool restarted = mDemoPreview->SetPreviewRegionByRatio(startRatio, endRatio, payload.value("repeat", false));
+
+    if (restarted)
+    {
+        // The click counts from where the take now starts.
+        std::lock_guard<std::mutex> lock(mDSPMutex);
+
+        if (mMetronome->IsGuidanceForPreview())
+        {
+            mMetronome->RequestReset();
+        }
+    }
 
     if (payload.contains("metronomeClickEnabled") && payload["metronomeClickEnabled"].is_boolean())
     {
@@ -1216,8 +1270,8 @@ void PluginController::HandleSetRiffPreviewRegionRequest(const nlohmann::json& p
         if (clickOn)
         {
             RiffCaptureConfig guideConfig;
-            guideConfig.tempoBpm =
-                ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm);
+            guideConfig.tempoBpm = std::round(
+                ClampValue(payload.value("tempoBpm", GetEffectiveTempoBpm()), kMetronomeMinBpm, kMetronomeMaxBpm));
             guideConfig.timeSigNum = std::max(1, payload.value("timeSigNum", mMetronome->TimeSigNum()));
             guideConfig.timeSigDen = std::max(1, payload.value("timeSigDen", mMetronome->TimeSigDen()));
             guideConfig.metronomeClickEnabled = true;

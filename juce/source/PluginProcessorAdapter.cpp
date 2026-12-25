@@ -19,6 +19,7 @@
 
 #if SOUNDSHED_NANOQ_UI
     #include "NanoQUiEditor.h"
+    #include "UiCompareEditor.h"
 #endif
 
 #if SOUNDSHED_RUNE_UI
@@ -325,7 +326,9 @@ PluginProcessorAdapter::PluginProcessorAdapter()
                          ),
       mController(*this)
 {
-    guitarfx::RegisterJuceHostedPluginEffect();
+    // Once for the process, as the built-ins are (see RegisterAllEffects).
+    static std::once_flag hostedPluginRegistered;
+    std::call_once(hostedPluginRegistered, guitarfx::RegisterJuceHostedPluginEffect);
 #if JUCE_ANDROID
     // Android has no HOME to derive a settings root from, so hand the core the
     // sandbox path before anything asks it for one.  Must happen before
@@ -889,20 +892,48 @@ void PluginProcessorAdapter::setLaunchEditorChoice(std::optional<bool> nativeEdi
     launchEditorChoice() = nativeEditor;
 }
 
-bool PluginProcessorAdapter::expectsNativeEditorAtLaunch(bool lastShowedNativeEditor)
+PluginProcessorAdapter::EditorKind PluginProcessorAdapter::expectsEditorKindAtLaunch(EditorKind lastShownEditor)
 {
 #if SOUNDSHED_NANOQ_UI
 
+    // Nano Q last time means that Rune could not start, or an earlier version chose it. Warming
+    // Rune up again is not worth it for the first, and the second is right from the next launch.
+    #if SOUNDSHED_RUNE_UI
+    const auto nativeKind = lastShownEditor != EditorKind::NanoQ && RuneUiEditor::isLibraryAvailable()
+                                ? EditorKind::Rune
+                                : EditorKind::NanoQ;
+    #else
+    const auto nativeKind = EditorKind::NanoQ;
+    #endif
+
     if (nativeEditorOnlyHere())
     {
-        return true;
+        return nativeKind;
     }
 
-    return launchEditorChoice().value_or(lastShowedNativeEditor);
+    if (const auto& choice = launchEditorChoice(); choice.has_value())
+    {
+        return *choice ? nativeKind : EditorKind::WebView;
+    }
+
+    return lastShownEditor == EditorKind::WebView ? EditorKind::WebView : nativeKind;
 #else
-    juce::ignoreUnused(lastShowedNativeEditor);
-    return false;
+    juce::ignoreUnused(lastShownEditor);
+    return EditorKind::WebView;
 #endif
+}
+
+void PluginProcessorAdapter::setPreferredInitialEditorSize(int width, int height)
+{
+    if (width > 0 && height > 0)
+    {
+        mPreferredInitialEditorSize = juce::Point<int>{width, height};
+    }
+}
+
+std::optional<juce::Point<int>> PluginProcessorAdapter::preferredInitialEditorSize() const
+{
+    return mPreferredInitialEditorSize;
 }
 
 bool PluginProcessorAdapter::firstEditorIsNative() const
@@ -946,6 +977,17 @@ juce::AudioProcessorEditor* PluginProcessorAdapter::createEditor()
             {"type", "setSetting"}, {"key", guitarfx::kNativeEditorSettingKey}, {"value", *choice}};
         mController.HandleUIMessage(message.dump());
         choice.reset();
+    }
+
+    if (wantsEditorComparison())
+    {
+        if (wantsNativeEditor())
+        {
+            // The first tab is a native UI; the web tab reads the files again if it is opened.
+            soundshed::editor::releasePrefetchedUiResources();
+        }
+
+        return new UiCompareEditor(*this);
     }
 
     if (wantsNativeEditor())
@@ -1538,6 +1580,13 @@ bool PluginProcessorAdapter::RunsPostedTasks() const
     return juce::MessageManager::getInstanceWithoutCreating() != nullptr;
 }
 
+bool PluginProcessorAdapter::DeferStartupPresetBuild() const
+{
+    // Both DAW plugins and the standalone app have a live message loop, so Initialize() can
+    // populate the working copy immediately for Frame 1 and build NAM/IR DSP on the posted task.
+    return RunsPostedTasks();
+}
+
 std::filesystem::path PluginProcessorAdapter::GetUserDataPath() const
 {
     // The shared profile, whichever product this is (ProfileFolder.h).
@@ -1638,15 +1687,6 @@ bool PluginProcessorAdapter::NativeEditorOnly() const
     return nativeEditorOnlyHere();
 }
 
-bool PluginProcessorAdapter::SupportsRuneNativeEditor() const
-{
-#if SOUNDSHED_RUNE_UI
-    return RuneUiEditor::isLibraryAvailable();
-#else
-    return false;
-#endif
-}
-
 bool PluginProcessorAdapter::wantsNativeEditor() const
 {
     if (!SupportsNativeEditor())
@@ -1666,17 +1706,42 @@ bool PluginProcessorAdapter::wantsNativeEditor() const
 
 bool PluginProcessorAdapter::wantsRuneNativeEditor() const
 {
-    if (!wantsNativeEditor() || !SupportsRuneNativeEditor())
+#if SOUNDSHED_RUNE_UI
+    return wantsNativeEditor() && RuneUiEditor::isLibraryAvailable();
+#else
+    return false;
+#endif
+}
+
+bool PluginProcessorAdapter::SupportsEditorComparison() const
+{
+#if SOUNDSHED_NANOQ_UI
+    // The desktop app, where there is more than one editor to show. A plugin's window is its
+    // host's, and a copy with only the native UI has nothing to compare it with.
+    return IsStandalone() && !NativeEditorOnly();
+#else
+    return false;
+#endif
+}
+
+bool PluginProcessorAdapter::wantsEditorComparison() const
+{
+    if (!SupportsEditorComparison())
     {
         return false;
     }
 
     const auto& settings = mController.GetAppSettings();
-    const auto it = settings.find(guitarfx::kRuneNativeEditorSettingKey);
+    const auto it = settings.find(guitarfx::kCompareEditorsSettingKey);
     return it != settings.end() && it->is_boolean() && it->get<bool>();
 }
 
 PluginProcessorAdapter::EditorKind PluginProcessorAdapter::desiredEditorKind() const
+{
+    return wantsEditorComparison() ? EditorKind::Compare : chosenSingleEditorKind();
+}
+
+PluginProcessorAdapter::EditorKind PluginProcessorAdapter::chosenSingleEditorKind() const
 {
     if (!wantsNativeEditor())
     {
@@ -1711,8 +1776,9 @@ void PluginProcessorAdapter::NotifyStateChanged()
 
 void PluginProcessorAdapter::NotifyLatencyChanged(int newLatencySamples)
 {
+    // AudioProcessor::setLatencySamples already dispatches updateHostDisplay(withLatencyChanged)
+    // when the latency actually changes; calling it a second time triggered duplicate host restarts.
     setLatencySamples(newLatencySamples);
-    updateHostDisplay(juce::AudioProcessor::ChangeDetails().withLatencyChanged(true));
 }
 
 double PluginProcessorAdapter::GetHostTempo() const
@@ -1812,6 +1878,19 @@ void PluginProcessorAdapter::ensureStandaloneProtocolHandlerRegistration()
 
     const juce::String command = "\"" + executablePath + "\" \"%1\"";
 
+    // Fast path: skip the four registry writes when soundshed:// already points at this binary.
+    {
+        wchar_t existing[2048]{};
+        DWORD existingBytes = sizeof(existing);
+        const auto queryRes = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\soundshed\\shell\\open\\command",
+                                           nullptr, RRF_RT_REG_SZ, nullptr, existing, &existingBytes);
+
+        if (queryRes == ERROR_SUCCESS && juce::String(existing) == command)
+        {
+            return;
+        }
+    }
+
     const auto keyPaths = std::vector<std::tuple<const wchar_t*, const wchar_t*, juce::String>>{
         {protocolRoot, nullptr, "URL:Soundshed Protocol"},
         {protocolRoot, L"URL Protocol", ""},
@@ -1838,10 +1917,28 @@ void PluginProcessorAdapter::ensureStandaloneProtocolHandlerRegistration()
 #endif
 }
 
-void PluginProcessorAdapter::setWebMessageCallback(std::function<void(const juce::String&)> callback)
+void PluginProcessorAdapter::setWebMessageCallback(const void* owner, std::function<void(const juce::String&)> callback)
 {
     std::scoped_lock lock(mWebMessageMutex);
-    mWebMessageCallback = std::move(callback);
+    auto callbacks = std::make_shared<WebMessageCallbacks>();
+
+    if (mWebMessageCallbacks != nullptr)
+    {
+        for (const auto& entry : *mWebMessageCallbacks)
+        {
+            if (entry.first != owner)
+            {
+                callbacks->push_back(entry);
+            }
+        }
+    }
+
+    if (callback)
+    {
+        callbacks->emplace_back(owner, std::move(callback));
+    }
+
+    mWebMessageCallbacks = std::move(callbacks);
 }
 
 void PluginProcessorAdapter::handleWebMessage(const juce::String& message)
@@ -1857,7 +1954,7 @@ void PluginProcessorAdapter::handleWebMessage(const juce::String& message)
         const auto settingKey = obj->getProperty("key").toString();
         choseEditor =
             obj->getProperty("type").toString() == "setSetting" &&
-            (settingKey == guitarfx::kNativeEditorSettingKey || settingKey == guitarfx::kRuneNativeEditorSettingKey);
+            (settingKey == guitarfx::kNativeEditorSettingKey || settingKey == guitarfx::kCompareEditorsSettingKey);
 
         const auto typeId = juce::Identifier{"type"};
         const auto urlId = juce::Identifier{"url"};
@@ -1957,15 +2054,18 @@ void PluginProcessorAdapter::handleWebMessage(const juce::String& message)
 
 void PluginProcessorAdapter::sendMessageToUI(const juce::String& message)
 {
-    std::function<void(const juce::String&)> callback;
+    std::shared_ptr<const WebMessageCallbacks> callbacks;
     {
         std::scoped_lock lock(mWebMessageMutex);
-        callback = mWebMessageCallback;
+        callbacks = mWebMessageCallbacks;
     }
 
-    if (callback)
+    if (callbacks != nullptr)
     {
-        callback(message);
+        for (const auto& entry : *callbacks)
+        {
+            entry.second(message);
+        }
     }
 }
 

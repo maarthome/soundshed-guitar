@@ -6,7 +6,10 @@
 //! Everything here is measured before it is placed: a piece carries the size it was built at, so
 //! a line breaks where its pieces really end and the cable back meets both its ends.
 
-use super::chain::{ChainNodeDrag, ReadOnlyChainOpts, build_node_card, build_readonly_node_card};
+use super::chain::{
+    ChainNodeDrag, ChainStripCtx, FxLibraryDrag, ReadOnlyChainOpts, apply_fx_picker_entry_keep_open, build_node_card,
+    build_readonly_node_card,
+};
 use crate::app_state::AppState;
 use crate::chain_layout::{ChainBranch, ChainItem, build_chain_layout};
 use crate::i18n::tr;
@@ -79,12 +82,12 @@ impl Metrics {
             Self {
                 icons,
                 card: super::chain::PLAIN_CARD_H,
-                cable: 36.0,
-                line_gap: 28.0,
-                lane_gap: 8.0,
-                box_pad: [4.0, 8.0],
-                rail: 32.0,
-                tuck: 16.0,
+                cable: 28.0,
+                line_gap: 20.0,
+                lane_gap: 4.0,
+                box_pad: [3.0, 4.0],
+                rail: 20.0,
+                tuck: 12.0,
             }
         }
     }
@@ -209,6 +212,7 @@ pub(super) fn build_strip(s: &AppState, theme: &Theme, icons: bool) -> Strip {
     };
     let m = Metrics::new(icons);
     let layout = build_chain_layout(&preset.graph);
+    let ctx = ChainStripCtx::from_layout(s, &layout);
 
     let mut segments = Vec::with_capacity(layout.items.len());
 
@@ -226,7 +230,7 @@ pub(super) fn build_strip(s: &AppState, theme: &Theme, icons: bool) -> Strip {
             segment.source = edge.from.clone();
         }
 
-        let piece = build_item(s, theme, item, &m);
+        let piece = build_item(s, theme, item, &m, &ctx);
         segment.w += piece.w;
         segment.h = piece.h;
         segment.parts.push(piece.el);
@@ -234,7 +238,7 @@ pub(super) fn build_strip(s: &AppState, theme: &Theme, icons: bool) -> Strip {
     }
 
     let stage_w = stage_width(s);
-    let room = if s.chain_wrap {
+    let room = if s.chain_wrap() {
         stage_w - 2.0 * (SIDE_PAD + GUTTER)
     } else {
         f32::INFINITY
@@ -283,7 +287,7 @@ pub(super) fn build_strip(s: &AppState, theme: &Theme, icons: bool) -> Strip {
         .pb(BOTTOM_PAD)
         .child(strip);
     let stage = if overflows {
-        row().key("chain-strip/scroll-x").scroll_x().child(if s.chain_wrap {
+        row().key("chain-strip/scroll-x").scroll_x().child(if s.chain_wrap() {
             // One parallel block wider than the stage: the lines scroll both ways.
             col()
                 .key("chain-strip/scroll-xy")
@@ -304,11 +308,13 @@ pub(super) fn build_strip(s: &AppState, theme: &Theme, icons: bool) -> Strip {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .on_layout(|s: &mut AppState, r| {
+        .on_layout_tx(|s: &mut AppState, r, tx| {
             let inset = s.viewport[0] - r[2];
 
             if (s.chain_stage_inset - inset).abs() > 0.5 {
                 s.chain_stage_inset = inset;
+            } else {
+                tx.live_only();
             }
         });
     Strip {
@@ -317,15 +323,15 @@ pub(super) fn build_strip(s: &AppState, theme: &Theme, icons: bool) -> Strip {
     }
 }
 
-fn build_item(s: &AppState, theme: &Theme, item: &ChainItem, m: &Metrics) -> Piece {
+fn build_item(s: &AppState, theme: &Theme, item: &ChainItem, m: &Metrics, ctx: &ChainStripCtx<'_>) -> Piece {
     match item {
-        ChainItem::Node { node_id } => build_node_card(s, theme, node_id, m.icons),
+        ChainItem::Node { node_id } => build_node_card(s, theme, node_id, m.icons, ctx),
         ChainItem::Parallel {
             split_node_id,
             join_node_id,
             branches,
             ..
-        } => build_parallel_block(s, theme, split_node_id, join_node_id, branches, m),
+        } => build_parallel_block(s, theme, split_node_id, join_node_id, branches, m, ctx),
     }
 }
 
@@ -353,10 +359,14 @@ fn build_return_route(s: &AppState, theme: &Theme, from: &Line, to: &Line, sourc
 
 /// A cable with its arrowhead and the + that inserts an effect there. It lights, with pulses
 /// running toward what it feeds, while the node it leaves passes signal.
+pub(super) fn edge_key(edge: &GraphEdge) -> String {
+    format!("edge/{}:{}->{}:{}", edge.from, edge.from_port, edge.to, edge.to_port)
+}
+
 fn build_cable(s: &AppState, theme: &Theme, edge: &GraphEdge, branch: Option<Color>, w: f32, m: &Metrics) -> El {
     let h = m.card;
     let mid = h * 0.5;
-    let key = format!("edge/{}:{}->{}:{}", edge.from, edge.from_port, edge.to, edge.to_port);
+    let key = edge_key(edge);
     let is_drop_hover = s.drag_hover_target.as_deref() == Some(key.as_str());
     let route = if is_drop_hover {
         theme.accent()
@@ -400,12 +410,13 @@ fn build_cable(s: &AppState, theme: &Theme, edge: &GraphEdge, branch: Option<Col
         cable = cable.child(lit_by(s, &edge.from, lit));
     }
 
-    let (accept, drop, hover_key) = (edge.clone(), edge.clone(), key.clone());
+    let (accept, drop, drop_fx, hover_key) = (edge.clone(), edge.clone(), edge.clone(), key.clone());
     cable
         .accepts_payload(move |_s: &AppState, payload| {
-            payload
-                .downcast_ref::<ChainNodeDrag>()
-                .is_some_and(|d| d.node_id != accept.from && d.node_id != accept.to)
+            payload.is::<FxLibraryDrag>()
+                || payload
+                    .downcast_ref::<ChainNodeDrag>()
+                    .is_some_and(|d| d.node_id != accept.from && d.node_id != accept.to)
         })
         .on_payload_hover(move |s: &mut AppState, hover, _tx| {
             if hover.left() {
@@ -420,6 +431,10 @@ fn build_cable(s: &AppState, theme: &Theme, edge: &GraphEdge, branch: Option<Col
             s.dragging_node_id = None;
             s.drag_hover_target = None;
             s.proto.reorder_node_to_edge(&mut s.client, &drag.node_id, &drop);
+        })
+        .on_payload_drop_as::<AppState, FxLibraryDrag>(move |s, drag, _pt, _tx| {
+            s.drag_hover_target = None;
+            apply_fx_picker_entry_keep_open(s, &PickerTarget::InsertOnEdge(drop_fx.clone()), &drag.entry);
         })
         .child(build_insert_button(s, theme, edge, route, &key, [m.cable * 0.4, mid]))
 }
@@ -482,8 +497,7 @@ fn build_insert_button(s: &AppState, theme: &Theme, edge: &GraphEdge, route: Col
         .cursor(Cursor::Pointer)
         .help(tr("effects.clickToInsertEffectRight"))
         .on_press(move |s: &mut AppState| {
-            s.close_all_popovers();
-            s.effect_picker = Some(PickerTarget::InsertOnEdge(insert.clone()));
+            s.open_fx_picker(PickerTarget::InsertOnEdge(insert.clone()));
         })
         .on_secondary_press(move |s: &mut AppState, _ev, _tx| {
             s.proto.split_edge(&split);
@@ -501,21 +515,41 @@ fn build_parallel_block(
     join_id: &str,
     branches: &[ChainBranch],
     m: &Metrics,
+    ctx: &ChainStripCtx<'_>,
 ) -> Piece {
-    // Each branch's cards, and its height and width with the shortest cable on to the mixer.
+    // Compact branch lanes (A3-53): keep parallel branches tight so the split chain stays on one row
+    // and leaves ample vertical room for the effect panel below.
+    let lane_m = if m.icons {
+        *m
+    } else {
+        Metrics {
+            icons: true,
+            card: super::chain::ICON_CARD_SZ,
+            cable: 24.0,
+            line_gap: m.line_gap,
+            lane_gap: 4.0,
+            box_pad: [3.0, 4.0],
+            rail: 18.0,
+            tuck: 10.0,
+        }
+    };
     let lanes: Vec<(Vec<Piece>, f32, f32)> = branches
         .iter()
         .map(|branch| {
-            let pieces: Vec<Piece> = branch.items.iter().map(|it| build_item(s, theme, it, m)).collect();
-            let w = pieces.iter().map(|p| p.w).sum::<f32>() + branch.edges.len() as f32 * m.cable;
-            let h = pieces.iter().map(|p| p.h).fold(m.card, f32::max);
+            let pieces: Vec<Piece> = branch
+                .items
+                .iter()
+                .map(|it| build_item(s, theme, it, &lane_m, ctx))
+                .collect();
+            let w = pieces.iter().map(|p| p.w).sum::<f32>() + branch.edges.len() as f32 * lane_m.cable;
+            let h = pieces.iter().map(|p| p.h).fold(lane_m.card, f32::max);
             (pieces, w, h)
         })
         .collect();
-    let lane_w = lanes.iter().map(|(_, w, _)| *w).fold(2.0 * m.cable, f32::max);
+    let lane_w = lanes.iter().map(|(_, w, _)| *w).fold(2.0 * lane_m.cable, f32::max);
     let heights: Vec<f32> = lanes.iter().map(|(_, _, h)| h + 2.0 * LANE_PAD[1]).collect();
 
-    let mut stack = col().gap(m.lane_gap);
+    let mut stack = col().gap(lane_m.lane_gap);
 
     for (index, ((pieces, w, h), branch)) in lanes.into_iter().zip(branches).enumerate() {
         let colour = branch_colour(index);
@@ -532,8 +566,8 @@ fn build_parallel_block(
                 theme,
                 edge,
                 Some(colour),
-                m.cable + if last { spare } else { 0.0 },
-                m,
+                lane_m.cable + if last { spare } else { 0.0 },
+                &lane_m,
             ));
 
             if let Some(piece) = pieces.next() {
@@ -557,8 +591,8 @@ fn build_parallel_block(
         .border_dash(4.0, 3.0)
         .child(stack);
 
-    let split = build_node_card(s, theme, split_id, m.icons);
-    let join = build_node_card(s, theme, join_id, m.icons);
+    let split = build_node_card(s, theme, split_id, m.icons, ctx);
+    let join = build_node_card(s, theme, join_id, m.icons, ctx);
     let w = split.w + join.w + 2.0 * m.rail + box_w;
     let card_h = split.h.max(join.h);
     // The routes reach from behind the two cards to where each branch's own cables begin.
@@ -669,10 +703,12 @@ fn build_lane(s: &AppState, theme: &Theme, split_id: &str, index: usize, branch:
         return lane;
     };
     let accept = edge.clone();
+    let drop_fx = edge.clone();
     lane.accepts_payload(move |_s: &AppState, payload| {
-        payload
-            .downcast_ref::<ChainNodeDrag>()
-            .is_some_and(|d| d.node_id != accept.from && d.node_id != accept.to)
+        payload.is::<FxLibraryDrag>()
+            || payload
+                .downcast_ref::<ChainNodeDrag>()
+                .is_some_and(|d| d.node_id != accept.from && d.node_id != accept.to)
     })
     .on_payload_hover(move |s: &mut AppState, hover, _tx| {
         if hover.left() {
@@ -688,6 +724,10 @@ fn build_lane(s: &AppState, theme: &Theme, split_id: &str, index: usize, branch:
         s.drag_hover_target = None;
         s.proto.reorder_node_to_edge(&mut s.client, &drag.node_id, &edge);
     })
+    .on_payload_drop_as::<AppState, FxLibraryDrag>(move |s, drag, _pt, _tx| {
+        s.drag_hover_target = None;
+        apply_fx_picker_entry_keep_open(s, &PickerTarget::InsertOnEdge(drop_fx.clone()), &drag.entry);
+    })
 }
 
 /// Read-only mini signal chain diagram for Preset Details modals (local & community),
@@ -701,6 +741,12 @@ pub fn build_readonly_strip(
 ) -> El {
     let m = Metrics::new(false);
     let layout = build_chain_layout(graph);
+    let pref_rules = crate::layouts::parse_preference_rules(
+        s.client
+            .ext
+            .app_settings
+            .get(crate::app_config::UI_EFFECT_LAYOUT_PREFERENCES),
+    );
 
     let mut parts: Vec<El> = Vec::new();
     let mut total_w = 0.0_f32;
@@ -713,7 +759,7 @@ pub fn build_readonly_strip(
             total_w += cw;
         }
 
-        let piece = build_readonly_item(s, theme, graph, item, opts, &m);
+        let piece = build_readonly_item(s, theme, graph, item, opts, &m, &pref_rules);
         total_w += piece.w;
         total_h = total_h.max(piece.h);
         parts.push(piece.el);
@@ -752,11 +798,13 @@ pub fn build_readonly_strip(
         .scroll_x_wheel(true)
         .scroll_edge_fade(20.0)
         .cursor(if overflows { Cursor::Grab } else { Cursor::Default })
-        .on_layout(|s: &mut AppState, r| {
+        .on_layout_tx(|s: &mut AppState, r, tx| {
             let w = r[2];
 
             if (s.preset_details_chain_view_w - w).abs() > 1.0 {
                 s.preset_details_chain_view_w = w;
+            } else {
+                tx.live_only();
             }
         })
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx| {
@@ -860,15 +908,26 @@ fn build_readonly_item(
     item: &ChainItem,
     opts: &ReadOnlyChainOpts<'_>,
     m: &Metrics,
+    pref_rules: &[crate::layouts::LayoutPreferenceRule],
 ) -> Piece {
     match item {
-        ChainItem::Node { node_id } => build_readonly_node_card(s, theme, graph, node_id, opts),
+        ChainItem::Node { node_id } => build_readonly_node_card(s, theme, graph, node_id, opts, pref_rules),
         ChainItem::Parallel {
             split_node_id,
             join_node_id,
             branches,
             ..
-        } => build_readonly_parallel_block(s, theme, graph, split_node_id, join_node_id, branches, opts, m),
+        } => build_readonly_parallel_block(
+            s,
+            theme,
+            graph,
+            split_node_id,
+            join_node_id,
+            branches,
+            opts,
+            m,
+            pref_rules,
+        ),
     }
 }
 
@@ -893,6 +952,7 @@ fn build_readonly_cable(theme: &Theme, branch: Option<Color>, w: f32, m: &Metric
     canvas(shape).size(w, h)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_readonly_parallel_block(
     s: &AppState,
     theme: &Theme,
@@ -902,6 +962,7 @@ fn build_readonly_parallel_block(
     branches: &[ChainBranch],
     opts: &ReadOnlyChainOpts<'_>,
     m: &Metrics,
+    pref_rules: &[crate::layouts::LayoutPreferenceRule],
 ) -> Piece {
     let cable_w = 24.0;
     let lanes: Vec<(Vec<Piece>, f32, f32)> = branches
@@ -910,7 +971,7 @@ fn build_readonly_parallel_block(
             let pieces: Vec<Piece> = branch
                 .items
                 .iter()
-                .map(|it| build_readonly_item(s, theme, graph, it, opts, m))
+                .map(|it| build_readonly_item(s, theme, graph, it, opts, m, pref_rules))
                 .collect();
             let edge_count = branch.edges.len().max(pieces.len() + 1);
             let w = pieces.iter().map(|p| p.w).sum::<f32>() + edge_count as f32 * cable_w;
@@ -986,8 +1047,8 @@ fn build_readonly_parallel_block(
         .border_dash(4.0, 3.0)
         .child(stack);
 
-    let split = build_readonly_node_card(s, theme, graph, split_id, opts);
-    let join = build_readonly_node_card(s, theme, graph, join_id, opts);
+    let split = build_readonly_node_card(s, theme, graph, split_id, opts, pref_rules);
+    let join = build_readonly_node_card(s, theme, graph, join_id, opts, pref_rules);
     let w = split.w + join.w + 2.0 * m.rail + box_w;
     let card_h = split.h.max(join.h);
     let inside = m.rail + 1.0 + m.box_pad[0] + LANE_PAD[0] + 1.5;

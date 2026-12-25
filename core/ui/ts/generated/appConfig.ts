@@ -77,8 +77,6 @@ export const AppSetting = {
   midiSetlistOutBankSelect: "midi.setlistOut.bankSelect",
   midiSetlistOutChannel: "midi.setlistOut.channel",
   midiSetlistOutEnabled: "midi.setlistOut.enabled",
-  /** Nano Q only. */
-  nativeUiDemoRepeat: "nativeUi.demoRepeat",
   performancePadsAssignments: "performancePads.assignments",
   performancePadsMode: "performancePads.mode",
   performancePadsPadCount: "performancePads.padCount",
@@ -99,6 +97,10 @@ export const AppSetting = {
   resourcesLibraryGroupPacks: "resources.library.groupPacks",
   resourcesModelsIrsSource: "resources.modelsIrs.source",
   resourcesSavedFilters: "resources.savedFilters",
+  /** Unset is on for desktop and off for phones and tablets; the engine says which in autoRecordState. */
+  riffLibraryAutoRecordEnabled: "riffLibrary.autoRecord.enabled",
+  /** One of ui-shared.json's autoRecordSecondsOptions. */
+  riffLibraryAutoRecordSeconds: "riffLibrary.autoRecord.seconds",
   riffLibraryPath: "riffLibrary.path",
   riffLibraryUsePresetOnPlayback: "riffLibrary.usePresetOnPlayback",
   scaleGuideProgressions: "scaleGuide.progressions",
@@ -121,9 +123,8 @@ export const AppSetting = {
   tonesLocalSetlistPanel: "tones.local.setlistPanel",
   /** The single switch that came before the feature switches. */
   uiAdvancedOptionsEnabled: "ui.advancedOptionsEnabled",
-  /** Rune only, as are controlsCollapsed and signalPathHeight; the web UI keeps its own in browser storage. */
-  uiChainCollapsed: "ui.chainCollapsed",
-  uiControlsCollapsed: "ui.controlsCollapsed",
+  /** Debug: the desktop app shows the WebView, Nano Q and Rune UIs in tabs, all open at once (UiCompareEditor). */
+  uiCompareEditors: "ui.compareEditors",
   uiDensity: "ui.density",
   uiDspStatusItems: "ui.dspStatus.items",
   uiEffectLayoutPreferences: "ui.effectLayoutPreferences",
@@ -134,11 +135,9 @@ export const AppSetting = {
   uiNativeEditor: "ui.nativeEditor",
   uiNativeEditorBetaNoticeShown: "ui.nativeEditorBetaNoticeShown",
   uiOutputStatusItems: "ui.outputStatus.items",
-  uiRuneNativeEditor: "ui.runeNativeEditor",
-  uiSignalPathHeight: "ui.signalPathHeight",
   /** Nano Q only. */
   uiTouchControls: "ui.touchControls",
-  /** Whether a change of view may be animated. Only Rune's page changes follow it so far; a new one, in any UI, should too. */
+  /** Whether view, panel, and overlay changes may be animated. Only Rune follows it so far; a new transition in any UI should too. */
   uiTransitionAnimations: "ui.transitionAnimations",
   uiVisualizerBackgroundFade: "ui.visualizerBackground.fade",
   uiVisualizerBackgroundImage: "ui.visualizerBackground.image",
@@ -192,23 +191,21 @@ export const AppSettingDefault = {
   midiSetlistOutBankSelect: "msbLsb",
   midiSetlistOutChannel: 1,
   midiSetlistOutEnabled: false,
-  nativeUiDemoRepeat: false,
   performancePadsMode: "setlist",
   performancePadsPadCount: 8,
   presetsSourceFilter: "all",
   resourcesFolderBrowserActiveIndexing: false,
   resourcesLibraryGroupPacks: true,
+  riffLibraryAutoRecordSeconds: 120,
   riffLibraryUsePresetOnPlayback: false,
   tone3000UseSoundshedToneSearchApi: true,
   toneSharingFeedLayout: "cards",
   tonesLocalSetlistPanel: true,
-  uiChainCollapsed: false,
-  uiControlsCollapsed: false,
+  uiCompareEditors: false,
   uiDensity: "auto",
   uiLanguage: "en",
   uiMouseWheelAdjustsControls: true,
   uiNativeEditorBetaNoticeShown: false,
-  uiRuneNativeEditor: false,
   uiTouchControls: "auto",
   uiTransitionAnimations: false,
   uiVisualizerBackgroundFade: 30,
@@ -440,7 +437,7 @@ export const FEATURE_GROUPS: readonly FeatureGroupDefinition[] = [
         "id": "debugStateCapture",
         "key": "features.debugStateCapture.enabled",
         "label": "Capture Debug State",
-        "description": "Shows a footer action that writes the current UI and backend debug snapshot for agent inspection.",
+        "description": "Shows a footer action that writes the current UI and backend debug snapshot for agent inspection, and the switch that opens every UI in tabs in Settings > User Interface.",
         "defaultEnabled": false,
         "legacyAdvanced": true
       },

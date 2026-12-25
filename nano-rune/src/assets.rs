@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::theme::argb;
 use rune::{Color, Image, ImageCache, Pixels, Waker};
 use serde_json::Value;
@@ -73,11 +71,11 @@ impl Default for EffectPresentation {
 fn parse_hex_color(s: &str) -> Option<Color> {
     let s = s.trim();
 
-    if let Some(hex) = s.strip_prefix('#') {
-        if hex.len() == 6 {
-            let rgb = u32::from_str_radix(hex, 16).ok()?;
-            return Some(argb(0xFF00_0000 | rgb));
-        }
+    if let Some(hex) = s.strip_prefix('#')
+        && hex.len() == 6
+    {
+        let rgb = u32::from_str_radix(hex, 16).ok()?;
+        return Some(argb(0xFF00_0000 | rgb));
     }
 
     None
@@ -165,15 +163,24 @@ impl EffectPresentation {
         }
 
         if let Some(obj) = val.get("effects").and_then(|v| v.as_object()) {
-            for (guid, e) in obj {
+            for (entry_key, e) in obj {
                 let icon = e.get("icon").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let equipment_image = e
                     .get("equipmentImage")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
+                // effect-presentation.json keys entries by EffectGuids constant name (e.g.
+                // "kDynamicsGate") with the actual UUID inside "guid". Index by guid first so
+                // lookups by node.node_type match every built-in effect.
+                let guid_key = e
+                    .get("guid")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(entry_key.as_str())
+                    .to_lowercase();
                 p.effects_by_guid
-                    .insert(guid.to_lowercase(), EffectEntry { icon, equipment_image });
+                    .insert(guid_key, EffectEntry { icon, equipment_image });
             }
         }
 
@@ -210,36 +217,40 @@ impl EffectPresentation {
     }
 
     pub fn icon_for(&self, effect_type: &str, category: &str) -> String {
-        if let Some(e) = self.effects_by_guid.get(&effect_type.to_lowercase()) {
-            if !e.icon.is_empty() {
-                return e.icon.clone();
-            }
+        let canon = crate::model::canonical_effect_type(effect_type);
+
+        if let Some(e) = self.effects_by_guid.get(&canon.to_lowercase())
+            && !e.icon.is_empty()
+        {
+            return e.icon.clone();
         }
 
         let aliased = self.alias_category(category);
 
-        if let Some(c) = self.categories.get(&aliased) {
-            if !c.icon.is_empty() {
-                return c.icon.clone();
-            }
+        if let Some(c) = self.categories.get(&aliased)
+            && !c.icon.is_empty()
+        {
+            return c.icon.clone();
         }
 
         self.default_icon.clone()
     }
 
     pub fn equipment_image(&self, effect_type: &str, category: &str) -> Option<String> {
-        if let Some(e) = self.effects_by_guid.get(&effect_type.to_lowercase()) {
-            if !e.equipment_image.is_empty() {
-                return Some(e.equipment_image.clone());
-            }
+        let canon = crate::model::canonical_effect_type(effect_type);
+
+        if let Some(e) = self.effects_by_guid.get(&canon.to_lowercase())
+            && !e.equipment_image.is_empty()
+        {
+            return Some(e.equipment_image.clone());
         }
 
         let aliased = self.alias_category(category);
 
-        if let Some(c) = self.categories.get(&aliased) {
-            if !c.equipment_image.is_empty() {
-                return Some(c.equipment_image.clone());
-            }
+        if let Some(c) = self.categories.get(&aliased)
+            && !c.equipment_image.is_empty()
+        {
+            return Some(c.equipment_image.clone());
         }
 
         None
@@ -260,10 +271,9 @@ pub fn resolve_ui_asset_root() -> PathBuf {
     if let Some(bundled) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("ui")))
+        && bundled.join("data/effect-presentation.json").exists()
     {
-        if bundled.join("data/effect-presentation.json").exists() {
-            return bundled;
-        }
+        return bundled;
     }
 
     let candidates = [
@@ -332,8 +342,13 @@ impl Assets {
     }
 
     /// Loads a raster image relative to `core/ui/` (e.g. `images/equipment/amp.png` or `images/themes/...`),
-    /// downscaled to keep RAM/VRAM usage low.
+    /// downscaled to keep RAM/VRAM usage low. Theme artwork keeps its own size: the stage pictures
+    /// fill the window, and the wood and metal textures are drawn 512 to 640 points wide.
     pub fn image(&self, rel: &str) -> Option<Pixels> {
+        if rel.starts_with("images/themes/") {
+            return self.image_sized(rel, 2400.0, 1.0);
+        }
+
         self.image_sized(rel, 384.0, 1.5)
     }
 
@@ -363,11 +378,6 @@ impl Assets {
         px
     }
 
-    /// Loads an arbitrary image file from an absolute path (for custom layout thumbnails/backgrounds).
-    pub fn image_abs(&self, abs_path: &str) -> Option<Pixels> {
-        self.image_abs_sized(abs_path, 1200.0)
-    }
-
     /// Loads an arbitrary image file from an absolute path downscaled to `max_pt` (at 1.5x).
     pub fn image_abs_sized(&self, abs_path: &str, max_pt: f32) -> Option<Pixels> {
         if abs_path.is_empty() {
@@ -394,6 +404,33 @@ impl Assets {
         px
     }
 
+    /// Whether every image asked for so far has been read, or cannot be.
+    pub fn images_are_read(&self) -> bool {
+        self.images
+            .borrow()
+            .values()
+            .flatten()
+            .all(|img| img.is_ready() || img.error().is_some())
+    }
+
+    /// An image file at full size, and its own size in points once it has been read.
+    pub fn image_abs_natural(&self, abs_path: &str) -> Option<(Pixels, Option<[f32; 2]>)> {
+        if abs_path.is_empty() {
+            return None;
+        }
+
+        let mut map = self.images.borrow_mut();
+        let img = map
+            .entry(format!("abs:{abs_path}@natural"))
+            .or_insert_with(|| {
+                Path::new(abs_path)
+                    .exists()
+                    .then(|| self.cache.file(abs_path, 4096.0, 1.0))
+            })
+            .as_ref()?;
+        Some((img.pixels().clone(), img.intrinsic_size()))
+    }
+
     /// Loads a custom effect-panel background (`ui-backgrounds/<16-hex>.<ext>`) stored in the
     /// user's profile data directory (`<profile>/data/v1/ui-backgrounds/`), resolving via the host
     /// bridge first, then `<data_folder>`, then `core/ui/`.
@@ -408,22 +445,21 @@ impl Assets {
             return None;
         }
 
-        if let Some(abs) = proto.resolve_layout_image(rel) {
-            if let Some(px) = self.image_abs_sized(&abs, max_pt) {
-                return Some(px);
-            }
+        if let Some(abs) = proto.resolve_layout_image(rel)
+            && let Some(px) = self.image_abs_sized(&abs, max_pt)
+        {
+            return Some(px);
         }
 
         if !data_folder.is_empty() {
             let base = Path::new(data_folder);
 
             for candidate in [base.join("data").join("v1").join(rel), base.join(rel)] {
-                if candidate.exists() {
-                    if let Some(s) = candidate.to_str() {
-                        if let Some(px) = self.image_abs_sized(s, max_pt) {
-                            return Some(px);
-                        }
-                    }
+                if candidate.exists()
+                    && let Some(s) = candidate.to_str()
+                    && let Some(px) = self.image_abs_sized(s, max_pt)
+                {
+                    return Some(px);
                 }
             }
         }
@@ -432,12 +468,18 @@ impl Assets {
     }
 
     /// Decodes a `data:image/...;base64,...` URI (used by custom layout thumbnails) downscaled to `max_pt`.
+    pub fn image_cache(&self) -> &ImageCache {
+        &self.cache
+    }
+
     pub fn image_data_url(&self, cache_key: &str, data_url: &str, max_pt: f32) -> Option<Pixels> {
         if cache_key.is_empty() || data_url.is_empty() {
             return None;
         }
 
-        let key = format!("data:{cache_key}");
+        // A layout keeps its id when it is saved again with another picture.
+        let tail = data_url.get(data_url.len().saturating_sub(64)..).unwrap_or("");
+        let key = format!("data:{cache_key}:{}:{tail}", data_url.len());
         let mut map = self.images.borrow_mut();
 
         if let Some(entry) = map.get(&key) {
@@ -472,10 +514,10 @@ impl Assets {
             return entry.as_ref().map(|img| img.pixels().clone());
         }
 
-        if let Some(failed_at) = self.remote_failed.borrow().get(url).copied() {
-            if failed_at.elapsed() < Self::FAILED_RETRY_TTL {
-                return None;
-            }
+        if let Some(failed_at) = self.remote_failed.borrow().get(url).copied()
+            && failed_at.elapsed() < Self::FAILED_RETRY_TTL
+        {
+            return None;
         }
 
         self.remote_failed.borrow_mut().remove(url);
@@ -571,8 +613,8 @@ impl Assets {
         let size_pt = if name.starts_with("ui-im-") { 36.0 } else { 28.0 };
         let loaded = raw_svg.map(|svg| {
             let white_svg = prepare_tintable_svg(&svg);
-            let img = self.cache.svg(Arc::<[u8]>::from(white_svg.into_bytes()), size_pt, 2.0);
-            img
+
+            self.cache.svg(Arc::<[u8]>::from(white_svg.into_bytes()), size_pt, 2.0)
         });
         let px = loaded.as_ref().map(|img| img.pixels().clone());
         map.insert(name.to_string(), loaded);
@@ -646,32 +688,41 @@ mod tests {
         assert!(ui_icons_dir.is_dir(), "expected {:?}", ui_icons_dir);
         let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/ui");
         let mut missing = Vec::new();
+        let mut dirs = vec![src_dir];
 
-        for entry in std::fs::read_dir(&src_dir).expect("read src/ui").flatten() {
-            let p = entry.path();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read src/ui").flatten() {
+                let p = entry.path();
 
-            if p.extension().and_then(|e| e.to_str()) != Some("rs") {
-                continue;
-            }
+                if p.is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
 
-            let content = std::fs::read_to_string(&p).unwrap_or_default();
-            let mut rest = content.as_str();
+                if p.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
 
-            while let Some(idx) = rest.find("\"ui-") {
-                let after = &rest[idx + 1..];
+                let content = std::fs::read_to_string(&p).unwrap_or_default();
+                let mut rest = content.as_str();
 
-                if let Some(end) = after.find('"') {
-                    let name = &after[..end];
+                while let Some(idx) = rest.find("\"ui-") {
+                    let after = &rest[idx + 1..];
 
-                    if !name.ends_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                        if !ui_icons_dir.join(format!("{name}.svg")).exists() {
+                    if let Some(end) = after.find('"') {
+                        let name = &after[..end];
+
+                        if !name.ends_with('-')
+                            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                            && !ui_icons_dir.join(format!("{name}.svg")).exists()
+                        {
                             missing.push(format!("{} (in {:?})", name, p.file_name().unwrap()));
                         }
-                    }
 
-                    rest = &after[end + 1..];
-                } else {
-                    break;
+                        rest = &after[end + 1..];
+                    } else {
+                        break;
+                    }
                 }
             }
         }

@@ -1,11 +1,8 @@
-#![allow(dead_code)]
-
 use crate::app_state::{AppState, EqDragState, EqHandleKind};
-use crate::i18n::{tr, tr_upper};
+use crate::i18n::{tr, tr_args};
 use crate::model::*;
-use crate::theme::{Theme, apply_control_box, argb, set_alpha};
+use crate::theme::{Theme, apply_control_box, argb, mix, set_alpha};
 use rune::{Cursor, Drag, El, LineCap, Phase, Shape, Tx, canvas, col, el, row, spacer, text};
-use serde_json::json;
 
 const MIN_FREQ: f64 = 20.0;
 const MAX_FREQ: f64 = 20_000.0;
@@ -13,10 +10,6 @@ const EQ_PAD: f32 = 8.0;
 
 // Exact WebView band colors (core/ui/ts/eqCurve.ts:127-132)
 const EQ_BAND_COLORS: [u32; 4] = [0xFFE8A838, 0xFF7ECF4A, 0xFF4AC8CF, 0xFFCF6AE8];
-
-fn freq_to_x(freq: f64, w: f32) -> f32 {
-    freq_to_x_pad(freq, 0.0, w)
-}
 
 fn freq_to_x_pad(freq: f64, pad: f32, inner_w: f32) -> f32 {
     let f = freq.clamp(MIN_FREQ, MAX_FREQ);
@@ -27,14 +20,6 @@ fn freq_to_x_pad(freq: f64, pad: f32, inner_w: f32) -> f32 {
 fn x_to_freq_pad(x: f32, pad: f32, inner_w: f32) -> f64 {
     let t = ((x - pad) / inner_w.max(1.0)).clamp(0.0, 1.0) as f64;
     (MIN_FREQ.ln() + t * (MAX_FREQ.ln() - MIN_FREQ.ln())).exp()
-}
-
-fn x_to_freq(x: f32, w: f32) -> f64 {
-    x_to_freq_pad(x, 0.0, w)
-}
-
-fn db_to_y(db: f64, range_db: f64, h: f32) -> f32 {
-    db_to_y_pad(db, range_db, 0.0, h)
 }
 
 fn db_to_y_pad(db: f64, range_db: f64, pad: f32, inner_h: f32) -> f32 {
@@ -325,14 +310,12 @@ fn build_eq_response_card(
     theme: &Theme,
     interactive_handles: bool,
 ) -> El {
-    let card_pad = theme.skin.card_padding.max(10.0);
-    let est_w = ((s.viewport[0] - 24.0).min(940.0) - 28.0 - card_pad * 2.0).max(240.0);
     let plot_w = if s.eq_plot_width > 160.0 {
         s.eq_plot_width
     } else {
-        est_w
+        560.0
     };
-    let plot_h = 152.0_f32;
+    let plot_h = 140.0_f32;
     let inner_w = (plot_w - EQ_PAD * 2.0).max(40.0);
     let inner_h = (plot_h - EQ_PAD * 2.0).max(40.0);
     let range_db = 18.0_f64;
@@ -379,11 +362,11 @@ fn build_eq_response_card(
 
             if bands.is_empty() {
                 for p in &info.parameters {
-                    if p.unit == "dB" {
-                        if let Some(fc) = parse_hz_from_label(&p.name) {
-                            let g = node.param(&p.key, p.default_value);
-                            db += eval_band_db(f, fc, g, 1.8, BandKind::Peak);
-                        }
+                    if p.unit == "dB"
+                        && let Some(fc) = parse_hz_from_label(&p.name)
+                    {
+                        let g = node.param(&p.key, p.default_value);
+                        db += eval_band_db(f, fc, g, 1.8, BandKind::Peak);
                     }
                 }
             }
@@ -406,87 +389,59 @@ fn build_eq_response_card(
         sh = sh.line([x, EQ_PAD], [x, plot_h - EQ_PAD], 1.0, LineCap::Butt, grid_col);
     }
 
-    // dB horizontal grid lines
-    for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
+    for db in [-18.0, -9.0, 0.0, 9.0, 18.0] {
         let y = db_to_y_pad(db, range_db, EQ_PAD, inner_h);
-        let col = if db == 0.0 {
-            set_alpha(theme.text_muted(), 0.35)
-        } else {
-            grid_col
-        };
-        sh = sh.line([EQ_PAD, y], [plot_w - EQ_PAD, y], 1.0, LineCap::Butt, col);
+        sh = sh.line([EQ_PAD, y], [plot_w - EQ_PAD, y], 1.0, LineCap::Butt, grid_col);
     }
 
-    // Optional live spectrum backdrop with crisp top contour
-    if s.client.spectrum_bins.len() >= 8 {
-        let n = s.client.spectrum_bins.len();
-        let bottom = plot_h - EQ_PAD;
-        let mut spec_top = Vec::with_capacity(n);
-
-        for (i, &db) in s.client.spectrum_bins.iter().enumerate() {
-            let x = if let Some(&f) = s.client.spectrum_freqs.get(i) {
-                freq_to_x_pad(f, EQ_PAD, inner_w)
-            } else {
-                EQ_PAD + (i as f32 / (n - 1) as f32) * inner_w
-            };
-            let norm = ((db + 90.0) / 84.0).clamp(0.0, 1.0) as f32;
-            spec_top.push([x, bottom - norm * inner_h]);
-        }
-
-        let mut spec_poly = Vec::with_capacity(n + 2);
-        spec_poly.push([EQ_PAD, bottom]);
-        spec_poly.extend_from_slice(&spec_top);
-        spec_poly.push([plot_w - EQ_PAD, bottom]);
-        sh = sh.fill(spec_poly, set_alpha(theme.plot_spectrum_top(), 0.28));
-        sh = sh.stroke(spec_top, 1.1, set_alpha(theme.plot_spectrum_line(), 0.72));
-    }
+    sh = draw_spectrum(
+        sh,
+        &s.client.spectrum_freqs,
+        &s.client.spectrum_bins,
+        &|hz| freq_to_x_pad(hz, EQ_PAD, inner_w),
+        [EQ_PAD, EQ_PAD, inner_w, inner_h],
+        Some(theme),
+        theme.plot_spectrum_line(),
+    );
 
     // Per-band shaded contribution overlays when engine provides bandsDb
-    if interactive_handles {
-        if let Some(rc) = engine_curve {
-            for (b_idx, band_mags) in s.client.response_bands_db.iter().enumerate() {
-                if band_mags.len() != rc.freqs_hz.len() {
-                    continue;
+    if interactive_handles && let Some(rc) = engine_curve {
+        for (b_idx, band_mags) in s.client.response_bands_db.iter().enumerate() {
+            if band_mags.len() != rc.freqs_hz.len() {
+                continue;
+            }
+
+            let gain = bands.get(b_idx).map(|b| node.param(b.gain_key, 0.0)).unwrap_or(0.0);
+
+            if gain.abs() < 0.05 {
+                continue;
+            }
+
+            let bcol = argb(EQ_BAND_COLORS[b_idx % EQ_BAND_COLORS.len()]);
+            let mut bpts = Vec::with_capacity(rc.freqs_hz.len());
+
+            for (&f, &db) in rc.freqs_hz.iter().zip(band_mags.iter()) {
+                if (MIN_FREQ..=MAX_FREQ).contains(&f) {
+                    bpts.push([
+                        freq_to_x_pad(f, EQ_PAD, inner_w),
+                        db_to_y_pad(db, range_db, EQ_PAD, inner_h),
+                    ]);
                 }
+            }
 
-                let gain = bands.get(b_idx).map(|b| node.param(b.gain_key, 0.0)).unwrap_or(0.0);
-
-                if gain.abs() < 0.05 {
-                    continue;
-                }
-
-                let bcol = argb(EQ_BAND_COLORS[b_idx % EQ_BAND_COLORS.len()]);
-                let mut bpts = Vec::with_capacity(rc.freqs_hz.len());
-
-                for (&f, &db) in rc.freqs_hz.iter().zip(band_mags.iter()) {
-                    if (MIN_FREQ..=MAX_FREQ).contains(&f) {
-                        bpts.push([
-                            freq_to_x_pad(f, EQ_PAD, inner_w),
-                            db_to_y_pad(db, range_db, EQ_PAD, inner_h),
-                        ]);
-                    }
-                }
-
-                if bpts.len() >= 2 {
-                    let mut poly = Vec::with_capacity(bpts.len() + 2);
-                    poly.push([bpts[0][0], zero_y]);
-                    poly.extend_from_slice(&bpts);
-                    poly.push([bpts.last().unwrap()[0], zero_y]);
-                    sh = sh.fill(poly, set_alpha(bcol, 0.08));
-                    sh = sh.stroke(bpts, 1.0, set_alpha(bcol, 0.25));
-                }
+            if bpts.len() >= 2 {
+                let mut poly = Vec::with_capacity(bpts.len() + 2);
+                poly.push([bpts[0][0], zero_y]);
+                poly.extend_from_slice(&bpts);
+                poly.push([bpts.last().unwrap()[0], zero_y]);
+                sh = sh.fill(poly, set_alpha(bcol, 0.08));
+                sh = sh.stroke(bpts, 1.0, set_alpha(bcol, 0.25));
             }
         }
     }
 
-    // Filled curve area to 0 dB centerline + crisp stroked response curve
     if curve_pts.len() >= 2 {
-        let mut fill_poly = Vec::with_capacity(curve_pts.len() + 2);
-        fill_poly.push([curve_pts[0][0], zero_y]);
-        fill_poly.extend_from_slice(&curve_pts);
-        fill_poly.push([curve_pts.last().unwrap()[0], zero_y]);
-        sh = sh.fill(fill_poly, set_alpha(curve_col, 0.16));
-        sh = sh.stroke(curve_pts, 2.2, curve_col);
+        sh = sh.stroke(curve_pts, 2.0, curve_col);
     }
 
     // Draw dashed Q wing lines behind interactive handles
@@ -513,11 +468,13 @@ fn build_eq_response_card(
         .w_full()
         .h(plot_h)
         .clip_rounded(theme.skin.plot.radius)
-        .on_layout(|s: &mut AppState, r| {
+        .on_layout_tx(|s: &mut AppState, r, tx| {
             let w = r[2].max(160.0);
 
             if (s.eq_plot_width - w).abs() > 0.5 {
                 s.eq_plot_width = w;
+            } else {
+                tx.live_only();
             }
         })
         .child(canvas(sh).size(plot_w, plot_h).absolute(0.0, 0.0));
@@ -638,20 +595,18 @@ fn build_eq_response_card(
                 .eq_drag_state
                 .as_ref()
                 .is_some_and(|d| d.band_idx == idx && d.kind == EqHandleKind::Main);
-            let h_sz = if is_dragged { 18.0 } else { 16.0 };
+            let h_sz = if is_dragged { 18.0 } else { 14.0 };
 
             let mut handle = el()
                 .key(format!("eq-handle/{}/{}", node.id, b.gain_key))
                 .size(h_sz, h_sz)
                 .radius(h_sz * 0.5)
-                .center()
                 .absolute(
                     (hx - h_sz * 0.5).clamp(0.0, plot_w - h_sz),
                     (hy - h_sz * 0.5).clamp(0.0, plot_h - h_sz),
                 )
                 .fill(hcol)
                 .border(if is_dragged { 2.0 } else { 1.5 }, theme.plot_handle_stroke())
-                .shadow(2.0, 6.0, argb(0x66000000))
                 .cursor(Cursor::Grab)
                 .on_drag(
                     move |s: &mut AppState, drag: &mut Drag, _tx: &mut Tx| match drag.phase {
@@ -720,8 +675,7 @@ fn build_eq_response_card(
                             s.eq_drag_state = None;
                         }
                     },
-                )
-                .child(text(b.label).font(theme.ui_font(7.5, 700.0)).color(argb(0xFF10131A)));
+                );
 
             if let Some(qk) = qk_wheel {
                 handle = handle.on_wheel(move |s: &mut AppState, wheel, _tx| {
@@ -756,96 +710,76 @@ fn build_eq_response_card(
         }
 
         // Live drag tooltip pill
-        if let Some(st) = &s.eq_drag_state {
-            if let Some(b) = bands.get(st.band_idx) {
-                let fc = node.param(b.freq_key, b.default_freq);
-                let g = node.param(b.gain_key, 0.0);
-                let tx = freq_to_x_pad(fc, EQ_PAD, inner_w);
-                let ty = db_to_y_pad(g, range_db, EQ_PAD, inner_h);
-                let pill_w = (st.tooltip.len() as f32 * 6.2 + 14.0).max(60.0);
-                let px = (tx - pill_w * 0.5).clamp(4.0, (plot_w - pill_w - 4.0).max(4.0));
-                let py = if ty > 28.0 { ty - 26.0 } else { ty + 14.0 };
-                plot_box = plot_box.child(
-                    el().absolute(px, py)
-                        .px(7.0)
-                        .py(3.0)
-                        .radius(4.0)
-                        .fill(argb(0xDD10131A))
-                        .border(1.0, set_alpha(theme.text(), 0.25))
-                        .child(
-                            text(st.tooltip.as_str())
-                                .font(theme.ui_font(9.5, 600.0))
-                                .color(rune::Color::WHITE),
-                        ),
-                );
-            }
+        if let Some(st) = &s.eq_drag_state
+            && let Some(b) = bands.get(st.band_idx)
+        {
+            let fc = node.param(b.freq_key, b.default_freq);
+            let g = node.param(b.gain_key, 0.0);
+            let tx = freq_to_x_pad(fc, EQ_PAD, inner_w);
+            let ty = db_to_y_pad(g, range_db, EQ_PAD, inner_h);
+            let pill_w = (st.tooltip.len() as f32 * 6.2 + 14.0).max(60.0);
+            let px = (tx - pill_w * 0.5).clamp(4.0, (plot_w - pill_w - 4.0).max(4.0));
+            let py = if ty > 28.0 { ty - 26.0 } else { ty + 14.0 };
+            plot_box = plot_box.child(
+                el().absolute(px, py)
+                    .px(7.0)
+                    .py(3.0)
+                    .radius(4.0)
+                    .fill(argb(0xDD10131A))
+                    .border(1.0, set_alpha(theme.text(), 0.25))
+                    .child(
+                        text(st.tooltip.as_str())
+                            .font(theme.ui_font(9.5, 600.0))
+                            .color(rune::Color::WHITE),
+                    ),
+            );
         }
     }
 
-    let axis_row = build_log_axis_row(plot_w, EQ_PAD, theme);
-    wrap_plot_card(theme, tr("app.frequencyResponse"), "±18 dB", plot_box, axis_row)
+    plot_card(
+        theme,
+        tr("common.eqCurve"),
+        Some(range_text(theme, tr("effects.18Db"))),
+        plot_box,
+    )
 }
 
-/// Interactive 4-Band Global EQ curve + aligned handles & Q wings (for the Global EQ modal).
-pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
-    let gc = &s.client.global_chain;
-    let card_pad = theme.skin.card_padding.max(10.0);
-    let est_w = (524.0_f32 - card_pad * 2.0).max(240.0);
-    let plot_w = if s.global_eq_plot_width > 160.0 {
-        s.global_eq_plot_width
-    } else {
-        est_w
+/// Interactive 4-Band EQ response curve + aligned handles & Q wings shared by the Global EQ and
+/// Practice Tool Backing Track EQ modals.
+pub fn build_four_band_eq_plot(s: &AppState, theme: &Theme, target: crate::ui::eq_panel::Eq4Target) -> El {
+    use crate::ui::eq_panel::{EQ4_BAND_SPECS, Eq4Target};
+
+    let px = target.key_prefix();
+    let est_w = (s.fit_w(920.0) - 36.0).max(240.0);
+
+    let plot_w = match target {
+        Eq4Target::Global => {
+            if s.global_eq_plot_width > 160.0 {
+                s.global_eq_plot_width
+            } else {
+                est_w
+            }
+        }
+        Eq4Target::Practice => s
+            .dynamic_widths
+            .get("pteq_plot")
+            .copied()
+            .filter(|&w| w > 160.0)
+            .unwrap_or(est_w),
     };
+
     let plot_h = 136.0_f32;
     let inner_w = (plot_w - EQ_PAD * 2.0).max(40.0);
     let inner_h = (plot_h - EQ_PAD * 2.0).max(40.0);
-    let range_db = 12.0_f64;
+    // Wider than the ±12 dB a band moves by, so its handle stays inside the plot (eqPlot.ts).
+    let range_db = 18.0_f64;
 
-    let specs: [(&str, &str, &str, &str, f64, f64, f64, f64, BandKind); 4] = [
-        (
-            "L",
-            "eq.lowGain",
-            "eq.lowFreq",
-            "eq.lowQ",
-            20.0,
-            500.0,
-            100.0,
-            0.707,
-            shape_to_low_kind(gc.eq_low_shape),
-        ),
-        (
-            "LM",
-            "eq.lowMidGain",
-            "eq.lowMidFreq",
-            "eq.lowMidQ",
-            100.0,
-            2000.0,
-            400.0,
-            1.0,
-            BandKind::Peak,
-        ),
-        (
-            "HM",
-            "eq.highMidGain",
-            "eq.highMidFreq",
-            "eq.highMidQ",
-            500.0,
-            8000.0,
-            2000.0,
-            1.0,
-            BandKind::Peak,
-        ),
-        (
-            "H",
-            "eq.highGain",
-            "eq.highFreq",
-            "eq.highQ",
-            2000.0,
-            16000.0,
-            8000.0,
-            0.707,
-            shape_to_high_kind(gc.eq_high_shape),
-        ),
+    let (low_shape, high_shape) = target.shapes(s);
+    let kinds = [
+        shape_to_low_kind(low_shape),
+        BandKind::Peak,
+        BandKind::Peak,
+        shape_to_high_kind(high_shape),
     ];
 
     let grid_col = theme.plot_grid();
@@ -860,7 +794,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         sh = sh.line([x, EQ_PAD], [x, plot_h - EQ_PAD], 1.0, LineCap::Butt, grid_col);
     }
 
-    for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
+    for db in [-18.0, -9.0, 0.0, 9.0, 18.0] {
         let y = db_to_y_pad(db, range_db, EQ_PAD, inner_h);
         sh = sh.line(
             [EQ_PAD, y],
@@ -875,8 +809,8 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         );
     }
 
-    // Live post::global_eq spectrum backdrop
-    if s.client.spectrum_bins.len() >= 8 {
+    // Live post::global_eq spectrum backdrop when inspecting Global EQ
+    if target == Eq4Target::Global && s.client.spectrum_bins.len() >= 8 {
         let n = s.client.spectrum_bins.len();
         let bottom = plot_h - EQ_PAD;
         let mut spec_top = Vec::with_capacity(n);
@@ -899,6 +833,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         sh = sh.stroke(spec_top, 1.1, set_alpha(theme.plot_spectrum_line(), 0.72));
     }
 
+    let bands: [(f64, f64, f64); 4] = std::array::from_fn(|i| target.band(s, i));
     let samples = 112usize;
     let mut pts = Vec::with_capacity(samples);
 
@@ -907,8 +842,8 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         let f = x_to_freq_pad(x, EQ_PAD, inner_w);
         let mut db = 0.0;
 
-        for (idx, b) in gc.eq_bands.iter().enumerate() {
-            db += eval_band_db(f, b.freq_hz, b.gain_db, b.q, specs[idx].8);
+        for (idx, &(gain_db, freq_hz, q_val)) in bands.iter().enumerate() {
+            db += eval_band_db(f, freq_hz, gain_db, q_val, kinds[idx]);
         }
 
         pts.push([x, db_to_y_pad(db, range_db, EQ_PAD, inner_h)]);
@@ -923,10 +858,10 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         sh = sh.stroke(pts, 2.2, curve_col);
     }
 
-    for (idx, b) in gc.eq_bands.iter().enumerate() {
-        let (f_lo, f_hi) = q_wing_freqs(b.freq_hz, b.q);
-        let hx = freq_to_x_pad(b.freq_hz, EQ_PAD, inner_w);
-        let hy = db_to_y_pad(b.gain_db, range_db, EQ_PAD, inner_h);
+    for (idx, &(gain_db, freq_hz, q_val)) in bands.iter().enumerate() {
+        let (f_lo, f_hi) = q_wing_freqs(freq_hz, q_val);
+        let hx = freq_to_x_pad(freq_hz, EQ_PAD, inner_w);
+        let hy = db_to_y_pad(gain_db, range_db, EQ_PAD, inner_h);
         let xl = freq_to_x_pad(f_lo, EQ_PAD, inner_w);
         let xr = freq_to_x_pad(f_hi, EQ_PAD, inner_w);
         let bcol = set_alpha(argb(EQ_BAND_COLORS[idx % EQ_BAND_COLORS.len()]), 0.38);
@@ -935,27 +870,45 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
     }
 
     let mut plot_box = el()
-        .key("geq-plot/box")
+        .key(format!("{px}/plot-box"))
         .w_full()
         .h(plot_h)
         .clip_rounded(theme.skin.plot.radius)
-        .on_layout(|s: &mut AppState, r| {
+        .on_layout_tx(move |s: &mut AppState, r, tx| {
             let w = r[2].max(200.0);
 
-            if (s.global_eq_plot_width - w).abs() > 0.5 {
-                s.global_eq_plot_width = w;
+            match target {
+                Eq4Target::Global => {
+                    if (s.global_eq_plot_width - w).abs() > 0.5 {
+                        s.global_eq_plot_width = w;
+                    } else {
+                        tx.live_only();
+                    }
+                }
+                Eq4Target::Practice => {
+                    if (s.dynamic_widths.get("pteq_plot").copied().unwrap_or(0.0) - w).abs() > 0.5 {
+                        s.dynamic_widths.insert("pteq_plot".to_string(), w);
+                    } else {
+                        tx.live_only();
+                    }
+                }
             }
         })
         .child(canvas(sh).size(plot_w, plot_h).absolute(0.0, 0.0));
     plot_box = apply_control_box(plot_box, &theme.skin.plot, None);
 
-    for (idx, b) in gc.eq_bands.iter().enumerate() {
-        let (lbl, gk, fk, qk, fmin, fmax, fdef, qdef, _) = specs[idx];
-        let hx = freq_to_x_pad(b.freq_hz, EQ_PAD, inner_w);
-        let hy = db_to_y_pad(b.gain_db, range_db, EQ_PAD, inner_h);
+    let read_pw = move |s: &AppState| -> f32 {
+        match target {
+            Eq4Target::Global => s.global_eq_plot_width.max(200.0),
+            Eq4Target::Practice => s.dynamic_widths.get("pteq_plot").copied().unwrap_or(plot_w).max(200.0),
+        }
+    };
+
+    for (idx, &(gain_db, fc, qv)) in bands.iter().enumerate() {
+        let spec = &EQ4_BAND_SPECS[idx];
+        let hx = freq_to_x_pad(fc, EQ_PAD, inner_w);
+        let hy = db_to_y_pad(gain_db, range_db, EQ_PAD, inner_h);
         let hcol = argb(EQ_BAND_COLORS[idx % EQ_BAND_COLORS.len()]);
-        let fc = b.freq_hz;
-        let qv = b.q;
         let (f_lo, f_hi) = q_wing_freqs(fc, qv);
 
         for (is_right, wx) in [
@@ -963,7 +916,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
             (true, freq_to_x_pad(f_hi, EQ_PAD, inner_w)),
         ] {
             let wing = el()
-                .key(format!("geq-q/{idx}/{}", if is_right { "r" } else { "l" }))
+                .key(format!("{px}-q/{idx}/{}", if is_right { "r" } else { "l" }))
                 .size(10.0, 10.0)
                 .radius(2.0)
                 .absolute(
@@ -979,13 +932,12 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
                             drag.data = wx;
                         }
                         Phase::Move => {
-                            let pw = s.global_eq_plot_width.max(200.0);
+                            let pw = read_pw(s);
                             let iw = (pw - EQ_PAD * 2.0).max(40.0);
                             let nx = (drag.data + drag.dx).clamp(EQ_PAD, pw - EQ_PAD);
                             let df = x_to_freq_pad(nx, EQ_PAD, iw);
                             let nq = q_from_wing_freq(fc, df, is_right, 0.1, 10.0);
-                            s.client.global_chain.eq_bands[idx].q = nq;
-                            s.proto.set_global_chain_param(qk, json!(nq));
+                            target.set_q(s, idx, nq);
                         }
                         Phase::Up => {}
                     },
@@ -994,7 +946,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
         }
 
         let handle = el()
-            .key(format!("geq-h/{idx}"))
+            .key(format!("{px}-h/{idx}"))
             .size(16.0, 16.0)
             .radius(8.0)
             .center()
@@ -1009,12 +961,7 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
                 move |s: &mut AppState, drag: &mut Drag, _tx: &mut Tx| match drag.phase {
                     Phase::Down => {
                         if drag.clicks >= 2 {
-                            s.client.global_chain.eq_bands[idx].freq_hz = fdef;
-                            s.client.global_chain.eq_bands[idx].gain_db = 0.0;
-                            s.client.global_chain.eq_bands[idx].q = qdef;
-                            s.proto.set_global_chain_param(fk, json!(fdef));
-                            s.proto.set_global_chain_param(gk, json!(0.0));
-                            s.proto.set_global_chain_param(qk, json!(qdef));
+                            target.reset_band(s, idx);
                             s.eq_drag_start = None;
                             drag.data = -1.0;
                         } else {
@@ -1028,11 +975,11 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
                         }
 
                         let (sx, sy) = s.eq_drag_start.unwrap_or((hx, hy));
-                        let pw = s.global_eq_plot_width.max(200.0);
+                        let pw = read_pw(s);
                         let iw = (pw - EQ_PAD * 2.0).max(40.0);
                         let nx = (sx + drag.dx).clamp(EQ_PAD, pw - EQ_PAD);
                         let ny = (sy + drag.dy).clamp(EQ_PAD, plot_h - EQ_PAD);
-                        let nf = x_to_freq_pad(nx, EQ_PAD, iw).clamp(fmin, fmax).round();
+                        let nf = x_to_freq_pad(nx, EQ_PAD, iw).clamp(spec.fmin, spec.fmax).round();
                         let mut ng = y_to_db_pad(ny, range_db, EQ_PAD, inner_h).clamp(-12.0, 12.0);
 
                         if ng.abs() < 0.3 {
@@ -1040,17 +987,18 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
                         }
 
                         ng = (ng * 10.0).round() / 10.0;
-                        s.client.global_chain.eq_bands[idx].freq_hz = nf;
-                        s.client.global_chain.eq_bands[idx].gain_db = ng;
-                        s.proto.set_global_chain_param(fk, json!(nf));
-                        s.proto.set_global_chain_param(gk, json!(ng));
+                        target.set_freq_and_gain(s, idx, nf, ng);
                     }
                     Phase::Up => {
                         s.eq_drag_start = None;
                     }
                 },
             )
-            .child(text(lbl).font(theme.ui_font(7.5, 700.0)).color(argb(0xFF10131A)));
+            .child(
+                text(spec.short_label)
+                    .font(theme.ui_font(7.5, 700.0))
+                    .color(argb(0xFF10131A)),
+            );
         plot_box = plot_box.child(handle);
     }
 
@@ -1064,17 +1012,11 @@ pub fn build_global_eq_plot(s: &AppState, theme: &Theme) -> El {
 fn build_frequency_response_card(s: &AppState, node: &GraphNode, info: &EffectTypeInfo, theme: &Theme) -> El {
     let plot_w = s.dynamic_widths.get("freq_resp").copied().unwrap_or(560.0).max(240.0);
     let is_simple_cab = node.node_type.eq_ignore_ascii_case(GUID_SIMPLE_CAB);
-    let is_pickup = node.node_type.eq_ignore_ascii_case(crate::model_ext::GUID_PICKUP_MATCH)
-        || info.name.to_lowercase().contains("pickup");
-    let plot_h = if node.node_type.eq_ignore_ascii_case(GUID_IR_CAB) {
-        92.0_f32
+    let plot_h = 140.0_f32;
+    let (db_min, db_max) = if is_simple_cab {
+        (-36.0_f64, 18.0_f64)
     } else {
-        128.0_f32
-    };
-    let (db_min, db_max, range_label) = if is_simple_cab {
-        (-36.0_f64, 18.0_f64, "+18 / -36 dB")
-    } else {
-        (-24.0_f64, 24.0_f64, "±24 dB")
+        (-24.0, 24.0)
     };
     let db_span = (db_max - db_min).max(1.0);
     let inner_w = (plot_w - EQ_PAD * 2.0).max(40.0);
@@ -1093,44 +1035,24 @@ fn build_frequency_response_card(s: &AppState, node: &GraphNode, info: &EffectTy
         sh = sh.line([x, EQ_PAD], [x, plot_h - EQ_PAD], 1.0, LineCap::Butt, grid_col);
     }
 
-    let db_lines: &[f64] = if is_simple_cab {
-        &[-24.0, -12.0, 0.0, 12.0]
-    } else {
-        &[-12.0, 0.0, 12.0]
-    };
+    for step in -3..=2 {
+        let db = f64::from(step) * 12.0;
 
-    for &db in db_lines {
-        let y = map_db_y(db);
-        let col = if db == 0.0 {
-            set_alpha(theme.text_muted(), 0.35)
-        } else {
-            grid_col
-        };
-        sh = sh.line([EQ_PAD, y], [plot_w - EQ_PAD, y], 1.0, LineCap::Butt, col);
-    }
-
-    // Live input spectrum backdrop when available
-    if s.client.spectrum_bins.len() >= 8 {
-        let n = s.client.spectrum_bins.len();
-        let bottom = plot_h - EQ_PAD;
-        let mut spec_top = Vec::with_capacity(n);
-
-        for (i, &db) in s.client.spectrum_bins.iter().enumerate() {
-            let x = if let Some(&f) = s.client.spectrum_freqs.get(i) {
-                freq_to_x_pad(f, EQ_PAD, inner_w)
-            } else {
-                EQ_PAD + (i as f32 / (n - 1) as f32) * inner_w
-            };
-            let norm = ((db + 90.0) / 84.0).clamp(0.0, 1.0) as f32;
-            spec_top.push([x, bottom - norm * inner_h]);
+        if (db_min..=db_max).contains(&db) {
+            let y = map_db_y(db);
+            sh = sh.line([EQ_PAD, y], [plot_w - EQ_PAD, y], 1.0, LineCap::Butt, grid_col);
         }
-
-        let mut spec_poly = Vec::with_capacity(n + 2);
-        spec_poly.push([EQ_PAD, bottom]);
-        spec_poly.extend_from_slice(&spec_top);
-        spec_poly.push([plot_w - EQ_PAD, bottom]);
-        sh = sh.fill(spec_poly, set_alpha(theme.plot_spectrum_top(), 0.24));
     }
+
+    sh = draw_spectrum(
+        sh,
+        &s.client.spectrum_freqs,
+        &s.client.spectrum_bins,
+        &|hz| freq_to_x_pad(hz, EQ_PAD, inner_w),
+        [EQ_PAD, EQ_PAD, inner_w, inner_h],
+        Some(theme),
+        theme.plot_spectrum_line(),
+    );
 
     let mut pts: Vec<[f32; 2]> = Vec::new();
 
@@ -1145,36 +1067,9 @@ fn build_frequency_response_card(s: &AppState, node: &GraphNode, info: &EffectTy
                 pts.push([freq_to_x_pad(f, EQ_PAD, inner_w), map_db_y(db)]);
             }
         }
-    } else {
-        // Approximate cab bandpass contour while waiting for engine response
-        let low_cut = node.param("lowCut", node.param("highPass", 80.0));
-        let high_cut = node.param("highCut", node.param("lowPass", 7500.0));
-
-        for i in 0..96 {
-            let x = EQ_PAD + (i as f32 / 95.0) * inner_w;
-            let f = x_to_freq_pad(x, EQ_PAD, inner_w);
-            let mut db = 0.0;
-
-            if f < low_cut {
-                db -= 18.0 * (low_cut / f).log2();
-            }
-
-            if f > high_cut {
-                db -= 18.0 * (f / high_cut).log2();
-            }
-
-            db += 2.5 * (-((f / 140.0).log2()).powi(2) / 0.4).exp();
-            db += 2.0 * (-((f / 2600.0).log2()).powi(2) / 0.6).exp();
-            pts.push([x, map_db_y(db)]);
-        }
     }
 
     if pts.len() >= 2 {
-        let mut poly = Vec::with_capacity(pts.len() + 2);
-        poly.push([pts[0][0], plot_h - EQ_PAD]);
-        poly.extend_from_slice(&pts);
-        poly.push([pts.last().unwrap()[0], plot_h - EQ_PAD]);
-        sh = sh.fill(poly, set_alpha(curve_col, 0.16));
         sh = sh.stroke(pts, 2.0, curve_col);
     }
 
@@ -1182,54 +1077,167 @@ fn build_frequency_response_card(s: &AppState, node: &GraphNode, info: &EffectTy
         .w_full()
         .h(plot_h)
         .clip_rounded(theme.skin.plot.radius)
-        .on_layout(|s: &mut AppState, r| {
+        .on_layout_tx(|s: &mut AppState, r, tx| {
             let mw = r[2].max(240.0);
 
             if (s.dynamic_widths.get("freq_resp").copied().unwrap_or(0.0) - mw).abs() > 1.0 {
                 s.dynamic_widths.insert("freq_resp".to_string(), mw);
+            } else {
+                tx.live_only();
             }
         })
-        .child(canvas(sh).w_full().h(plot_h));
+        .child(canvas(sh).absolute(0.0, 0.0).size(plot_w, plot_h));
     plot_box = apply_control_box(plot_box, &theme.skin.plot, None);
 
-    let axis_row = build_log_axis_row(plot_w, EQ_PAD, theme);
+    if is_simple_cab {
+        let range = tr_args("effects.db", &[("max", &db_max), ("min", &db_min)]);
+        let card = plot_card(
+            theme,
+            tr("common.cabinetResponse"),
+            Some(range_text(theme, &range)),
+            plot_box,
+        );
+        let tools = crate::ui::custom_effects::build_simple_cab_tools(s, node, info, theme);
+        return col().w_full().gap(8.0).child(card).child(tools);
+    }
 
-    let title = if is_pickup {
-        tr_upper("common.pickupConversion")
-    } else if info.name.to_lowercase().contains("cab") {
-        tr_upper("common.cabinetResponse")
-    } else {
-        tr("app.frequencyResponse")
-    };
-    wrap_plot_card(theme, title, range_label, plot_box, axis_row)
+    let range = tr_args("pickup.db", &[("max", &db_max)]);
+    plot_card(
+        theme,
+        tr("common.pickupConversion"),
+        Some(range_text(theme, &range)),
+        plot_box,
+    )
 }
 
-fn wrap_plot_card(theme: &Theme, title: &str, range: &str, plot_box: El, footer_row: El) -> El {
-    let pad = theme.skin.card_padding.max(10.0);
-    let mut card = col()
+/// An inset card with a small title, and what stands at its other end (`.eq-visualizer`).
+pub(crate) fn plot_card(theme: &Theme, title: &str, right: Option<El>, body: El) -> El {
+    let header = row()
         .w_full()
-        .padding(pad)
-        .gap(6.0)
+        .center_y()
+        .gap(10.0)
         .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(
-                    text(title)
-                        .font(theme.control_text_style(&theme.skin.card_title))
-                        .color(argb(theme.skin.card_title.colour)),
-                )
-                .child(spacer())
-                .child(
-                    text(range)
-                        .font(theme.control_text_style(&theme.skin.card_range))
-                        .color(argb(theme.skin.card_range.colour)),
-                ),
+            text(title.to_uppercase())
+                .font(theme.control_text_style(&theme.skin.card_title))
+                .color(argb(theme.skin.card_title.colour)),
         )
-        .child(plot_box)
-        .child(footer_row);
-    card = apply_control_box(card, &theme.skin.card, None);
-    card
+        .child(spacer())
+        .children(right);
+    let card = col()
+        .w_full()
+        .padding(theme.skin.card_padding.max(10.0))
+        .gap(6.0)
+        .child(header)
+        .child(body);
+    apply_control_box(card, &theme.skin.card, None)
+}
+
+/// A response over its grid, with another one dashed behind it (`drawResponsePlot`).
+pub(crate) fn response_shape(
+    theme: &Theme,
+    size: [f32; 2],
+    range_db: (f64, f64),
+    freqs: &[f64],
+    curve: &[f64],
+    reference: Option<&[f64]>,
+) -> Shape {
+    let [w, h] = size;
+    let (inner_w, inner_h) = (w - EQ_PAD * 2.0, h - EQ_PAD * 2.0);
+    let (min, max) = range_db;
+    let to_y = |db: f64| EQ_PAD + ((max - db.clamp(min, max)) / (max - min)) as f32 * inner_h;
+    let grid = theme.plot_grid();
+    let mut sh = Shape::new().view_box(w, h);
+
+    for step in (min / 12.0).ceil() as i32..=(max / 12.0).floor() as i32 {
+        let y = to_y(f64::from(step) * 12.0);
+        sh = sh.line([EQ_PAD, y], [w - EQ_PAD, y], 1.0, LineCap::Butt, grid);
+    }
+
+    for f in [
+        20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0,
+    ] {
+        let x = freq_to_x_pad(f, EQ_PAD, inner_w);
+        sh = sh.line([x, EQ_PAD], [x, h - EQ_PAD], 1.0, LineCap::Butt, grid);
+    }
+
+    let points = |values: &[f64]| -> Vec<[f32; 2]> {
+        freqs
+            .iter()
+            .zip(values)
+            .filter(|(f, db)| (MIN_FREQ..=MAX_FREQ).contains(*f) && db.is_finite())
+            .map(|(&f, &db)| [freq_to_x_pad(f, EQ_PAD, inner_w), to_y(db)])
+            .collect()
+    };
+
+    if let Some(reference) = reference.map(points).filter(|p| p.len() > 1) {
+        let dashes = rune::StrokeStyle::new().with_dash_array([4.0, 3.0]);
+        sh = sh.stroke_styled(reference, false, 1.0, dashes, theme.plot_spectrum_line());
+    }
+
+    let curve = points(curve);
+
+    if curve.len() > 1 {
+        sh = sh.stroke(curve, 2.0, theme.plot_curve());
+    }
+
+    sh
+}
+
+pub(crate) fn range_text(theme: &Theme, range: &str) -> El {
+    text(range)
+        .font(theme.control_text_style(&theme.skin.card_range))
+        .color(argb(theme.skin.card_range.colour))
+}
+
+/// The live spectrum behind a plot (`drawSpectrum` in `core/ui/ts/eqPlot.ts`): its top edge, and
+/// the shading under it when a theme is given. `area` is the plot's left, top, width and height.
+pub(crate) fn draw_spectrum(
+    mut sh: Shape,
+    freqs: &[f64],
+    bins: &[f64],
+    to_x: &dyn Fn(f64) -> f32,
+    area: [f32; 4],
+    shade: Option<&Theme>,
+    line: rune::Color,
+) -> Shape {
+    const FLOOR_DB: f64 = -90.0;
+    const CEILING_DB: f64 = -6.0;
+    const STEPS: usize = 6;
+
+    if bins.len() < 2 || freqs.len() != bins.len() {
+        return sh;
+    }
+
+    let [left, top, width, height] = area;
+    let bottom = top + height;
+    let points: Vec<[f32; 2]> = freqs
+        .iter()
+        .zip(bins)
+        .map(|(&hz, &db)| {
+            let level = ((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)).clamp(0.0, 1.0) as f32;
+            [to_x(hz).clamp(left, left + width), bottom - level * height]
+        })
+        .collect();
+
+    if let Some(theme) = shade {
+        let (from, to) = (theme.plot_spectrum_top(), argb(theme.t().eq_curve_spectrum_fill_bottom));
+
+        for step in 0..STEPS {
+            let at = |s: usize| top + height * s as f32 / STEPS as f32;
+            let (y0, y1) = (at(step), at(step + 1));
+
+            if points.iter().all(|p| p[1] >= y1) {
+                continue;
+            }
+
+            let mut slice: Vec<[f32; 2]> = points.iter().map(|p| [p[0], p[1].clamp(y0, y1)]).collect();
+            slice.push([points[points.len() - 1][0], y1]);
+            slice.push([points[0][0], y1]);
+            sh = sh.fill_crisp(slice, mix(from, to, (step as f32 + 0.5) / STEPS as f32));
+        }
+    }
+
+    sh.stroke(points, 1.0, line)
 }
 
 fn parse_hz_from_label(name: &str) -> Option<f64> {
@@ -1247,5 +1255,5 @@ fn parse_hz_from_label(name: &str) -> Option<f64> {
         return num.trim().parse::<f64>().ok().map(|v| v * 1000.0);
     }
 
-    clean.parse::<f64>().ok().filter(|&v| v >= 20.0 && v <= 20_000.0)
+    clean.parse::<f64>().ok().filter(|&v| (20.0..=20_000.0).contains(&v))
 }

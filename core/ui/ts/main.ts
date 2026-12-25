@@ -16,9 +16,11 @@ import {
   renderActivePreset,
   populatePresetDropdown,
   buildToneSharingPresetArchiveBlobs,
+  requestPresetLibraryStartupData,
   requestSignalPathTest,
   applyPresetFromLibrary,
 } from "./presets.js";
+import { initializeDataLibraries } from "./dataLibraries.js";
 import { buildImportSummaryMessage } from "./presets/archive.js";
 import { importArchiveRemoteResources, prepareArchiveRemoteResourcesForPreview, readArchiveRemoteRefs } from "./presets/remoteArchiveResources.js";
 import { initCompactMode, isCompact } from "./compactMode.js";
@@ -27,12 +29,13 @@ import { initCompactStage } from "./compactStage.js";
 import { installFetchLogger, renderLogEntries } from "./logging.js";
 import { scheduleDSPPerformancePlotUpdate } from "./dspPerformancePlot.js";
 import { handleIncomingMessage } from "./messages.js";
+import { onFirstStateApplied } from "./messages/stateHandlers.js";
 import { initializeTuner } from "./tuner.js";
 import { initFxSelector, refreshFxSelector } from "./fxSelector.js";
 import { themeSwitcher } from "./theme-switcher.js";
 import { startUiSettingsTracking } from "./windowSettings.js";
 import { renderFooterDemoAudio } from "./demoAudio.js";
-import { initDensitySelect, initZoomControls, initUserInputCalibrationControls } from "./settings.js";
+import { initDensitySelect, initZoomControls, initUserInputCalibrationControls, requestInputLevelling } from "./settings.js";
 import { initThemeFlyout } from "./themeFlyout.js";
 import { initNativeEditorToggle } from "./settings/nativeEditor.js";
 import { postMessage, requestLooperState } from "./bridge.js";
@@ -202,6 +205,9 @@ function initFooterActionsPopup(): void {
 
 
 async function bootstrap(): Promise<void> {
+  // Start fetching static data JSON in parallel with synchronous DOM wiring.
+  void initializeDataLibraries();
+
   configureToneSharingHostActions({
     buildImportSummaryMessage,
     buildToneSharingPresetArchiveBlobs,
@@ -341,15 +347,29 @@ async function bootstrap(): Promise<void> {
   };
   console.log("[JS] IPlugReceiveData registered on window");
 
-  postMessage({ type: "uiReady" });
-  // Asked for once something is listening: what the looper sent earlier went nowhere.
-  requestLooperState();
-  postMessage({ type: "getEffectCatalog" });
   initWindowChrome();
   initSystemStats();
   initSystemPower();
   postMessage({ type: "getTheme" });
-  requestAutomationState();
+
+  // Tier-2 startup data: deferred until after the first `state` paints the signal chain
+  // so preset/library queries never delay the initial chain view.
+  onFirstStateApplied(() => {
+    const dispatchDeferred = () => {
+      requestPresetLibraryStartupData();
+      requestLooperState();
+      requestAutomationState();
+      requestInputLevelling();
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => setTimeout(dispatchDeferred, 0));
+    } else {
+      setTimeout(dispatchDeferred, 0);
+    }
+  });
+
+  // Tier-1 startup: uiReady triggers a synchronous full state broadcast from the engine.
+  postMessage({ type: "uiReady" });
   postMessage({ type: "uiVisibility", visible: !document.hidden });
 
   document.addEventListener("visibilitychange", () => {

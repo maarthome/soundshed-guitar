@@ -1,33 +1,39 @@
 pub mod app_config;
 pub mod app_state;
 pub mod assets;
-pub mod blend_mix;
-pub mod bridge;
-pub mod chain_layout;
+pub mod backing_search;
+pub(crate) mod blend_mix;
+pub(crate) mod bridge;
+pub(crate) mod chain_layout;
 pub mod i18n;
-pub mod strings_en;
+pub(crate) mod strings_en;
 // The JUCE-embedding C ABI (a desktop editor inside the plugin window). Not on iOS, which runs the
 // UI as its own app.
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod embed_ffi;
-pub mod layouts;
-pub mod live_levels;
+pub(crate) mod layout_parse;
+pub(crate) mod layout_rules;
+pub(crate) mod layouts;
+pub(crate) mod live_levels;
 #[cfg(test)]
 mod logic_cases;
 pub mod model;
 pub mod model_ext;
-pub mod name_order;
-pub mod practice_projects;
-pub mod protocol;
-pub mod protocol_ext;
-pub mod rehearsal;
-pub mod saved_filters;
-pub mod signal_flow;
+pub(crate) mod name_order;
+pub(crate) mod practice_projects;
+pub(crate) mod protocol;
+pub(crate) mod protocol_ext;
+pub(crate) mod rehearsal;
+pub(crate) mod saved_filters;
+pub(crate) mod signal_flow;
+#[cfg(any(target_os = "ios", test))]
 pub mod small_alloc;
 pub mod text_field;
-pub mod theme;
+pub(crate) mod theme;
 pub mod ui;
-pub mod ui_shared;
+#[allow(dead_code)]
+pub(crate) mod ui_shared;
+pub(crate) mod wasm_descriptor;
 
 use app_state::AppState;
 use rune::{Key, KeyEvent, Tx, WakeKey, Waker};
@@ -57,6 +63,9 @@ pub fn poll_app(s: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
 
     s.text_focused = tx.text_focused();
     let repaint = s.poll_engine();
+    ui::designers::poll_layout_designer(s, tx);
+    ui::designers::poll_blend_editor(s, tx);
+    ui::designers::poll_composite_editor(s, tx);
 
     #[cfg(target_os = "ios")]
     if s.rehearsal_due(repaint) {
@@ -116,7 +125,8 @@ pub fn takes_key(s: &AppState, ev: &KeyEvent) -> bool {
         // Rune's own shortcuts (`on_key_app`) and text-field editing chords only while an input
         // actually has keyboard focus — never swallow host shortcuts (Cmd+Q, Cmd+W, Cmd+H, Cmd+`).
         return matches!(c, 'k' | 'o' | ',' | 's' | 'z' | 'y' | '=' | '+' | '-' | '0')
-            || (s.text_focused && matches!(c, 'a' | 'c' | 'v' | 'x'));
+            || (s.text_focused && matches!(c, 'a' | 'c' | 'v' | 'x'))
+            || (s.layout_designer.open && matches!(c, 'c' | 'v'));
     }
 
     let space = matches!(&ev.key, Key::Text(t) if t == " ") && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.cmd;
@@ -150,7 +160,7 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Key Learn capture when armed in MIDI & Automation modal
     if !s.client.ext.automation.key_learn_slot_id.is_empty() {
         if ev.key == Key::Escape {
-            s.proto.send("armKeyLearn", serde_json::json!({ "slotId": "" }));
+            s.proto.arm_key_learn("");
             s.client.ext.automation.key_learn_slot_id.clear();
             return true;
         }
@@ -181,7 +191,7 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     dd.move_highlight(1);
 
                     if let Some(idx) = dd.highlighted {
-                        tx.scroll_into_view(&format!("dd/{}/{idx}", dd.key));
+                        tx.scroll_into_view(format!("dd/{}/{idx}", dd.key));
                     }
                 }
 
@@ -192,7 +202,7 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     dd.move_highlight(-1);
 
                     if let Some(idx) = dd.highlighted {
-                        tx.scroll_into_view(&format!("dd/{}/{idx}", dd.key));
+                        tx.scroll_into_view(format!("dd/{}/{idx}", dd.key));
                     }
                 }
 
@@ -203,7 +213,7 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     dd.jump_first();
 
                     if let Some(idx) = dd.highlighted {
-                        tx.scroll_into_view(&format!("dd/{}/{idx}", dd.key));
+                        tx.scroll_into_view(format!("dd/{}/{idx}", dd.key));
                     }
                 }
 
@@ -214,17 +224,17 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     dd.jump_last();
 
                     if let Some(idx) = dd.highlighted {
-                        tx.scroll_into_view(&format!("dd/{}/{idx}", dd.key));
+                        tx.scroll_into_view(format!("dd/{}/{idx}", dd.key));
                     }
                 }
 
                 return true;
             }
             Key::Enter => {
-                if let Some(dd) = s.dropdown.take() {
-                    if let Some(idx) = dd.highlighted {
-                        (dd.on_pick)(s, idx);
-                    }
+                if let Some(dd) = s.dropdown.take()
+                    && let Some(idx) = dd.highlighted
+                {
+                    (dd.on_pick)(s, idx);
                 }
 
                 return true;
@@ -232,22 +242,21 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Text(t) if !ev.mods.ctrl && !ev.mods.alt && !ev.mods.cmd && t.chars().count() == 1 => {
                 if let Some(ch) = t.chars().next() {
                     if ch == ' ' {
-                        if let Some(dd) = s.dropdown.take() {
-                            if let Some(idx) = dd.highlighted {
-                                (dd.on_pick)(s, idx);
-                            }
+                        if let Some(dd) = s.dropdown.take()
+                            && let Some(idx) = dd.highlighted
+                        {
+                            (dd.on_pick)(s, idx);
                         }
 
                         return true;
                     }
 
                     if ch.is_alphanumeric() {
-                        if let Some(dd) = &mut s.dropdown {
-                            if dd.jump_typeahead(ch) {
-                                if let Some(idx) = dd.highlighted {
-                                    tx.scroll_into_view(&format!("dd/{}/{idx}", dd.key));
-                                }
-                            }
+                        if let Some(dd) = &mut s.dropdown
+                            && dd.jump_typeahead(ch)
+                            && let Some(idx) = dd.highlighted
+                        {
+                            tx.scroll_into_view(format!("dd/{}/{idx}", dd.key));
                         }
 
                         return true;
@@ -256,6 +265,13 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => {}
         }
+    }
+
+    if s.layout_designer.open
+        && !s.command_palette_open
+        && ui::designers::layout_designer_key(s, ev, chord_char(ev), tx.text_focused())
+    {
+        return true;
     }
 
     // Command Palette Up/Down/Enter keyboard navigation
@@ -277,26 +293,19 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
 
-    // FX Library Enter picks first matching effect
-    if s.effect_picker.is_some() && ev.key == Key::Enter {
-        if ui::chain::pick_first_effect_picker_item(s) {
-            return true;
-        }
+    let step = i32::from(ev.key == Key::Down) - i32::from(ev.key == Key::Up);
+
+    if step != 0 && ui::chain::step_fx_picker_focus(s, step, tx) {
+        return true;
+    }
+
+    if ui::library::keyboard::on_key(s, ev) {
+        return true;
     }
 
     match &ev.key {
         Key::Escape => {
-            // An open dropdown list or the Scale Guide setup closes first, leaving the modal under it.
-            if s.dropdown.is_some() {
-                s.dropdown = None;
-                return true;
-            }
-
-            if s.sg_setup_open {
-                s.sg_setup_open = false;
-                return true;
-            }
-
+            // Inline value / name editors cancel first, leaving any underlying modal open.
             if s.editing_knob.is_some() {
                 s.editing_knob = None;
                 return true;
@@ -312,73 +321,31 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
 
-            if s.tuner_ref_editing {
-                s.tuner_ref_editing = false;
-                return true;
-            }
-
-            if s.metronome_bpm_editing {
-                s.metronome_bpm_editing = false;
-                return true;
-            }
-
             if s.setlist_bank_editor_open() {
                 s.setlist_editing_bank = None;
                 return true;
             }
 
-            if s.confirm_modal.is_some() {
-                s.confirm_modal = None;
-                return true;
-            }
-
-            if s.midi_add_target_open {
-                s.midi_add_target_open = false;
-                return true;
-            }
-
-            if s.save_preset_folder_open {
-                s.save_preset_folder_open = false;
-                return true;
-            }
-
-            if s.input_levelling_modal_open {
-                s.input_levelling_modal_open = false;
-                s.proto.send("stopInputLevellingTraining", serde_json::json!({}));
-                return true;
-            }
-
-            if s.looper_projects_open {
-                s.looper_projects_open = false;
-                return true;
-            }
-
-            if s.looper_options_open {
-                s.looper_options_open = false;
-                return true;
-            }
-
-            if s.command_palette_open {
-                s.command_palette_open = false;
-                return true;
-            }
-
-            if s.pending_preset_action.is_some() {
-                s.pending_preset_action = None;
-                return true;
-            }
-
-            if s.client.ext.other_input_hint.suggested_mode.is_some() {
-                s.dismiss_other_input_hint();
-                return true;
-            }
-
-            // One layer at a time: a menu opened from a modal closes, leaving the modal.
+            // One layer at a time: sub-popovers and menus close before their parent modal.
             if s.close_top_layer() {
                 return true;
             }
 
-            if s.page == model::Page::Tones && s.tones_tab == 2 && s.client.ext.t3k_selected_tone.is_some() {
+            if s.page == model::Page::Jam && s.jam_section == app_state::JamSection::PracticeTool {
+                if s.pt_editing_loop_idx.take().is_some() {
+                    return true;
+                }
+
+                if s.client.ext.practice.active_loop_idx.is_some() {
+                    s.let_go_of_practice_loop();
+                    return true;
+                }
+            }
+
+            if s.page == model::Page::Tones
+                && s.tones_tab == app_state::TonesTab::Tone3000
+                && s.client.ext.t3k_selected_tone.is_some()
+            {
                 s.client.ext.t3k_selected_tone = None;
                 return true;
             }
@@ -389,6 +356,11 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
 
             false
+        }
+        // These open something in New Riff's place, so they ask about its take as Cancel does.
+        _ if matches!(chord_char(ev), Some('k' | 'o' | ',')) && s.riff_take_at_risk() => {
+            s.request_close_riff();
+            true
         }
         _ if chord_char(ev) == Some('k') => {
             let opening = !s.command_palette_open;
@@ -403,9 +375,7 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         _ if chord_char(ev) == Some('o') => {
-            let opening = !s.preset_chooser_open;
-            s.close_all_popovers();
-            s.preset_chooser_open = opening;
+            s.toggle_preset_chooser();
             true
         }
         _ if chord_char(ev) == Some(',') => {
@@ -481,6 +451,43 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
             true
         }
+        // Practice Tool shortcuts (matching practiceTool/workspace.ts):
+        // Space = play/pause (standalone), R = jump back, [ / ] = speed ±5%.
+        Key::Text(t)
+            if !in_text
+                && !ev.mods.ctrl
+                && !ev.mods.alt
+                && !ev.mods.cmd
+                && s.page == model::Page::Jam
+                && s.jam_section == app_state::JamSection::PracticeTool
+                && !s.is_heavy_modal_open() =>
+        {
+            let has_track = !s.client.ext.practice.file_path.is_empty();
+
+            match t.as_str() {
+                " " if s.client.ext.environment.standalone && has_track => {
+                    let action = if s.client.ext.practice.transport == "playing" {
+                        "pause"
+                    } else {
+                        "play"
+                    };
+                    s.proto
+                        .practice_cmd("setPracticeToolTransport", serde_json::json!({ "action": action }));
+                    true
+                }
+                "r" | "R" if has_track => {
+                    s.practice_jump_back();
+                    true
+                }
+                "[" | "]" if has_track => {
+                    let delta = if t == "[" { -0.05 } else { 0.05 };
+                    let next = s.client.ext.practice.speed + delta;
+                    s.set_practice_fader(app_state::PracticeFader::Speed, next, true);
+                    true
+                }
+                _ => false,
+            }
+        }
         // Play-page ergonomic shortcuts: Space = bypass selected node, Delete = remove node / collapse split, F2 = rename.
         // In a plugin Space is the DAW's transport (`takes_key`).
         Key::Text(t)
@@ -495,20 +502,24 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         {
             let nid = s.selected_node_id.clone();
 
-            if !nid.is_empty() && nid != model::INPUT_NODE_ID && nid != model::OUTPUT_NODE_ID {
-                if let Some(enabled) = s
+            if !nid.is_empty()
+                && nid != model::INPUT_NODE_ID
+                && nid != model::OUTPUT_NODE_ID
+                && let Some(enabled) = s
                     .client
                     .active_preset
                     .as_ref()
                     .and_then(|p| p.graph.find_node(&nid))
                     .map(|n| n.enabled)
-                {
-                    s.proto.set_node_bypassed(&mut s.client, &nid, enabled);
-                    return true;
-                }
+            {
+                s.proto.set_node_bypassed(&mut s.client, &nid, enabled);
+                return true;
             }
 
             false
+        }
+        Key::Delete if !in_text && s.page == model::Page::Setlist && !s.is_heavy_modal_open() => {
+            s.ask_clear_current_pad()
         }
         Key::Delete
             if !in_text && matches!(s.page, model::Page::Chain | model::Page::Effect) && !s.is_heavy_modal_open() =>
@@ -589,18 +600,20 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             && matches!(s.page, model::Page::Chain | model::Page::Effect)
             && !s.is_heavy_modal_open() =>
         {
-            if ev.mods.shift {
-                if let Some((sid, title)) = s.client.active_preset.as_ref().and_then(|p| {
+            if ev.mods.shift
+                && let Some((sid, title)) = s.client.active_preset.as_ref().and_then(|p| {
                     p.scenes
                         .iter()
                         .find(|sc| sc.id == s.client.active_scene_id)
                         .or_else(|| p.scenes.first())
                         .map(|sc| (sc.id.clone(), sc.title.clone()))
-                }) {
-                    s.scene_rename_id = Some(sid);
-                    s.scene_rename_edit = crate::text_field::TextEdit::new(&title);
-                    return true;
-                }
+                })
+            {
+                s.scene_rename_id = Some(sid.clone());
+                s.scene_rename_edit = crate::text_field::TextEdit::new(&title);
+                s.pending_focus_key = Some(format!("sc/ren-input/{sid}"));
+                tx.focus(format!("sc/ren-input/{sid}"), true);
+                return true;
             }
 
             let nid = s.selected_node_id.clone();
@@ -613,8 +626,10 @@ pub fn on_key_app(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     .and_then(|p| p.graph.find_node(&nid))
                     .map(|n| s.client.node_display_name(n))
                     .unwrap_or_default();
-                s.effect_rename_node_id = Some(nid);
+                s.effect_rename_node_id = Some(nid.clone());
                 s.effect_rename_edit = crate::text_field::TextEdit::new(&cur);
+                s.pending_focus_key = Some(format!("eff/ren-input/{nid}"));
+                tx.focus(format!("eff/ren-input/{nid}"), true);
                 return true;
             }
 
@@ -790,5 +805,195 @@ mod key_tests {
         assert!(same_mapped_key("a", "A"));
         assert!(!same_mapped_key("F2", "f2"));
         assert!(same_mapped_key("ArrowUp", "ArrowUp"));
+    }
+
+    #[test]
+    fn play_actions_land_without_fade_and_chooser_stays_open() {
+        use rune::{Env, Runtime};
+
+        let element_by_key = |rt: &Runtime<AppState>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("expected element with key {key:?}"))
+        };
+        let assert_no_exiting = |rt: &Runtime<AppState>, ctx: &str| {
+            let exiting: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.exiting)
+                .map(|e| e.path)
+                .collect();
+            assert!(exiting.is_empty(), "{ctx}: unexpected exiting elements: {exiting:?}");
+        };
+
+        let mut s = AppState::for_ui_tests();
+        s.viewport = [1280.0, 820.0];
+        let mut rt = Runtime::new(s, ui::shell::view, (1280.0, 820.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        // Second frame settles initial on_layout viewport sync.
+        rt.frame(1.0 / 60.0);
+
+        // 1. Selecting another effect node in split Play view activates on pointer_down with no fade.
+        let other_node = rt
+            .state
+            .client
+            .active_preset
+            .as_ref()
+            .unwrap()
+            .graph
+            .nodes
+            .iter()
+            .find(|n| {
+                n.id != crate::model::INPUT_NODE_ID
+                    && n.id != crate::model::OUTPUT_NODE_ID
+                    && n.id != rt.state.selected_node_id
+            })
+            .expect("demo preset has at least two effect nodes")
+            .id
+            .clone();
+        let node_key = format!("node/{other_node}");
+        let (nx, ny) = rt.find(&node_key).expect("chain node card laid out");
+        rt.pointer_down(nx, ny);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected_node_id, other_node, "selects on mouse down");
+        let shell = element_by_key(&rt, &format!("effect-shell/{other_node}"));
+        assert_eq!(shell.opacity, 1.0, "new effect panel mounts at full opacity");
+        assert_eq!(shell.rect, shell.target, "new effect panel lands at target rect");
+        assert_no_exiting(&rt, "after switching selected effect");
+        rt.pointer_up(nx, ny);
+        rt.frame(1.0 / 60.0);
+
+        // 2. Opening the preset chooser lands immediately, clicking a row keeps it open, and closing lands immediately.
+        rt.click("preset/pill");
+        assert!(rt.state.preset_chooser_open);
+        let card = element_by_key(&rt, "preset-chooser/card");
+        assert_eq!(card.opacity, 1.0, "preset chooser opens at full opacity");
+        assert_eq!(card.rect, card.target, "preset chooser opens at target rect");
+        assert_no_exiting(&rt, "after opening preset chooser");
+
+        let target_preset = rt
+            .state
+            .client
+            .preset_list
+            .iter()
+            .find(|p| p.id != rt.state.client.active_preset_id)
+            .expect("demo preset list has another preset")
+            .id
+            .clone();
+        rt.click(&format!("pc/row/{target_preset}"));
+        assert!(rt.state.preset_chooser_open, "chooser stays open while auditioning");
+        assert_eq!(rt.state.client.loading_preset_id, target_preset);
+        assert_no_exiting(&rt, "after selecting a preset row");
+
+        rt.click("pc/close");
+        assert!(!rt.state.preset_chooser_open);
+        assert!(rt.find("preset-chooser/card").is_none());
+        assert_no_exiting(&rt, "after closing preset chooser");
+
+        // 3. Opening and closing the tuner lands immediately; pitch updates move the live puck.
+        rt.click("ft/tuner");
+        assert!(rt.state.tuner_modal_open);
+        let puck = element_by_key(&rt, "tuner/puck");
+        assert_eq!(puck.opacity, 1.0, "tuner opens at full opacity");
+        assert_no_exiting(&rt, "after opening tuner");
+
+        rt.click("tuner/close");
+        assert!(!rt.state.tuner_modal_open);
+        assert!(rt.find("tuner/puck").is_none());
+        assert_no_exiting(&rt, "after closing tuner");
+
+        // 4. With ui.transitionAnimations turned on, overlays fade in and out again.
+        rt.state.client.ext.app_settings.insert(
+            crate::app_config::UI_TRANSITION_ANIMATIONS.to_string(),
+            serde_json::json!(true),
+        );
+        rt.click("preset/pill");
+        let fading_in = element_by_key(&rt, "preset-chooser/card");
+        assert!(
+            fading_in.opacity < 1.0,
+            "transition animations on: chooser fades in (opacity={})",
+            fading_in.opacity
+        );
+        rt.click("pc/close");
+        assert!(
+            rt.elements().iter().any(|e| e.exiting),
+            "transition animations on: closing chooser plays exit fade"
+        );
+    }
+
+    #[test]
+    fn a_plugin_footer_has_no_rec_or_tap() {
+        use rune::{Env, Runtime};
+
+        let shown = |standalone: bool, riffs: bool, size: [f32; 2], sheet: bool, keys: &[&str]| -> Vec<bool> {
+            let mut s = AppState::for_ui_tests();
+            s.viewport = size;
+            s.client.ext.environment.standalone = standalone;
+            s.client
+                .ext
+                .app_settings
+                .insert("features.riffLibrary.enabled".to_string(), serde_json::json!(riffs));
+            s.options_sheet_open = sheet;
+            let mut rt = Runtime::new(s, ui::shell::view, (size[0], size[1]), Env::new(true, 1.0));
+            rt.frame(0.0);
+            rt.frame(1.0 / 60.0);
+            keys.iter().map(|key| rt.find(key).is_some()).collect()
+        };
+
+        // Rec and TAP, then what stays beside them.
+        let wide = ["ft/rec", "ft/tap", "ft/metro-modal", "ft/tuner"];
+        assert_eq!(
+            shown(true, true, [1600.0, 900.0], false, &wide),
+            [true, true, true, true]
+        );
+        assert_eq!(
+            shown(true, false, [1600.0, 900.0], false, &wide),
+            [false, true, true, true]
+        );
+        assert_eq!(
+            shown(false, true, [1600.0, 900.0], false, &wide),
+            [false, false, true, true]
+        );
+
+        let sheet = ["opt/rec", "opt/tap", "opt/metro"];
+        assert_eq!(shown(true, true, [1024.0, 700.0], true, &sheet), [true, true, true]);
+        assert_eq!(shown(false, true, [1024.0, 700.0], true, &sheet), [false, false, true]);
+    }
+
+    #[test]
+    fn practice_tool_keyboard_shortcuts_control_speed_seek_and_loop() {
+        let mut s = AppState::for_ui_tests();
+        s.page = model::Page::Jam;
+        s.jam_section = app_state::JamSection::PracticeTool;
+        s.client.ext.practice.file_path = "track.wav".to_string();
+        s.client.ext.practice.duration_sec = 60.0;
+        s.client.ext.practice.position_sec = 12.0;
+        s.client.ext.practice.speed = 1.0;
+        s.client.ext.practice.saved_loops.push(model_ext::PracticeLoopItem {
+            start_sec: 4.0,
+            end_sec: 16.0,
+            ..Default::default()
+        });
+        s.client.ext.practice.active_loop_idx = Some(0);
+
+        let mut tx = Tx::default();
+        assert!(on_key_app(&mut s, &ev(Key::Text("[".into()), false), &mut tx));
+        assert!((s.client.ext.practice.speed - 0.95).abs() < 1e-6);
+
+        assert!(on_key_app(&mut s, &ev(Key::Text("]".into()), false), &mut tx));
+        assert!((s.client.ext.practice.speed - 1.0).abs() < 1e-6);
+
+        assert!(on_key_app(&mut s, &ev(Key::Text("r".into()), false), &mut tx));
+        assert!((s.client.ext.practice.position_sec - 4.0).abs() < 1e-6);
+
+        assert!(on_key_app(&mut s, &ev(Key::Escape, false), &mut tx));
+        assert!(s.client.ext.practice.active_loop_idx.is_none());
+
+        // Without an active loop, R goes back to the point clicked last, or the start of the track.
+        s.jam_ui.jump_back_point = Some(7.0);
+        s.client.ext.practice.position_sec = 12.0;
+        assert!(on_key_app(&mut s, &ev(Key::Text("R".into()), false), &mut tx));
+        assert!((s.client.ext.practice.position_sec - 7.0).abs() < 1e-6);
     }
 }

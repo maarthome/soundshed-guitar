@@ -637,6 +637,26 @@ export function sendLooperCommand(command: string): void {
   postMessage({ type: "looperCommand", command });
 }
 
+/** Auto Record's switch and length; the engine answers with autoRecordState. */
+export function setAutoRecord(settings: { enabled?: boolean; seconds?: number }): void {
+  postMessage({ type: "setAutoRecord", ...settings });
+}
+
+export function getAutoRecordState(): void {
+  postMessage({ type: "getAutoRecordState" });
+}
+
+/** The user threw the unsaved take away. The engine lets go of Auto Record's, and of the playing it
+ * was made from (riffCaptureCanceled); any other take waits until the next one. */
+export function discardRiffTake(takeId: string): void {
+  postMessage({ type: "discardRiffTake", takeId });
+}
+
+/** Offers what Auto Record holds as a riff take (riffCaptureStopped, source "autoRecord"). */
+export function keepAutoRecord(): void {
+  postMessage({ type: "keepAutoRecord" });
+}
+
 /** Looper settings, any of setLooper's fields. */
 export function sendLooperSettings(settings: Record<string, unknown>): void {
   postMessage({ type: "setLooper", ...settings });
@@ -703,4 +723,25 @@ export function sendRetoneLooperLayers(layerIds: string[] | "all", revert = fals
 /** A riff take as a new layer, rendered through the current rig. */
 export function sendAddRiffAsLooperLayer(takeId: string): void {
   postMessage({ type: "addRiffAsLooperLayer", takeId });
+}
+
+/** Puts back all a slot held before something else was heard in it. */
+export function restoreNodeResource(
+  nodeId: string,
+  resourceType: string,
+  original: { id: string; filePath: string; parameterValue?: number; source?: Record<string, string> },
+  resourceIndex?: number,
+  exposedResourceId?: string,
+): void {
+  postMessage({
+    type: "updateNodeResource",
+    nodeId,
+    resourceType,
+    resourceId: original.id,
+    filePath: original.filePath,
+    source: original.source,
+    resourceIndex,
+    parameterValue: original.parameterValue,
+    exposedResourceId,
+  });
 }

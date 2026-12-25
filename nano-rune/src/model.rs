@@ -1,8 +1,7 @@
-#![allow(dead_code)]
-
 use crate::app_config;
 use crate::i18n::tr;
 use crate::model_ext::ExtendedState;
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const INPUT_NODE_ID: &str = "__input__";
@@ -19,12 +18,100 @@ pub const GUID_GRAPHIC_EQ: &str = app_config::effect_guids::EQ_GRAPHIC;
 pub const GUID_SPLITTER: &str = app_config::effect_guids::SPLITTER;
 pub const GUID_MIXER: &str = app_config::effect_guids::MIXER;
 
+/// Canonical classification of well-known built-in effect types so views can match on an enum
+/// instead of repeating ad-hoc case-insensitive GUID chains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EffectKind {
+    NamAmp,
+    NamPedal,
+    NamBlend,
+    IrCab,
+    SimpleCab,
+    ParametricEq,
+    GraphicEq,
+    PitchTrackingEq,
+    DynamicsGate,
+    MultibandGate,
+    MultibandComp,
+    MultibandDist,
+    InputAnalyzer,
+    Spatial3d,
+    PitchShift,
+    Harmonizer,
+    TransposeStft,
+    TransposeHybrid,
+    PickupMatch,
+    PluginHost,
+    WasmHost,
+    Splitter,
+    Mixer,
+    Generic,
+}
+
+impl EffectKind {
+    pub fn from_type_id(node_type: &str) -> Self {
+        use crate::model_ext::*;
+
+        if node_type.eq_ignore_ascii_case(GUID_NAM_AMP) {
+            Self::NamAmp
+        } else if node_type.eq_ignore_ascii_case(GUID_NAM_PEDAL) {
+            Self::NamPedal
+        } else if node_type.eq_ignore_ascii_case(GUID_AMP_NAM_BLEND) {
+            Self::NamBlend
+        } else if node_type.eq_ignore_ascii_case(GUID_IR_CAB) {
+            Self::IrCab
+        } else if node_type.eq_ignore_ascii_case(GUID_SIMPLE_CAB) {
+            Self::SimpleCab
+        } else if node_type.eq_ignore_ascii_case(GUID_PARAMETRIC_EQ) {
+            Self::ParametricEq
+        } else if node_type.eq_ignore_ascii_case(GUID_GRAPHIC_EQ) {
+            Self::GraphicEq
+        } else if node_type.eq_ignore_ascii_case(GUID_EQ_PITCH_TRACKING) {
+            Self::PitchTrackingEq
+        } else if node_type.eq_ignore_ascii_case(GUID_DYNAMICS_GATE) {
+            Self::DynamicsGate
+        } else if node_type.eq_ignore_ascii_case(GUID_MULTIBAND_GATE) {
+            Self::MultibandGate
+        } else if node_type.eq_ignore_ascii_case(GUID_MULTIBAND_COMP) {
+            Self::MultibandComp
+        } else if node_type.eq_ignore_ascii_case(GUID_MULTIBAND_DIST) {
+            Self::MultibandDist
+        } else if node_type.eq_ignore_ascii_case(GUID_INPUT_ANALYZER) {
+            Self::InputAnalyzer
+        } else if node_type.eq_ignore_ascii_case(GUID_SPATIAL_3D) {
+            Self::Spatial3d
+        } else if node_type.eq_ignore_ascii_case(GUID_PITCH_SHIFT) {
+            Self::PitchShift
+        } else if node_type.eq_ignore_ascii_case(GUID_HARMONIZER) {
+            Self::Harmonizer
+        } else if node_type.eq_ignore_ascii_case(GUID_TRANSPOSE_STFT) {
+            Self::TransposeStft
+        } else if node_type.eq_ignore_ascii_case(GUID_TRANSPOSE_HYBRID) {
+            Self::TransposeHybrid
+        } else if node_type.eq_ignore_ascii_case(GUID_PICKUP_MATCH) {
+            Self::PickupMatch
+        } else if node_type.eq_ignore_ascii_case(GUID_PLUGIN_HOST) {
+            Self::PluginHost
+        } else if node_type.eq_ignore_ascii_case(GUID_WASM_HOST) {
+            Self::WasmHost
+        } else if node_type.eq_ignore_ascii_case(GUID_SPLITTER) {
+            Self::Splitter
+        } else if node_type.eq_ignore_ascii_case(GUID_MIXER) {
+            Self::Mixer
+        } else {
+            Self::Generic
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResourceRef {
     pub resource_type: String,
     pub resource_id: String,
     pub file_path: String,
     pub embedded_id: String,
+    /// What the preset records about the file: its provider, its hash.
+    pub source: Value,
 }
 
 impl ResourceRef {
@@ -37,6 +124,8 @@ impl ResourceRef {
 pub struct GraphNode {
     pub id: String,
     pub node_type: String,
+    /// What the preset files the node under, when it says: a Neural FX pedal is "fx", its type "amp".
+    pub category: String,
     pub title: String,
     pub label: String,
     pub enabled: bool,
@@ -48,6 +137,10 @@ pub struct GraphNode {
 }
 
 impl GraphNode {
+    pub fn effect_kind(&self) -> EffectKind {
+        EffectKind::from_type_id(&self.node_type)
+    }
+
     pub fn param(&self, key: &str, default: f64) -> f64 {
         self.params.get(key).copied().unwrap_or(default)
     }
@@ -130,6 +223,7 @@ pub struct PresetSummary {
 pub struct ParamLabelInfo {
     pub group: String,
     pub subgroup: String,
+    pub icon: String,
     pub detail: String,
 }
 
@@ -228,6 +322,13 @@ pub struct LibraryResource {
     pub pack_key: String,
     /// The pack's title; empty when the pack carries none (named from its models when grouped).
     pub pack_title: String,
+    pub description: String,
+    /// The entry's metadata as the engine sent it, by key.
+    pub metadata: std::sync::Arc<[(String, String)]>,
+    /// The hash of the file's bytes, which an index entry of the same file has too.
+    pub file_hash: String,
+    /// The presets, blends, combos and chains that use it.
+    pub used_by: std::sync::Arc<[crate::model_ext::ResourceUse]>,
 }
 
 #[derive(Clone, Debug)]
@@ -406,7 +507,6 @@ pub struct TelemetryState {
     pub input: LevelReading,
     pub output: LevelReading,
     pub nodes: HashMap<String, LevelReading>,
-    pub dsp_load_percent: f64,
     pub sample_rate: f64,
 }
 
@@ -447,7 +547,7 @@ pub enum PickerTarget {
     ReplaceNode(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ResourcePickerState {
     pub node_id: String,
     pub resource_type: String,
@@ -456,6 +556,7 @@ pub struct ResourcePickerState {
     pub category: String,
     pub original_resource_id: String,
     pub original_file_path: String,
+    pub original_source: Value,
 }
 
 #[derive(Clone, Debug)]
@@ -492,7 +593,7 @@ pub fn is_toggle_param(p: &EffectParamInfo) -> bool {
 }
 
 pub fn is_switch_param(p: &EffectParamInfo) -> bool {
-    is_toggle_param(p) || (p.labels.len() == 2 && p.min_value == 0.0 && p.max_value == 1.0)
+    is_toggle_param(p)
 }
 
 pub fn is_enum_param(p: &EffectParamInfo) -> bool {
@@ -687,6 +788,8 @@ pub struct ChainHistory {
     pub active_slot_b: bool,
     pub slot_a: Option<SignalGraph>,
     pub slot_b: Option<SignalGraph>,
+    /// The undo and redo steps of whichever of A and B is not playing.
+    pub other_steps: (Vec<SignalGraph>, Vec<SignalGraph>),
     /// The node a knob last moved on, and when: moves on it that follow within
     /// PARAM_COALESCE_MS are one undo step, as the WebView's 320 ms commit debounce makes a drag.
     pub last_param_edit: Option<(String, std::time::Instant)>,
@@ -703,6 +806,7 @@ impl ChainHistory {
             self.redo_stack.clear();
             self.slot_a = None;
             self.slot_b = None;
+            self.other_steps = Default::default();
             self.active_slot_b = false;
             self.last_param_edit = None;
         }
@@ -741,8 +845,11 @@ pub struct ClientState {
     pub zoom: f32,
     pub density: DensityMode,
     pub active_preset_id: String,
+    pub loading_preset_id: String,
     pub active_scene_id: String,
     pub active_preset_dirty: bool,
+    /// The rigs whose unsaved edits the user let go for a load that has not answered yet.
+    pub let_go_edits: Vec<String>,
     pub active_preset_created: bool,
     pub active_preset: Option<Preset>,
     pub preset_list: Vec<PresetSummary>,
@@ -758,8 +865,6 @@ pub struct ClientState {
     pub demo_playing: bool,
     pub demo_repeat: bool,
     pub demo_render_sample_rate: i32,
-    pub metronome_bpm: f64,
-    pub metronome_enabled: bool,
     pub response_curve: Option<ResponseCurve>,
     pub response_bands_db: Vec<Vec<f64>>,
     pub response_summary: BTreeMap<String, f64>,
@@ -778,6 +883,9 @@ pub struct ClientState {
     pub pending_ui_view_state: Option<serde_json::Value>,
     pub pending_dropped_files: Vec<String>,
     pub preset_saved_seq: u64,
+    /// Latest raw `effectPresets` payload from the engine so presets arriving before
+    /// `effectCatalog` (or across catalog refreshes) are re-applied cleanly.
+    pub cached_effect_presets: Option<serde_json::Value>,
     pub ext: ExtendedState,
 }
 
@@ -789,8 +897,10 @@ impl Default for ClientState {
             zoom: 1.0,
             density: DensityMode::Auto,
             active_preset_id: String::new(),
+            loading_preset_id: String::new(),
             active_scene_id: String::new(),
             active_preset_dirty: false,
+            let_go_edits: Vec::new(),
             active_preset_created: false,
             active_preset: None,
             preset_list: Vec::new(),
@@ -809,8 +919,6 @@ impl Default for ClientState {
             demo_playing: false,
             demo_repeat: false,
             demo_render_sample_rate: 0,
-            metronome_bpm: 120.0,
-            metronome_enabled: false,
             response_curve: None,
             response_bands_db: Vec::new(),
             response_summary: BTreeMap::new(),
@@ -828,6 +936,7 @@ impl Default for ClientState {
             pending_ui_view_state: None,
             pending_dropped_files: Vec::new(),
             preset_saved_seq: 0,
+            cached_effect_presets: None,
             ext: ExtendedState::default(),
         }
     }
@@ -838,11 +947,103 @@ impl ClientState {
         self.toast = Some(msg.into());
         self.toast_at = Some(std::time::Instant::now());
     }
+
+    /// Whether a rig in the mix has unsaved edits, on screen or not.
+    pub fn rig_unsaved(&self, preset_id: &str) -> bool {
+        if preset_id == self.active_preset_id {
+            self.active_preset_dirty
+        } else {
+            self.ext.mixer.slots.get(preset_id).is_some_and(|x| x.unsaved)
+        }
+    }
+
+    /// Whether a rig other than the one on screen has unsaved edits.
+    pub fn other_rig_unsaved(&self) -> bool {
+        let rigs = &self.ext.mixer.active_preset_ids;
+        rigs.iter()
+            .any(|id| *id != self.active_preset_id && self.rig_unsaved(id))
+    }
+
+    /// Whether loading something else would lose unsaved edits.
+    pub fn any_rig_unsaved(&self) -> bool {
+        (self.active_preset_dirty && self.active_preset.is_some()) || self.other_rig_unsaved()
+    }
+
+    /// The user let every unsaved edit go, for a load. The engine still has them until it loads.
+    pub fn let_edits_go(&mut self) {
+        let mut rigs = self.ext.mixer.active_preset_ids.clone();
+
+        if !rigs.contains(&self.active_preset_id) {
+            rigs.push(self.active_preset_id.clone());
+        }
+
+        rigs.retain(|id| self.rig_unsaved(id));
+        self.mark_rigs(&rigs, false);
+        self.let_go_edits = rigs;
+    }
+
+    /// The load failed, so the edits let go for it are still there to be asked about.
+    pub fn take_back_edits(&mut self) {
+        let rigs = std::mem::take(&mut self.let_go_edits);
+        self.mark_rigs(&rigs, true);
+    }
+
+    fn mark_rigs(&mut self, rigs: &[String], unsaved: bool) {
+        for id in rigs {
+            if *id == self.active_preset_id {
+                self.active_preset_dirty = unsaved;
+            } else if let Some(slot) = self.ext.mixer.slots.get_mut(id) {
+                slot.unsaved = unsaved;
+            }
+        }
+    }
+}
+
+/// Maps any legacy effect alias or retired GUID from `core/protocol/effect-aliases.json`
+/// to its canonical EffectGuids UUID. Unknown/composite/custom IDs are returned unchanged.
+pub fn canonical_effect_type(raw: &str) -> &str {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    static ALIASES: OnceLock<HashMap<String, String>> = OnceLock::new();
+    let map = ALIASES.get_or_init(|| {
+        let mut out = HashMap::new();
+
+        if let Ok(doc) =
+            serde_json::from_str::<serde_json::Value>(include_str!("../../core/protocol/effect-aliases.json"))
+            && let Some(effects) = doc.get("effects").and_then(|v| v.as_object())
+        {
+            for entry in effects.values() {
+                let Some(guid) = entry.get("guid").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+
+                if let Some(arr) = entry.get("aliases").and_then(|v| v.as_array()) {
+                    for a in arr.iter().filter_map(|v| v.as_str()) {
+                        out.insert(a.to_ascii_lowercase(), guid.to_string());
+                    }
+                }
+
+                if let Some(ret) = entry.get("retiredTypes").and_then(|v| v.as_object()) {
+                    for v in ret.values().filter_map(|v| v.as_str()) {
+                        out.insert(v.to_ascii_lowercase(), guid.to_string());
+                    }
+                }
+            }
+        }
+
+        out
+    });
+
+    map.get(&raw.to_ascii_lowercase()).map(String::as_str).unwrap_or(raw)
 }
 
 impl ClientState {
     pub fn find_effect_type(&self, t: &str) -> Option<&EffectTypeInfo> {
-        self.catalog.iter().find(|e| e.effect_type.eq_ignore_ascii_case(t))
+        let canon = canonical_effect_type(t);
+        self.catalog
+            .iter()
+            .find(|e| e.effect_type.eq_ignore_ascii_case(canon) || e.effect_type.eq_ignore_ascii_case(t))
     }
 
     pub fn find_preset_summary(&self, id: &str) -> Option<&PresetSummary> {
@@ -902,10 +1103,10 @@ impl ClientState {
             None
         }
 
-        if let Some(list) = self.resources.get(res_type) {
-            if let Some(found) = search_list(list, id) {
-                return Some(found);
-            }
+        if let Some(list) = self.resources.get(res_type)
+            && let Some(found) = search_list(list, id)
+        {
+            return Some(found);
         }
 
         for list in self.resources.values() {
@@ -918,10 +1119,10 @@ impl ClientState {
     }
 
     pub fn preset_title(&self) -> String {
-        if let Some(p) = &self.active_preset {
-            if !p.name.is_empty() {
-                return p.name.clone();
-            }
+        if let Some(p) = &self.active_preset
+            && !p.name.is_empty()
+        {
+            return p.name.clone();
         }
 
         if let Some(s) = self.find_preset_summary(&self.active_preset_id) {
@@ -947,6 +1148,24 @@ impl ClientState {
             return title.to_string();
         }
 
+        self.node_automatic_name(node)
+    }
+
+    /// The name a node shows when the user has not given it one.
+    pub fn node_automatic_name(&self, node: &GraphNode) -> String {
+        let id_in = |key: &str| node.config.get(key).filter(|id| !id.is_empty());
+        let blend = id_in("blendId").and_then(|id| self.ext.blends.iter().find(|b| b.id == *id));
+
+        if let Some(blend) = blend.filter(|b| !b.name.is_empty()) {
+            return blend.name.clone();
+        }
+
+        let custom = id_in("customEffectId").and_then(|id| self.ext.custom_effects.iter().find(|c| c.id == *id));
+
+        if let Some(custom) = custom.filter(|c| !c.name.is_empty()) {
+            return custom.name.clone();
+        }
+
         // Resource-backed nodes (NAM amp/pedal, IR cab) show loaded model/IR name(s).
         let type_info = self.find_effect_type(&node.node_type);
 
@@ -956,23 +1175,21 @@ impl ClientState {
 
             for i in 0..count {
                 if let Some(res) = node.resource_at(i) {
-                    if !res.resource_id.is_empty() {
-                        if let Some(lib) = self.find_library_resource(&res.resource_type, &res.resource_id) {
-                            if !lib.name.is_empty() {
-                                names.push(lib.name.clone());
-                                continue;
-                            }
-                        }
+                    if !res.resource_id.is_empty()
+                        && let Some(lib) = self.find_library_resource(&res.resource_type, &res.resource_id)
+                        && !lib.name.is_empty()
+                    {
+                        names.push(lib.name.clone());
+                        continue;
                     }
 
-                    if !res.file_path.is_empty() {
-                        if let Some(stem) = std::path::Path::new(&res.file_path)
+                    if !res.file_path.is_empty()
+                        && let Some(stem) = std::path::Path::new(&res.file_path)
                             .file_stem()
                             .and_then(|s| s.to_str())
-                        {
-                            names.push(stem.to_string());
-                            continue;
-                        }
+                    {
+                        names.push(stem.to_string());
+                        continue;
                     }
                 }
             }
@@ -996,10 +1213,10 @@ impl ClientState {
             return tr("common.mix").to_string();
         }
 
-        if let Some(info) = type_info {
-            if !info.name.is_empty() {
-                return info.name.clone();
-            }
+        if let Some(info) = type_info
+            && !info.name.is_empty()
+        {
+            return info.name.clone();
         }
 
         node.id.clone()
@@ -1011,24 +1228,23 @@ impl ClientState {
         }
 
         // When a user manually renamed a resource-backed node, show the loaded resource name as subtitle
-        if !node.title.trim().is_empty() {
-            if let Some(res) = node.resource_at(0) {
-                if !res.resource_id.is_empty() {
-                    if let Some(lib) = self.find_library_resource(&res.resource_type, &res.resource_id) {
-                        if !lib.name.is_empty() && !lib.name.eq_ignore_ascii_case(node.title.trim()) {
-                            return lib.name.clone();
-                        }
-                    }
-                } else if !res.file_path.is_empty() {
-                    if let Some(stem) = std::path::Path::new(&res.file_path)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                    {
-                        if !stem.eq_ignore_ascii_case(node.title.trim()) {
-                            return stem.to_string();
-                        }
-                    }
+        if !node.title.trim().is_empty()
+            && let Some(res) = node.resource_at(0)
+        {
+            if !res.resource_id.is_empty() {
+                if let Some(lib) = self.find_library_resource(&res.resource_type, &res.resource_id)
+                    && !lib.name.is_empty()
+                    && !lib.name.eq_ignore_ascii_case(node.title.trim())
+                {
+                    return lib.name.clone();
                 }
+            } else if !res.file_path.is_empty()
+                && let Some(stem) = std::path::Path::new(&res.file_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                && !stem.eq_ignore_ascii_case(node.title.trim())
+            {
+                return stem.to_string();
             }
         }
 
@@ -1044,15 +1260,15 @@ impl ClientState {
     }
 
     pub fn node_arch_badge(&self, node: &GraphNode) -> String {
-        if let Some(res) = node.resource_at(0) {
-            if let Some(lib) = self.find_library_resource(&res.resource_type, &res.resource_id) {
-                if !lib.architecture_version.is_empty() {
-                    return lib.architecture_version.clone();
-                }
+        if let Some(res) = node.resource_at(0)
+            && let Some(lib) = self.find_library_resource(&res.resource_type, &res.resource_id)
+        {
+            if !lib.architecture_version.is_empty() {
+                return lib.architecture_version.clone();
+            }
 
-                if !lib.architecture.is_empty() {
-                    return lib.architecture.clone();
-                }
+            if !lib.architecture.is_empty() {
+                return lib.architecture.clone();
             }
         }
 

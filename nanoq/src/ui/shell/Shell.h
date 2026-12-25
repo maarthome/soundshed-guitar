@@ -359,7 +359,7 @@ class Shell
     Ptr BuildStarting();
     Ptr BuildChainStage();
     // ThemeFlyout.cpp: the footer's Theme button, its flyout (the zoom, and a tile per theme), and
-    // the zoom, kept in uiSettings.native.zoom.
+    // the zoom, kept in uiSettings.zoom.
     /// The footer's Theme button, in either frame: it opens the flyout.
     [[nodiscard]] Ptr BuildStackTabs();
     [[nodiscard]] std::shared_ptr<IconButton> BuildThemeButton();
@@ -403,6 +403,7 @@ class Shell
     /// frame's Options sheet (bound, so they follow an undo made in the sheet without a rebuild).
     [[nodiscard]] Ptr BuildHistoryControls();
     void PlayOrStopDemo();
+    void SetDemoRepeat(bool repeat);
     /// The presets loaded, in order, for the control bar's back and forward (preset-undo/redo).
     void NotePresetTrail();
     void StepPresetTrail(int direction);
@@ -1249,6 +1250,8 @@ class Shell
     [[nodiscard]] nanoq::WebView* EnsurePracticeTabWebView();
     void SyncPracticeTabWebView(bool covered, float scale, float dpi);
     void PushPracticeTabScore();
+    /// The names of the open score's parts; none until its page has read it.
+    [[nodiscard]] const std::vector<std::string>& PracticeTabParts() const;
     void OpenPracticeTabTrackMenu(el::rect anchor);
     void OpenPracticeTabStavesMenu(el::rect anchor);
     /// Save in the project bar: under the typed name, asking first over a project of that name.
@@ -1296,9 +1299,6 @@ class Shell
     void SyncScaleGuidePlayback();
     [[nodiscard]] std::vector<int> ScaleGuideHeard() const;
     [[nodiscard]] bool ScaleGuidePlaying() const;
-    /// LISTEN takes what it hears for the guide's own sound for this long: a strum it reads must not count.
-    void ExpectScaleGuideSound(double seconds);
-    double mScaleGuideSoundingUntil = 0.0;
     nlohmann::json mScaleGuideView;
     std::string mScaleGuideViewKey;
     int mScaleGuideStep = 0;
@@ -1374,10 +1374,10 @@ class Shell
     std::unique_ptr<nanoq::WebView> mPracticeTabView;
     std::weak_ptr<PracticeTabSlot> mPracticeTabSlot;
     bool mPracticeTabPageReady = false;
-    bool mPracticeTabClosed = false;
     int mPracticeTabLoadedGen = 0;
-    std::vector<std::string> mPracticeTabTracks;
-    int mPracticeTabTrackIdx = 0;
+    std::vector<std::string> mPracticeTabTracks; // the parts the page found, read by PracticeTabParts
+    int mPracticeTabTracksGen = 0;               // in this score (its generation)
+    int mPracticeTabShownTrack = 0;              // the part the page has; PracticeTool::TabTrack is the one chosen
     std::string mPracticeTabStaves = "tab";
     long mPracticeTabLastPosMs = -1;
     std::string mPracticeNameFor = "-"; // the project the name box shows
@@ -1580,6 +1580,17 @@ class Shell
     /// The riff capture dialog; `arm` starts counting in at once (the footer's Rec), and
     /// `appendRiffId` saves the take as another take of that riff.
     void OpenRiffCapture(bool arm, const std::string& appendRiffId = {});
+    // Auto Record's flyout on the footer's Rec button (RecordMenu.cpp).
+    /// Rec: the flyout, or recording at once where there is no Auto Record.
+    void PressFooterRecord(el::rect anchor);
+    void OpenRecordMenu(el::rect anchor);
+    [[nodiscard]] std::string FooterRecordTooltip() const;
+    void SyncAutoRecord();
+    void OpenKeptAutoRecord();
+    std::weak_ptr<IconButton> mRecordButton;
+    bool mAutoRecordOn = false;
+    int mAutoRecordSerial = 0;     // the last kept take New Riff opened on
+    std::string mAutoRecordTakeId; // and its id, which cropping it keeps
     /// Edits an existing library riff in place (metadata, timing, optional Advanced trim & export).
     void OpenRiffEdit(const std::string& riffId, const std::string& takeId = {});
     /// Shows the Jam page's Riff Library section (the riff library is inline there, as the web's).
@@ -1728,8 +1739,9 @@ class Shell
     bool mPlayStageShown = false;     // the full layout's page slot holds the chain and editor
     float mChainAreaHeight = 0.0f;    // the play stage's chain, as tall as its lines
     std::weak_ptr<el::port_base> mChainHScroll, mChainVScroll;
-    float mChainAreaLimit = 0.0f;     // how tall it may grow, once the bar under it is dragged
-    float mChainDragStart = -1.0f;    // the chain's room when that drag began
+    bool mDemoRepeat = false;      // the demo clip repeats, for this session as in the web UI
+    float mChainAreaLimit = 0.0f;  // how tall it may grow, once the bar under it is dragged
+    float mChainDragStart = -1.0f; // the chain's room when that drag began
     // Riff capture's settings, kept while the app runs (RiffDialogs.cpp).
     double mRiffTempo = 0.0; // 0 until the dialog first opens, then the metronome's tempo
     int mRiffCountIn = 1;
@@ -1763,7 +1775,6 @@ class Shell
     std::shared_ptr<guitarfx::uiclient::TapTempo> mTapTempo;
     bool mWrapChain = true;      // the web UI's signalPathWrapCompact, on unless turned off
     bool mSceneRenaming = false; // a scene chip's name field is open: the row is left as it is
-    int mControlsCollapsedSet = -1, mChainCollapsedSet = -1;            // chosen here, ahead of the settings' echo
     bool mBuiltControlsCollapsed = false, mBuiltChainCollapsed = false; // as the frame and stage were built
 
     // The Tones page: what it shows, and what the service last answered.
@@ -1839,12 +1850,11 @@ class Shell
     Ptr mSearchElement;
     SlotPtr mPresetListSlot;
     SlotPtr mChooserSlot; // the preset chooser's content, rebuilt as the library changes
-    // The playing preset's card and the chosen folder's row, last built: scrolled into view as it opens.
-    std::weak_ptr<el::element> mChooserActiveCard, mChooserActiveFolder;
     bool mChooserOpen = false;
+    bool mChooserReveal = false; // it is opening: the playing preset's card and its folder's row are scrolled into view
     std::string mLoadingPresetId;                        // the card clicked, dimmed until it is the one playing
-    std::weak_ptr<el::port_base> mChooserFolderScroll;   // kept across rebuilds
-    std::weak_ptr<el::port_base> mChooserListScroll;     // kept across rebuilds
+    std::weak_ptr<ScrollAnchor> mChooserFolderScroll;    // kept across rebuilds
+    std::weak_ptr<ScrollAnchor> mChooserListScroll;      // kept across rebuilds
     std::shared_ptr<el::basic_input_box> mFolderNameBox; // its New Folder Name, kept across rebuilds
     Ptr mFolderNameElement;
     std::string mPadsEditingId;                        // the setlist the pads' bank editor is open on

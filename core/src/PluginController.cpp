@@ -16,6 +16,7 @@
 #include "PluginController.h"
 #include "MessageDispatcher.h"
 #include "config/AppConfig.generated.h"
+#include "controller/AutoRecordService.h"
 #include "controller/ControlSurfaceQueue.h"
 #include "controller/ControllerDisplayFeed.h"
 #include "controller/DemoPreviewService.h"
@@ -57,12 +58,6 @@ using namespace guitarfx::controller_detail;
 
 namespace guitarfx
 {
-namespace
-{
-/// How long the Scale Guide's own sound rings through a preset after it ends (playback.ts TAIL_MS).
-constexpr double kScaleGuideSoundTail = 0.7;
-} // namespace
-
 // ════════════════════════════════════════════════════════════════════
 // Construction / Lifecycle
 // ════════════════════════════════════════════════════════════════════
@@ -136,13 +131,10 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
         {[this] { return mHost.GetSampleRate(); }, [this] { return GetEffectiveTempoBpm(); },
          [this] { return mMetronome->BarSeconds(); },
          [this](std::vector<float> samples, double sampleRate, bool announce, bool onBar, float gain) {
-             // What LISTEN hears until the guide's sound has died away is not the player's.
-             const double seconds = sampleRate > 0.0 ? static_cast<double>(samples.size()) / sampleRate : 0.0;
-             const double wait =
-                 mDemoPreview->StartPreviewFromSamples(std::move(samples), sampleRate, "scale-guide", "Scale Guide",
-                                                       announce, onBar ? &mMetronome->Clock() : nullptr, gain);
-             mTuner->HoldListen(wait + seconds + kScaleGuideSoundTail);
-             return wait;
+             // Exclude synthetic Scale Guide playback from the tuner / LISTEN so LISTEN only hears
+             // the user's own guitar input.
+             return mDemoPreview->StartPreviewFromSamples(std::move(samples), sampleRate, "scale-guide", "Scale Guide",
+                                                          announce, onBar ? &mMetronome->Clock() : nullptr, gain, true);
          },
          [this](float gain) {
              if (mDemoPreview)
@@ -150,10 +142,7 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
                  mDemoPreview->SetPlaybackGain(gain);
              }
          },
-         [this] {
-             HandleStopDemoRequest();
-             mTuner->HoldListen(kScaleGuideSoundTail);
-         }});
+         [this] { HandleStopDemoRequest(); }});
     mGateLearn = std::make_unique<GateLearnService>(sendToUI, mPresetMixer, mDSPMutex, [this]() {
         return mActivePresetId.empty() ? std::string("p1") : mActivePresetId;
     });
@@ -169,6 +158,7 @@ PluginController::PluginController(IPluginHost& host) : mHost(host)
     });
     mRiffRecorder = std::make_unique<RiffRecorder>();
     CreateLooper(sendToUI);
+    CreateAutoRecord(sendToUI);
     mPracticeTool->RegisterMessageHandlers(mMessageHandlers);
     RegisterPracticeTabMessages(mMessageHandlers,
                                 {[this](std::function<void(const BrowseFileResult&)> done) {
@@ -506,7 +496,6 @@ void PluginController::Initialize()
     LoadCustomEffectLibrary();
     LoadFactoryPresetArchives();
     LoadCompositeLibrary();
-    LoadLayoutLibrary();
 
     // Standalone-only: kick off a lightweight background incremental index of configured
     // Local Folder roots after libraries are loaded so move-tolerant resolution, duplicates,
@@ -516,9 +505,10 @@ void PluginController::Initialize()
         std::lock_guard<std::mutex> riffLock(mRiffLibraryMutex);
         mRiffLibraryIndex = LoadRiffLibraryIndex();
     }
-    // In a DAW the project's own state usually lands straight after this; the preset picked here
-    // is built only if nothing replaces it first (see mDeferredStartupPreset).
-    mDeferStartupBuild = !mHost.IsStandalone();
+    // Defer the expensive DSP graph build (NAM models, IRs, hosted plugins) when the host
+    // supports it: DAW projects usually replace it straight after, and the standalone app can
+    // paint the full signal chain before models finish loading (see mDeferredStartupPreset).
+    mDeferStartupBuild = mHost.DeferStartupPresetBuild();
     LoadLastSessionState();
 
     if (mDeferStartupBuild)
@@ -567,7 +557,7 @@ void PluginController::Initialize()
         [this]() { return GetSetlistBankNumber(); }, [this](int index) { mControlSurface->RequestScene(index); },
         [this]() { return GetActiveSceneIndex(); }, [this](int delta) { mControlSurface->AddPresetDelta(delta); },
         [this](bool enabled) { mControlSurface->RequestTuner(enabled); },
-        [this]() { return mTuner && mTuner->IsActive(); });
+        [this]() { return mTuner && mTuner->IsActive(); }, [this]() { mControlSurface->RequestKeepAutoRecord(); });
 
     // Load automation.json
     const auto automationData = LoadUiStorageJson("automation.json", nlohmann::json::object());
@@ -640,6 +630,8 @@ void PluginController::Prepare(double sampleRate, int blockSize)
         }
     }
 
+    mAutoRecord->Prepare(sampleRate);
+
     // Report initial latency to the host (e.g. IR cab partition size may be
     // known only after Prepare sets the sample rate).
     UpdateHostLatency();
@@ -667,6 +659,13 @@ void PluginController::Reset()
 
 bool PluginController::ProcessAudio(float** inputs, float** outputs, int numSamples)
 {
+    // Auto Record first, and off the lock: a block given up below is a dropout the player hears, not
+    // a hole in what is kept.
+    if (!mOfflineRendering.load(std::memory_order_relaxed))
+    {
+        mAutoRecord->Process(inputs, numSamples);
+    }
+
     // Try to acquire the DSP lock without blocking the audio thread.
     std::unique_lock<std::mutex> lock(mDSPMutex, std::try_to_lock);
 
@@ -705,38 +704,24 @@ void PluginController::ProcessAudioLocked(float** inputs, float** outputs, int n
     // Riff capture records the host input ahead of the demo clip and calibration, applying the
     // mixer's configured input fold (so a mono guitar on input 2 lands on both channels rather than
     // playing back right-only); a take that fills up stops the click.
+    const auto fold = RiffRecorder::FoldOf(mPresetMixer);
+    mAutoRecord->NoteFold(fold);
+
     if (mRiffRecorder->HasTake())
     {
-        RiffRecorder::InputFold fold = RiffRecorder::InputFold::Stereo;
-
-        if (mPresetMixer.GetInputChannelCount() < 2)
-        {
-            fold = RiffRecorder::InputFold::Left;
-        }
-        else if (!mPresetMixer.IsHostControlledInput() && mPresetMixer.IsMonoMode())
-        {
-            switch (mPresetMixer.GetInputChannel())
-            {
-            case MultiPresetMixer::kInputChannelRight:
-                fold = RiffRecorder::InputFold::Right;
-                break;
-            case MultiPresetMixer::kInputChannelSum:
-                fold = RiffRecorder::InputFold::Sum;
-                break;
-            default:
-                fold = RiffRecorder::InputFold::Left;
-                break;
-            }
-        }
-        else if (mPresetMixer.IsDualMono() && mPresetMixer.GetOutputChannelCount() < 2)
-        {
-            fold = RiffRecorder::InputFold::Sum;
-        }
-
         if (mRiffRecorder->Process(inputs, numSamples, fold))
         {
             DeactivateRiffGuidance(false);
         }
+    }
+
+    // Feed the tuner / Scale Guide LISTEN from raw guitar input ahead of synthetic Scale Guide
+    // playback so LISTEN only hears the user's own instrument.
+    bool tunerAlreadyFed = false;
+
+    if (mDemoPreview && mDemoPreview->IsPreviewActive() && mDemoPreview->IsExcludedFromTuner())
+    {
+        tunerAlreadyFed = mPresetMixer.FeedTuner(inputs, numSamples);
     }
 
     // Mix in demo audio preview if active
@@ -766,7 +751,7 @@ void PluginController::ProcessAudioLocked(float** inputs, float** outputs, int n
     mPresetMixer.SetTempo(GetEffectiveTempoBpm());
 
     // Main DSP processing
-    mPresetMixer.Process(inputs, outputs, numSamples);
+    mPresetMixer.Process(inputs, outputs, numSamples, tunerAlreadyFed);
     mLooper->AfterMixer(); // a looper count-in or Bars wrap restarts this block's click
 
     // When the looper isn't owning the click, let the Practice Tool's Smart Metronome
@@ -853,6 +838,7 @@ void PluginController::OnIdle()
     PollSharedSyncState();
     PublishRiffCaptureNotices();
     mLooper->OnIdle();
+    mAutoRecord->OnIdle();
 
     // Has the editor's reported size settled? Commit it as the remembered size and tell
     // the host its saved state is stale so the project keeps it. Deferred by one idle tick
@@ -1098,6 +1084,15 @@ void PluginController::DrainControlSurfaceRequests()
         case Kind::PresetDelta:
             StepPresetDirect(request.value);
             break;
+        case Kind::KeepAutoRecord:
+
+            // A plugin keeps no performance, so a footswitch mapped in the app does nothing here.
+            if (mHost.IsStandalone())
+            {
+                SaveAutoRecordToLibrary();
+            }
+
+            break;
         case Kind::Tuner:
 
             if (mTuner)
@@ -1125,10 +1120,15 @@ void PluginController::OnWebContentLoaded()
     // seen without loading it, and a notice sent while a reopened page loads has nobody to
     // hear it. The state this UI is about to be sent has to include all of them.
     CatchUpWithSharedStore();
-    mPendingStateBroadcast = true;
 
-    // The UI may not be ready when Initialize() loads/sends the layout library.
-    // Resend here so custom layouts are available immediately after startup.
+    // Push the initial state immediately on uiReady rather than waiting for the next 60 Hz
+    // OnIdle() tick (and behind any other startup requests queued right after uiReady).
+    mPendingStateBroadcast = false;
+    mPendingPresetStateBroadcast = false;
+    mHostStateRelay->MarkStale();
+    BroadcastState(StateScope::Full);
+
+    // Send custom layouts right after the chain state so effect panels can resolve custom skins.
     LoadLayoutLibrary();
 }
 

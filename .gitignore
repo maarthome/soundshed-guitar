@@ -122,3 +122,6 @@ set_aax.sh
 .build_macos.lock/
 juce/builds-linux-aarch64-*/
 linux-dist-aarch64-*/
+
+# Built from docs/ui-spec/*.md by tools/ui-spec.mjs
+/docs/ui-spec/index.html

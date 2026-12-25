@@ -1,6 +1,9 @@
 use rune::AppSpec;
 use soundshed_nano_rune_ui::app_config;
-use soundshed_nano_rune_ui::app_state::{AppState, ConfirmAction, PendingPresetAction};
+use soundshed_nano_rune_ui::app_state::{
+    AppState, ConfirmAction, JamSection, PendingPresetAction, PracticeTab, ResourcePickerTab, SettingsTab, T3kMode,
+    TonesTab,
+};
 use soundshed_nano_rune_ui::assets::EMBEDDED_FONTS;
 use soundshed_nano_rune_ui::i18n::tr;
 use soundshed_nano_rune_ui::model::{self, DensityMode};
@@ -88,6 +91,43 @@ fn dialog_scene(s: &mut AppState) {
     s.client.density = DensityMode::Auto;
 }
 
+/// Parses `--size WxH` (or `--size=WxH`) from CLI args so Frame 1 renders with the actual
+/// target viewport instead of flashing the default desktop layout on narrow windows.
+fn initial_size_from_args() -> Option<[f32; 2]> {
+    let mut args = std::env::args().skip(1);
+
+    while let Some(arg) = args.next() {
+        let raw = if let Some(rest) = arg.strip_prefix("--size=") {
+            Some(rest.to_string())
+        } else if arg == "--size" {
+            args.next()
+        } else {
+            None
+        };
+
+        if let Some(spec) = raw
+            && let Some((w_str, h_str)) = spec.split_once(['x', 'X'])
+            && let (Ok(w), Ok(h)) = (w_str.trim().parse::<f32>(), h_str.trim().parse::<f32>())
+            && w >= 64.0
+            && h >= 64.0
+        {
+            return Some([w, h]);
+        }
+    }
+
+    None
+}
+
+fn init_standalone_state() -> AppState {
+    let mut state = AppState::new();
+
+    if let Some(sz) = initial_size_from_args() {
+        state.open_at_size(sz);
+    }
+
+    state
+}
+
 fn main() {
     #[cfg(target_os = "ios")]
     soundshed_nano_rune_ui::small_alloc::SmallAlloc::cache_this_thread();
@@ -95,7 +135,7 @@ fn main() {
         title: tr("app.soundshedNanoRune"),
         size: (1280.0, 820.0),
         min_size: Some((640.0, 420.0)),
-        init: AppState::new,
+        init: init_standalone_state,
         view: ui::shell::view,
         fonts: EMBEDDED_FONTS,
         families: ("Inter", "ui-monospace"),
@@ -114,7 +154,10 @@ fn main() {
             ("dark-compact", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Compact;
-                s.viewport = [920.0, 600.0];
+
+                if initial_size_from_args().is_none() {
+                    s.viewport = [920.0, 600.0];
+                }
             }),
             ("studio-1973", |s| {
                 s.client.theme = "studio-1973".to_string();
@@ -193,26 +236,26 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Tones;
-                s.tones_tab = 1;
+                s.tones_tab = TonesTab::YourPresets;
             }),
             ("tones-library", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Tones;
-                s.tones_tab = 3;
+                s.tones_tab = TonesTab::Library;
             }),
             ("jam-scales", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 2;
+                s.jam_section = JamSection::ScaleGuide;
             }),
             ("jam-scales-playing", |s| {
                 // Play's note following: every dot on frets 0-24 lit, as if the run were sounding.
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 2;
+                s.jam_section = JamSection::ScaleGuide;
                 let sg = &mut s.client.ext.scale_guide;
                 sg.playing = true;
                 sg.play_notes = (0..8)
@@ -234,7 +277,7 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Tones;
-                s.tones_tab = 3;
+                s.tones_tab = TonesTab::Library;
                 let ids: Vec<String> = s
                     .client
                     .resources
@@ -244,14 +287,13 @@ fn main() {
                     .map(|r| format!("lib:{}", r.id))
                     .collect();
                 s.tones_lib_selected.extend(ids);
-                s.tones_lib_bulk_tag = soundshed_nano_rune_ui::text_field::TextEdit::new("live");
             }),
             ("jam-practice", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 4;
-                s.jam_practice_tab = 2;
+                s.jam_section = JamSection::PracticeTool;
+                s.jam_practice_tab = PracticeTab::StemsAndBeat;
             }),
             ("setlist", |s| {
                 s.client.theme = "dark".to_string();
@@ -262,7 +304,7 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Settings;
-                s.settings_tab = 2;
+                s.settings_tab = SettingsTab::DspPerf;
             }),
             ("tuner", |s| {
                 s.client.theme = "dark".to_string();
@@ -287,7 +329,7 @@ fn main() {
                 m.time_sig_num = 7;
                 m.time_sig_den = 8;
                 m.grouping = "2+2+3".into();
-                m.beat_pattern = soundshed_nano_rune_ui::ui::tools_modals::default_beat_pattern_for(7, 8, "2+2+3");
+                m.beat_pattern = soundshed_nano_rune_ui::ui::default_beat_pattern_for(7, 8, "2+2+3");
             }),
             ("looper", |s| {
                 s.client.theme = "dark".to_string();
@@ -328,7 +370,7 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Settings;
-                s.settings_tab = 4;
+                s.settings_tab = SettingsTab::Collections;
             }),
             ("setlist-effects", |s| {
                 s.client.theme = "dark".to_string();
@@ -344,27 +386,27 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 3;
+                s.jam_section = JamSection::RiffLibrary;
             }),
             ("tones-community", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Tones;
-                s.tones_tab = 0;
+                s.tones_tab = TonesTab::Community;
             }),
             ("tones-t3k", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Tones;
-                s.tones_tab = 2;
-                s.tones_t3k_mode = 0;
+                s.tones_tab = TonesTab::Tone3000;
+                s.tones_t3k_mode = T3kMode::Discover;
             }),
             ("tones-t3k-search", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Tones;
-                s.tones_tab = 2;
-                s.tones_t3k_mode = 1;
+                s.tones_tab = TonesTab::Tone3000;
+                s.tones_t3k_mode = T3kMode::Search;
                 s.proto
                     .fetch_tone3000(&mut s.client, "search", "", "downloads-all-time", "all");
             }),
@@ -372,8 +414,8 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Tones;
-                s.tones_tab = 2;
-                s.tones_t3k_mode = 0;
+                s.tones_tab = TonesTab::Tone3000;
+                s.tones_t3k_mode = T3kMode::Discover;
                 s.proto.fetch_tone3000_discover(&mut s.client, true);
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
 
@@ -384,8 +426,8 @@ fn main() {
                         let tid = first.id.clone();
                         s.client.ext.t3k_selected_tone = Some(first.clone());
                         s.client.ext.t3k_models_loading_for = tid.clone();
-                        s.proto.fetch_tone3000_models(&tid);
-                        s.proto.fetch_tone3000_tone_rows(&mut s.client, &first);
+                        s.proto.fetch_tone3000_models(&s.client, &tid);
+                        s.client.ext.t3k_related = Default::default();
                         break;
                     }
 
@@ -396,38 +438,31 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 0;
+                s.jam_section = JamSection::BackingSearch;
             }),
             ("jam-backing-player", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 0;
-                let api_key = s.client.ext.setting_str(app_config::JAM_YOUTUBE_API_KEY, "");
-
-                if !api_key.trim().is_empty() {
-                    s.proto.fetch_backing_tracks(&mut s.client, "blues rock backing track");
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-
-                    while std::time::Instant::now() < deadline {
-                        s.poll_engine();
-
-                        if let Some(first) = s.client.ext.backing_tracks.first().cloned() {
-                            s.client.ext.active_backing_track = Some(first);
-                            s.backing_player_open = true;
-                            s.backing_player_minimized = false;
-                            break;
-                        }
-
-                        std::thread::sleep(std::time::Duration::from_millis(25));
-                    }
-                }
+                s.jam_section = JamSection::BackingSearch;
+                // Made up here: a search would cost the user's YouTube quota.
+                s.client.ext.backing_tracks = (1..=12)
+                    .map(|n| soundshed_nano_rune_ui::model_ext::BackingTrackVideo {
+                        video_id: format!("sample-{n}"),
+                        title: format!("Slow Blues Backing Track in A Minor, 75 BPM, take {n}"),
+                        channel: "Sample Channel".into(),
+                        thumbnail_url: String::new(),
+                    })
+                    .collect();
+                s.client.ext.active_backing_track = s.client.ext.backing_tracks.first().cloned();
+                s.backing_player_open = true;
+                s.backing_player_minimized = false;
             }),
             ("jam-riffs-populated", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 3;
+                s.jam_section = JamSection::RiffLibrary;
                 s.client.ext.riffs.riffs = vec![
                     soundshed_nano_rune_ui::model_ext::RiffItem {
                         id: "riff-1".into(),
@@ -485,16 +520,20 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Jam;
-                s.jam_section = 4;
-                s.jam_practice_tab = 2;
+                s.jam_section = JamSection::PracticeTool;
+                s.jam_practice_tab = PracticeTab::StemsAndBeat;
                 let pt = &mut s.client.ext.practice;
                 pt.file_path = "C:\\Tracks\\BluesJamInAm.wav".into();
                 pt.title = "BluesJamInAm.wav".into();
                 pt.duration_sec = 214.0;
                 pt.position_sec = 74.0;
-                pt.looping = true;
-                pt.loop_start_sec = 48.0;
-                pt.loop_end_sec = 102.0;
+                pt.saved_loops = vec![model_ext::PracticeLoopItem {
+                    name: "Solo".into(),
+                    start_sec: 48.0,
+                    end_sec: 102.0,
+                    ..Default::default()
+                }];
+                pt.active_loop_idx = Some(0);
                 pt.waveform_peaks = (0..180)
                     .map(|i| 0.25 + 0.65 * ((i as f32 * 0.21).sin().abs()))
                     .collect();
@@ -588,7 +627,7 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 let nid = s.selected_node_id.clone();
-                s.resource_picker_tab = 1;
+                s.resource_picker_tab = ResourcePickerTab::Tone3000;
                 s.rp_t3k_category = "amp".to_string();
                 s.resource_picker = Some(model::ResourcePickerState {
                     node_id: nid,
@@ -598,6 +637,7 @@ fn main() {
                     category: "all".to_string(),
                     original_resource_id: String::new(),
                     original_file_path: String::new(),
+                    original_source: Default::default(),
                 });
             }),
             ("gate-flyout", |s| {
@@ -614,23 +654,23 @@ fn main() {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Settings;
-                s.settings_tab = 0;
+                s.settings_tab = SettingsTab::General;
             }),
             ("settings-ui", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Settings;
-                s.settings_tab = 3;
+                s.settings_tab = SettingsTab::Ui;
             }),
             ("settings-help", |s| {
                 s.client.theme = "dark".to_string();
                 s.client.density = DensityMode::Auto;
                 s.page = model::Page::Settings;
-                s.settings_tab = 5;
+                s.settings_tab = SettingsTab::Help;
             }),
             ("dialog-save-preset", |s| {
                 dialog_scene(s);
-                ui::control_bar::open_save_modal(s, true);
+                ui::open_save_modal(s, true);
             }),
             ("dialog-unsaved-changes", |s| {
                 dialog_scene(s);
@@ -656,11 +696,11 @@ fn main() {
             }),
             ("dialog-blend-editor", |s| {
                 dialog_scene(s);
-                s.blend_editor_open = true;
+                s.blend_editor.open = true;
             }),
             ("dialog-composite-editor", |s| {
                 dialog_scene(s);
-                ui::designers::open_composite_editor_for_active(s, "");
+                ui::open_composite_editor_for_active(s, "");
             }),
             ("dialog-layout-designer", |s| {
                 dialog_scene(s);
@@ -670,11 +710,11 @@ fn main() {
                     .as_ref()
                     .and_then(|p| p.graph.find_node(&s.selected_node_id))
                     .map(|n| n.node_type.clone());
-                ui::designers::open_layout_designer_for(s, &node_type.unwrap_or_default(), "", "", tr("common.layout"));
+                ui::open_layout_designer_for(s, &node_type.unwrap_or_default(), "", "", tr("common.layout"));
             }),
             ("dialog-effect-designer", |s| {
                 dialog_scene(s);
-                s.wasm_designer_open = true;
+                s.wasm_designer.open = true;
             }),
             ("dialog-layout-picker", |s| {
                 dialog_scene(s);
@@ -711,7 +751,11 @@ fn main() {
             }),
             ("dialog-sharing-profile", |s| {
                 dialog_scene(s);
-                s.ts_profile_modal_open = true;
+                s.client.ext.community_user = Some(model_ext::ToneSharingUser {
+                    email: "you@example.com".to_string(),
+                    ..Default::default()
+                });
+                s.open_sharing_account();
             }),
             ("dialog-sharing-item", |s| {
                 dialog_scene(s);

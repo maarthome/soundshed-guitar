@@ -660,6 +660,11 @@ build_for_arch() {
         echo "  ⚠ The Rune UI was not built, so it is left out."
     fi
 
+    # What the app and its libraries are licensed under.
+    mkdir -p "$app_dst/licenses"
+    cp -R "${SCRIPT_DIR}/LICENSE" "${SCRIPT_DIR}/THIRD_PARTY_NOTICES.md" "${SCRIPT_DIR}/third-party-licenses" "$app_dst/licenses/"
+    echo "  ✓ Licences → ${app_dst#"$SCRIPT_DIR/"}/licenses"
+
     # Plugins left in the build folder by an earlier full build are older than this app:
     # a standalone-only run does not stage them.
     if [[ "$STANDALONE_ONLY" == false ]]; then

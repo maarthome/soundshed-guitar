@@ -10,6 +10,7 @@ import { switchMainPanel } from "../../navigation.js";
 import { openPopupMenu } from "../../popupMenu.js";
 import { postMessage } from "../../bridge.js";
 import { canLookUpFolderFile, folderFileTone3000Metadata, lookUpFolderFileOnTone3000 } from "../../resourceBrowser/folderTone3000.js";
+import { openBlendForResources, pressedPackBlend } from "../../resourceBrowser/packBlend.js";
 import { renderFileDetailsPanel, renderLibraryItemDetailsPanel, type DetailsTab } from "../../resourceBrowser/libraryDetails.js";
 import { isRowAvailable, kindLabel, resourceRowMenu, type ResourceRow, type ResourceRowMenuAction } from "../../resourceBrowser/resourceRow.js";
 import { importDroppedLibraryFiles, inferDroppedLocalResourceType } from "../../settings/libraryActions.js";
@@ -18,17 +19,17 @@ import { openBlendEditorWithDefinition } from "../../signalPathBlend.js";
 import {
   dispatchResourceItemDragStart, dispatchResourceItemQuickLoad, type ResourceItemDragPayload, type ResourceStepSource,
 } from "../../signalPath/resourceItemDragEvents.js";
-import { showConfirm } from "../../dialogs.js";
-import { setPresetDirty, uiState } from "../../state.js";
+import { uiState } from "../../state.js";
+import { confirmDiscardPresetEdits } from "../../unsavedChanges.js";
 import { canLookUpOnTone3000, lookUpOnTone3000 } from "../../tone3000ContentHash.js";
 import { tone3000ToneFromResource } from "../../tone3000Shared.js";
 import { requestTonesTab } from "../../tonesPanelLink.js";
 import type { ResourceUseItem } from "../../types.js";
 import {
-  addRowsToLibrary, copyPath, deleteRows, editRow, openBlendForResources, removeRowFromIndex, revealPath, rowPayload, toggleRowFavourite,
+  addRowsToLibrary, copyPath, deleteRows, editRow, removeRowFromIndex, revealPath, rowPayload, toggleRowFavourite,
 } from "./actions.js";
 import { runBulkAction, type BulkAction } from "./bulk.js";
-import type { ListEntry } from "./list.js";
+import { unusedPackRows, type ListEntry } from "./list.js";
 import { kindName, rangeKeys, toggleTag } from "./model.js";
 import type { ModelsPageHost } from "./pageState.js";
 import { Links } from "../../generated/appConfig.js";
@@ -93,11 +94,7 @@ export function detailsForRow(row: ResourceRow, allOpen: boolean, activeTab: Det
 function handleUseAction(action: string, kind: string, id: string): void {
   if (kind === "preset" && id) {
     void (async () => {
-      if (uiState.presetDirty && uiState.activePresetId && uiState.activePresetId !== id) {
-        const discard = await showConfirm(tr("common.discardUnsavedChanges"), tr("common.unsavedChanges"));
-        if (!discard) return;
-        setPresetDirty(false);
-      }
+      if (!(await confirmDiscardPresetEdits())) return;
       postMessage({ type: "loadPreset", presetId: id });
       if (action === "edit") switchMainPanel("visualizer");
     })();
@@ -219,16 +216,11 @@ export function bindRowEvents(list: HTMLElement, bulk: HTMLElement, host: Models
   const openPackMenu = async (packKey: string, anchor: HTMLElement | null, point?: { x: number; y: number }): Promise<void> => {
     const pack = state.entries.find((entry): entry is Extract<ListEntry, { kind: "pack" }> => entry.kind === "pack" && entry.packKey === packKey);
     if (!pack) return;
-    const models = pack.rows.filter((row) => row.resourceType === "nam").map((row) => row.libraryId);
-    const unused = pack.rows.filter((row) => !row.inUse && !row.builtIn);
-    const items = [
-      ...(isFeatureEnabled(Features.BlendTools) && models.length >= 2 ? [{ id: "blend", label: tr("library.createBlend") }] : []),
-      ...(unused.length ? [{ id: "delete", label: tr("library.deleteUnused", { count: unused.length }), danger: true }] : []),
-    ];
-    if (!items.length) items.push({ id: "", label: tr("library.nothingToDoForThis"), note: true } as never);
+    const unused = unusedPackRows(pack.rows);
+    if (!unused.length) return;
+    const items = [{ id: "delete", label: tr("library.deleteUnused", { count: unused.length }), danger: true }];
     const choice = await openPopupMenu({ label: tr("library.actionsFor", { name: pack.title }), anchor, point, alignEnd: true, items });
-    if (choice === "blend") openBlendForResources(pack.title, pack.packKey, models);
-    else if (choice === "delete") await deleteRows(unused);
+    if (choice === "delete") await deleteRows(unused);
   };
 
   // ── Clicks ──
@@ -250,7 +242,8 @@ export function bindRowEvents(list: HTMLElement, bulk: HTMLElement, host: Models
         listen(row);
       } else if (action === "favourite") {
         toggleRowFavourite(row);
-        host.draw();
+        if (state.filter.favouritesOnly && (state.mode === "index" || state.mode === "all")) host.reload();
+        else host.draw();
       } else if (action === "details") {
         toggleDetails(row);
       } else if (action === "used-by") {
@@ -308,6 +301,8 @@ export function bindRowEvents(list: HTMLElement, bulk: HTMLElement, host: Models
       }
       return;
     }
+    const blend = pressedPackBlend(target);
+    if (blend) return openBlendForResources(blend.title, blend.packKey, blend.modelIds);
     const packMenu = target.closest<HTMLElement>("[data-pack-menu]");
     if (packMenu) {
       void openPackMenu(packMenu.dataset.packMenu ?? "", packMenu);

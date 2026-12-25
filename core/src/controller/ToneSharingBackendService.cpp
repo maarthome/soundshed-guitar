@@ -2,9 +2,8 @@
 #include "config/AppConfig.generated.h"
 
 #include "MessageHandlerRegistry.h"
+#include "controller/internal/PresetArchiveSupport.h"
 #include "i18n/Strings.h"
-
-#include <miniz.h>
 
 #include <algorithm>
 #include <cctype>
@@ -69,73 +68,50 @@ nlohmann::json ParseJsonBody(const std::string& body)
     return parsed.is_discarded() ? nlohmann::json::object() : parsed;
 }
 
-std::optional<nlohmann::json> ExtractPresetJsonFromZip(const std::string& zipBytes)
+std::string TextField(const nlohmann::json& object, const char* key)
 {
-    if (zipBytes.size() < 4)
+    if (object.is_object())
     {
-        return std::nullopt;
-    }
-
-    // Some downloads may return raw preset JSON directly rather than a ZIP archive.
-    if (static_cast<unsigned char>(zipBytes[0]) != 0x50 || static_cast<unsigned char>(zipBytes[1]) != 0x4b)
-    {
-        auto parsed = nlohmann::json::parse(zipBytes, nullptr, false);
-
-        if (!parsed.is_discarded() && parsed.is_object())
+        if (const auto it = object.find(key); it != object.end() && it->is_string())
         {
-            return parsed;
-        }
-
-        return std::nullopt;
-    }
-
-    mz_zip_archive zip{};
-
-    if (!mz_zip_reader_init_mem(&zip, zipBytes.data(), zipBytes.size(), 0))
-    {
-        return std::nullopt;
-    }
-
-    std::optional<nlohmann::json> result;
-    const mz_uint count = mz_zip_reader_get_num_files(&zip);
-
-    for (mz_uint i = 0; i < count; ++i)
-    {
-        mz_zip_archive_file_stat st{};
-
-        if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory)
-        {
-            continue;
-        }
-
-        const std::string name(st.m_filename);
-        const bool isPresetFile = name == "preset.json" || name == "presets.json" ||
-                                  (name.size() > 12 && name.ends_with("/preset.json")) ||
-                                  (name.size() > 13 && name.ends_with("/presets.json"));
-
-        if (isPresetFile)
-        {
-            std::size_t outSize = 0;
-            void* raw = mz_zip_reader_extract_to_heap(&zip, i, &outSize, 0);
-
-            if (raw != nullptr)
-            {
-                const std::string text(static_cast<const char*>(raw), outSize);
-                mz_free(raw);
-                auto parsed = nlohmann::json::parse(text, nullptr, false);
-
-                if (!parsed.is_discarded() && parsed.is_object())
-                {
-                    result = std::move(parsed);
-                }
-            }
-
-            break;
+            return it->get<std::string>();
         }
     }
 
-    mz_zip_reader_end(&zip);
-    return result;
+    return {};
+}
+
+/// What a reply holds: the service wraps it as {"ok":true,"data":{...}}.
+const nlohmann::json& ReplyData(const nlohmann::json& reply)
+{
+    if (reply.is_object())
+    {
+        if (const auto it = reply.find("data"); it != reply.end() && it->is_object())
+        {
+            return *it;
+        }
+    }
+
+    return reply;
+}
+
+/// Why a request was refused. The service answers {"error":{"code","message"}}; a proxy in front
+/// of it can answer with anything.
+std::string RefusalText(const nlohmann::json& reply, const net::HttpResponse& response, const char* fallback)
+{
+    std::string text = TextField(reply, "error");
+
+    if (text.empty() && reply.is_object() && reply.contains("error"))
+    {
+        text = TextField(reply["error"], "message");
+    }
+
+    if (text.empty())
+    {
+        text = response.error;
+    }
+
+    return text.empty() ? std::string(fallback) : text;
 }
 } // namespace
 
@@ -309,7 +285,8 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
                 path = "/items?page=" + std::to_string(page) + "&pageSize=" + std::to_string(pageSize);
             }
 
-            if (section != "home")
+            // The packs come a page at a time, without a search.
+            if (section != "home" && section != "packs")
             {
                 if (!query.empty())
                 {
@@ -345,14 +322,14 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
         else if (action == "authRequestCode")
         {
             const std::string email = Trim(capturedMsg.value("email", ""));
-            const auto res = doReq("POST", "/auth/request-code", nlohmann::json{{"email", email}}.dump(), true);
+            const auto res = doReq("POST", "/auth/start", nlohmann::json{{"email", email}}.dump(), true);
             result["status"] = res.status;
             result["ok"] = res.status >= 200 && res.status < 300;
             result["data"] = ParseJsonBody(res.body);
 
             if (!result["ok"].get<bool>())
             {
-                result["error"] = result["data"].value("error", res.error.empty() ? "Code request failed" : res.error);
+                result["error"] = RefusalText(result["data"], res, "Code request failed");
             }
         }
         else if (action == "authVerify")
@@ -369,21 +346,27 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
             if (res.status >= 200 && res.status < 300)
             {
                 result["ok"] = true;
-                const std::string sid = data.value("sessionId", readSessionHeader(res));
+                const nlohmann::json& account = ReplyData(data);
+                std::string sid = TextField(account, "sessionId");
+
+                if (sid.empty())
+                {
+                    sid = readSessionHeader(res);
+                }
 
                 if (!sid.empty())
                 {
                     newSessionToPersist = sid;
                 }
 
-                if (data.contains("user") && data["user"].is_object())
+                if (account.contains("user") && account["user"].is_object())
                 {
-                    newUserToPersist = data["user"];
+                    newUserToPersist = account["user"];
                 }
             }
             else
             {
-                result["error"] = data.value("error", res.error.empty() ? "Verification failed" : res.error);
+                result["error"] = RefusalText(data, res, "Verification failed");
             }
         }
         else if (action == "authSignOut")
@@ -399,30 +382,40 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
             const auto payload = capturedMsg.contains("profile") && capturedMsg["profile"].is_object()
                                      ? capturedMsg["profile"]
                                      : nlohmann::json::object();
-            const auto res = isUpdate ? doReq("PUT", "/me", payload.dump(), true) : doReq("GET", "/me");
+            const auto res =
+                isUpdate ? doReq("PATCH", "/auth/profile", payload.dump(), true) : doReq("GET", "/auth/me");
             rotatedSession = readSessionHeader(res);
             result["status"] = res.status;
             const auto data = ParseJsonBody(res.body);
             result["data"] = data;
             result["ok"] = res.status >= 200 && res.status < 300;
 
-            if (result["ok"].get<bool>() && data.contains("user") && data["user"].is_object())
+            const nlohmann::json& account = ReplyData(data);
+
+            if (result["ok"].get<bool>() && account.contains("user") && account["user"].is_object())
             {
-                newUserToPersist = data["user"];
+                newUserToPersist = account["user"];
             }
             else if (!result["ok"].get<bool>())
             {
-                result["error"] = data.value("error", res.error.empty() ? "Profile request failed" : res.error);
+                result["error"] = RefusalText(data, res, "Profile request failed");
             }
         }
         else if (action == "getConsent" || action == "acceptConsent")
         {
             const bool isAccept = action == "acceptConsent";
-            const auto res = isAccept ? doReq("POST", "/consent/accept", "{}", true) : doReq("GET", "/consent");
+            const nlohmann::json accepted{{"version", capturedMsg.value("version", 1)}};
+            const auto res = isAccept ? doReq("POST", "/share-consent/accept", accepted.dump(), true)
+                                      : doReq("GET", "/share-consent/status");
             rotatedSession = readSessionHeader(res);
             result["status"] = res.status;
             result["data"] = ParseJsonBody(res.body);
             result["ok"] = res.status >= 200 && res.status < 300;
+
+            if (!result["ok"].get<bool>())
+            {
+                result["error"] = RefusalText(result["data"], res, "Consent request failed");
+            }
         }
         else if (action == "fetchItemDetail")
         {
@@ -435,11 +428,18 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
             if (res.status >= 200 && res.status < 300)
             {
                 auto data = ParseJsonBody(res.body);
-                const auto dlRes = doReq("GET", "/items/" + UrlEncode(itemId) + "/download?variant=public");
+                // The preset alone; the archive, with its models and IRs, only from a service that
+                // cannot give that.
+                auto presetRes = doReq("GET", "/items/" + UrlEncode(itemId) + "/preset");
 
-                if (dlRes.status >= 200 && dlRes.status < 300)
+                if (presetRes.status < 200 || presetRes.status >= 300)
                 {
-                    if (const auto presetJson = ExtractPresetJsonFromZip(dlRes.body))
+                    presetRes = doReq("GET", "/items/" + UrlEncode(itemId) + "/download?variant=public");
+                }
+
+                if (presetRes.status >= 200 && presetRes.status < 300)
+                {
+                    if (const auto presetJson = controller_detail::ReadPresetArchiveJson(presetRes.body))
                     {
                         data["parsedPreset"] = *presetJson;
                     }
@@ -465,8 +465,22 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
         }
         else if (action == "savePack" || action == "deletePack" || action == "publishPack")
         {
-            const std::string packId = Trim(capturedMsg.value("packId", ""));
+            std::string packId = Trim(capturedMsg.value("packId", ""));
+            const auto body =
+                capturedMsg.contains("pack") && capturedMsg["pack"].is_object() ? capturedMsg["pack"].dump() : "{}";
             net::HttpResponse res;
+
+            // A pack that is not on the service yet is made before it is published.
+            const bool createFirst = action == "publishPack" && packId.empty();
+
+            if (createFirst)
+            {
+                res = doReq("POST", "/packs", body, true);
+                const auto created = ParseJsonBody(res.body);
+                const nlohmann::json& reply = ReplyData(created);
+                packId = reply.is_object() && reply.contains("pack") ? TextField(reply["pack"], "id") : std::string{};
+                result["packId"] = packId;
+            }
 
             if (action == "deletePack")
             {
@@ -474,28 +488,46 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
             }
             else if (action == "publishPack")
             {
-                res = doReq("POST", "/packs/" + UrlEncode(packId) + "/publish", "{}", true);
+                if (!packId.empty())
+                {
+                    res = doReq("POST", "/packs/" + UrlEncode(packId) + "/publish", "{}", true);
+                }
             }
             else
             {
-                const auto body =
-                    capturedMsg.contains("pack") && capturedMsg["pack"].is_object() ? capturedMsg["pack"].dump() : "{}";
                 res = packId.empty() ? doReq("POST", "/packs", body, true)
-                                     : doReq("PUT", "/packs/" + UrlEncode(packId), body, true);
+                                     : doReq("PATCH", "/packs/" + UrlEncode(packId), body, true);
             }
 
             rotatedSession = readSessionHeader(res);
             result["status"] = res.status;
             result["data"] = ParseJsonBody(res.body);
-            result["ok"] = res.status >= 200 && res.status < 300;
+            result["ok"] = res.status >= 200 && res.status < 300 && !(createFirst && packId.empty());
+
+            if (!result["ok"].get<bool>())
+            {
+                result["error"] = RefusalText(result["data"], res, "Pack request failed");
+            }
         }
         else if (action == "toggleFavorite" || action == "rateItem")
         {
             const std::string itemId = Trim(capturedMsg.value("itemId", ""));
-            const auto res = action == "toggleFavorite"
-                                 ? doReq("POST", "/items/" + UrlEncode(itemId) + "/favorite", "{}", true)
-                                 : doReq("POST", "/items/" + UrlEncode(itemId) + "/rating",
-                                         nlohmann::json{{"rating", capturedMsg.value("rating", 5)}}.dump(), true);
+            const std::string path = "/items/" + UrlEncode(itemId);
+            net::HttpResponse res;
+
+            if (action == "toggleFavorite")
+            {
+                res = doReq(capturedMsg.value("favorite", true) ? "PUT" : "DELETE", path + "/favorite");
+            }
+            else if (const int rating = capturedMsg.value("rating", 0); rating > 0)
+            {
+                res = doReq("PUT", path + "/rating", nlohmann::json{{"rating", rating}}.dump(), true);
+            }
+            else
+            {
+                res = doReq("DELETE", path + "/rating");
+            }
+
             rotatedSession = readSessionHeader(res);
             result["status"] = res.status;
             result["itemId"] = itemId;
@@ -516,15 +548,15 @@ void ToneSharingBackendService::HandleAction(const nlohmann::json& msg)
             }
             else if (decision == "edit" && capturedMsg.contains("patch"))
             {
-                res = doReq("PUT", prefix + UrlEncode(id), capturedMsg["patch"].dump(), true);
+                res = doReq("PATCH", prefix + UrlEncode(id), capturedMsg["patch"].dump(), true);
             }
             else
             {
-                nlohmann::json body{{"decision", decision}};
+                nlohmann::json body{{"action", decision}, {"notifyAuthor", capturedMsg.value("notifyAuthor", true)}};
 
                 if (capturedMsg.contains("reason"))
                 {
-                    body["reason"] = capturedMsg["reason"];
+                    body["notes"] = capturedMsg["reason"];
                 }
 
                 res = doReq("POST", prefix + UrlEncode(id) + "/moderate", body.dump(), true);

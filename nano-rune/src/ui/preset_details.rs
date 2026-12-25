@@ -10,10 +10,10 @@ use crate::model_ext::{CommunityItem, InstalledToneSharing};
 use crate::theme::{Theme, argb, mix, set_alpha};
 use crate::ui::chain::ReadOnlyChainOpts;
 use crate::ui::chain_strip::build_readonly_strip;
-use crate::ui::tones::folder_path_for;
+use crate::ui::tones::{folder_path_for, id_accent_color};
 use crate::ui::tones_t3k::format_compact_count;
 use crate::ui::widgets::{ButtonLook, dropdown, skinned_button};
-use rune::{Cursor, El, ScrollSpec, SurfaceFit, col, el, row, spacer, text};
+use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, col, el, row, spacer, text};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
@@ -83,12 +83,7 @@ fn count_graph_effects(graph: &SignalGraph) -> usize {
     graph
         .nodes
         .iter()
-        .filter(|n| {
-            n.node_type != "input"
-                && n.node_type != "output"
-                && !is_splitter_type(&n.node_type)
-                && !is_mixer_type(&n.node_type)
-        })
+        .filter(|n| !is_splitter_type(&n.node_type) && !is_mixer_type(&n.node_type))
         .count()
 }
 
@@ -164,6 +159,7 @@ fn collect_resources(
     remote_names: Option<&HashMap<String, String>>,
 ) -> Vec<ResourceChip> {
     let mut seen: HashSet<String> = HashSet::new();
+    let mut seen_display: HashSet<String> = HashSet::new();
     let mut out: Vec<ResourceChip> = Vec::new();
 
     let mut visit_node = |node: &GraphNode| {
@@ -211,7 +207,7 @@ fn collect_resources(
             } else {
                 r.file_path.as_str()
             };
-            let key = format!("{rtype}:{id}");
+            let key = format!("{}:{}", rtype.to_lowercase(), id.to_lowercase());
 
             if !seen.insert(key) {
                 continue;
@@ -256,8 +252,15 @@ fn collect_resources(
                 status = tr("presets.bundled").to_string();
             }
 
+            let kind = resource_kind_label(rtype);
+            let disp_key = format!("{}:{}", kind.to_lowercase(), name.trim().to_lowercase());
+
+            if !seen_display.insert(disp_key) {
+                continue;
+            }
+
             out.push(ResourceChip {
-                kind: resource_kind_label(rtype),
+                kind,
                 name,
                 status,
                 missing,
@@ -290,7 +293,7 @@ fn demo_clip_choices(s: &AppState) -> Vec<(String, String)> {
         .iter()
         .filter(|r| r.favorite && !r.take_id.is_empty())
     {
-        out.push((format!("riff:{}", r.take_id), format!("★ {}", r.title)));
+        out.push((format!("riff:{}", r.take_id), format!("♥ {}", r.title)));
     }
 
     out
@@ -304,7 +307,7 @@ fn selected_demo_label(s: &AppState) -> String {
             .riffs
             .iter()
             .find(|r| r.take_id == tid)
-            .map(|r| format!("★ {}", r.title))
+            .map(|r| format!("♥ {}", r.title))
             .unwrap_or_else(|| tr("common.riff").to_string())
     } else {
         s.client
@@ -359,7 +362,7 @@ fn build_demo_audio_controls(
                     .set_app_setting(&mut s.client, app_config::DEMO_AUDIO_SELECTED_ID, json!(id));
 
                 if s.client.demo_playing {
-                    s.proto.send("stopDemoAudio", json!({}));
+                    s.proto.stop_demo_audio();
                     on_audition_pick(s);
                 }
             }
@@ -392,7 +395,7 @@ fn build_demo_audio_controls(
                 move |s| {
                     if s.client.demo_playing {
                         s.client.demo_playing = false;
-                        s.proto.send("stopDemoAudio", json!({}));
+                        s.proto.stop_demo_audio();
                     } else {
                         on_audition(s);
                     }
@@ -416,24 +419,15 @@ fn build_demo_audio_controls(
                 30.0,
                 11.0,
                 false,
-                |s| {
-                    let next = !s.client.demo_repeat;
-                    s.client.demo_repeat = next;
-                    s.proto
-                        .set_app_setting(&mut s.client, app_config::NATIVE_UI_DEMO_REPEAT, json!(next));
-                },
+                |s| s.client.demo_repeat = !s.client.demo_repeat,
             )
             .help(tr("common.repeatDemoAudio")),
         )
 }
 
-fn render_badge(theme: &Theme, b: &Badge) -> El {
+fn render_badge(theme: &Theme, b: &Badge, accent: Color) -> El {
     let (fill, border, uppercase) = match b.kind {
-        BadgeKind::Accent => (
-            mix(theme.elevated(), theme.accent(), 0.18),
-            set_alpha(theme.accent(), 0.45),
-            true,
-        ),
+        BadgeKind::Accent => (mix(theme.elevated(), accent, 0.18), set_alpha(accent, 0.45), true),
         BadgeKind::Category => (
             mix(theme.elevated(), theme.accent(), 0.12),
             set_alpha(theme.accent(), 0.34),
@@ -689,8 +683,12 @@ fn render_chain_status_box(theme: &Theme, message: &str, is_error: bool) -> El {
         }))
 }
 
+type SceneSelectFn = Box<dyn Fn(&mut AppState, usize, String)>;
+
 struct ModalSpec<'a> {
     key_prefix: &'a str,
+    /// The preset or item whose own colour the modal wears (`idAccentColor`).
+    accent_key: &'a str,
     title: String,
     badges: Vec<Badge>,
     description: String,
@@ -708,12 +706,13 @@ struct ModalSpec<'a> {
     footer_left: El,
     footer_actions: Vec<El>,
     on_close: Box<dyn Fn(&mut AppState)>,
-    on_select_scene: Box<dyn Fn(&mut AppState, usize, String)>,
+    on_select_scene: SceneSelectFn,
 }
 
 fn render_details_modal(s: &AppState, theme: &Theme, spec: ModalSpec<'_>) -> El {
-    let modal_w = s.fit_w(920.0);
-    let modal_h = s.fit_h((s.viewport[1] - 48.0).clamp(360.0, 740.0));
+    let modal_w = s.fit_w(960.0);
+    let modal_h = s.fit_h(s.viewport[1] * 0.9);
+    let accent = id_accent_color(spec.accent_key);
     let on_close = std::rc::Rc::new(spec.on_close);
     let on_close_btn = std::rc::Rc::clone(&on_close);
     let on_close_bg = std::rc::Rc::clone(&on_close);
@@ -722,7 +721,7 @@ fn render_details_modal(s: &AppState, theme: &Theme, spec: ModalSpec<'_>) -> El 
     let mut badges_row = row().w_full().gap(6.0).flex_wrap();
 
     for b in &spec.badges {
-        badges_row = badges_row.child(render_badge(theme, b));
+        badges_row = badges_row.child(render_badge(theme, b, accent));
     }
 
     let header = row()
@@ -730,10 +729,7 @@ fn render_details_modal(s: &AppState, theme: &Theme, spec: ModalSpec<'_>) -> El 
         .px(20.0)
         .py(14.0)
         .gap(12.0)
-        .gradient(
-            mix(theme.modal_bg_raised(), theme.accent(), 0.10),
-            theme.modal_bg_raised(),
-        )
+        .gradient(mix(theme.modal_bg_raised(), accent, 0.12), theme.modal_bg_raised())
         .child(
             col()
                 .grow(1.0)
@@ -900,7 +896,16 @@ fn render_details_modal(s: &AppState, theme: &Theme, spec: ModalSpec<'_>) -> El 
         .child(chain_header)
         .child(chain_stage);
 
-    let mut body = col().w_full().min_w(0.0).px(20.0).py(16.0).gap(16.0);
+    let mut body = col()
+        .key(format!("{}/body", spec.key_prefix))
+        .w_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .shrink()
+        .px(20.0)
+        .py(16.0)
+        .gap(16.0)
+        .scroll(ScrollSpec::default());
 
     if has_overview {
         body = body.child(overview);
@@ -930,26 +935,21 @@ fn render_details_modal(s: &AppState, theme: &Theme, spec: ModalSpec<'_>) -> El 
         .child(spacer())
         .child(footer_right);
 
+    let card_r = theme.corner(12.0);
     let card = col()
         .key(format!("{}/card", spec.key_prefix))
         .w(modal_w)
-        .h(modal_h)
-        .radius(12.0)
-        .clip_rounded(12.0)
+        .max_h(modal_h)
+        .radius(card_r)
+        .clip_rounded(card_r)
         .fill(theme.modal_bg())
         .border(1.0, theme.modal_border())
         .shadow(14.0, 36.0, argb(0x99000000))
         .on_press(|_: &mut AppState| {})
+        .child(el().w_full().h(3.0).fill(accent))
         .child(header)
         .child(el().w_full().h(1.0).fill(theme.modal_border()))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(body),
-        )
+        .child(body)
         .child(el().w_full().h(1.0).fill(theme.modal_border()))
         .child(footer);
 
@@ -1115,8 +1115,12 @@ pub fn build_local_preset_details_modal(s: &AppState, theme: &Theme) -> El {
     let sc_aud = selected_scene_id.clone();
     let footer_left = build_demo_audio_controls(s, theme, "pdet", move |s| {
         if s.client.active_preset_id != pid_aud {
-            s.proto.load_preset_with_scene(&pid_aud, &sc_aud);
-        } else if !sc_aud.is_empty() && sc_aud != s.client.active_scene_id {
+            // It replaces the loaded preset, so unsaved edits are asked about first.
+            s.request_preset_action(PendingPresetAction::AuditionPreset(pid_aud.clone(), sc_aud.clone()));
+            return;
+        }
+
+        if !sc_aud.is_empty() && sc_aud != s.client.active_scene_id {
             s.proto.select_scene(&mut s.client, &sc_aud);
         }
 
@@ -1163,7 +1167,7 @@ pub fn build_local_preset_details_modal(s: &AppState, theme: &Theme) -> El {
             move |s| {
                 s.preset_details_id = None;
 
-                if s.client.active_preset_dirty && s.client.active_preset.is_some() {
+                if s.client.any_rig_unsaved() {
                     s.request_preset_action(PendingPresetAction::LoadPresetWithScene(
                         pid_load.clone(),
                         sc_load.clone(),
@@ -1201,6 +1205,7 @@ pub fn build_local_preset_details_modal(s: &AppState, theme: &Theme) -> El {
         theme,
         ModalSpec {
             key_prefix: "pdet",
+            accent_key: &pid,
             title,
             badges,
             description,
@@ -1293,13 +1298,11 @@ pub fn build_community_preset_details_modal(s: &AppState, theme: &Theme) -> El {
         has_cat = true;
     }
 
-    if !has_cat {
-        if let Some(cat) = hydrated.map(|p| p.category.trim()).filter(|c| !c.is_empty()) {
-            badges.push(Badge {
-                label: cat.to_string(),
-                kind: BadgeKind::Category,
-            });
-        }
+    if !has_cat && let Some(cat) = hydrated.map(|p| p.category.trim()).filter(|c| !c.is_empty()) {
+        badges.push(Badge {
+            label: cat.to_string(),
+            kind: BadgeKind::Category,
+        });
     }
 
     let mod_st = item.moderation_status.trim().to_ascii_lowercase();
@@ -1399,16 +1402,14 @@ pub fn build_community_preset_details_modal(s: &AppState, theme: &Theme) -> El {
         theme,
         &s.assets,
         ButtonLook::Edged,
-        Some("ui-share"),
+        None,
         Some(tr("common.share")),
         None,
         28.0,
         11.0,
         false,
         move |s| {
-            let seg = if is_pack { "pack" } else { "item" };
-            s.proto
-                .open_url(&format!("{}{seg}/{iid_share}", app_config::LINK_TONE_SHARING_SHARE));
+            s.copy_share_link(is_pack, &iid_share);
         },
     )
     .help(tr("toneSharing.copyShareLink"));
@@ -1513,7 +1514,7 @@ pub fn build_community_preset_details_modal(s: &AppState, theme: &Theme) -> El {
                     json!({ "itemId": iid_inst, "title": title_inst }),
                 );
                 s.client
-                    .set_toast(tr_args("tones.installing", &[("titleInst", &title_inst)]));
+                    .set_toast(format!("{title_inst}: {}", tr("toneSharing.downloading")));
             },
         ),
         skinned_button(
@@ -1539,6 +1540,7 @@ pub fn build_community_preset_details_modal(s: &AppState, theme: &Theme) -> El {
         theme,
         ModalSpec {
             key_prefix: "tsid",
+            accent_key: &item.id,
             title,
             badges,
             description,

@@ -69,15 +69,15 @@ nano-rune/
         └── settings.rs      # 6-tab Settings Panel (General, Audio/MIDI, DSP Perf, UI, Collections, Help)
 ```
 
-## Running Inside JUCE (`Soundshed Guitar.exe` — Experimental Toggle)
+## Running Inside JUCE (`Soundshed Guitar.exe`)
 
-When enabled via the experimental setting **`ui.runeNativeEditor`** (**Settings → User Interface → Use Rust Rune for Nano UI**), selecting **Native (Nano)** UI launches the Rust Rune UI embedded directly inside the JUCE window via `juce/source/RuneUiEditor.{h,cpp}` and the Rune UI library (`rune::embed::LayerHost`). `build_windows.bat`, `build_macos.sh` and `build_linux.sh` build that library and ship it: see [BUILD.md](../BUILD.md#rune-ui).
+Selecting **Native (Nano)** as the App UI launches the Rust Rune UI embedded directly inside the JUCE window via `juce/source/RuneUiEditor.{h,cpp}` and the Rune UI library (`rune::embed::LayerHost`). `build_windows.bat`, `build_macos.sh` and `build_linux.sh` build that library and ship it: see [BUILD.md](../BUILD.md#rune-ui).
 
 - **Windows**: draws into a child HWND with Direct3D 12 and takes its own input.
 - **macOS and Linux**: draws into a surface over the editor (`juce/source/RuneUiSurface*`: a Metal layer, or an X11 window drawn with Vulkan or OpenGL). The surface lets input through to JUCE, which `RuneUiEditor` passes on. YouTube backing tracks open in the browser: only Windows has a web view for them. The macOS side has not been built or run yet (2026-12-17).
 
 - **100% of audio stays in JUCE**: ASIO/WASAPI audio devices, MIDI I/O, DAW plugin hosting (`processBlock`), demo audio playback, tuner, metronome, looper, and hosted VST3/AU plugins all run through `PluginProcessorAdapter` untouched.
-- **Live 3-way editor switching**: You can toggle seamlessly between WebView, C++ Nano Q, and Rust Rune at runtime without interrupting audio.
+- **Live editor switching**: You can switch between the WebView and Rune at runtime without interrupting audio. C++ Nano Q stands in when the Rune library is missing or cannot start, and has a tab in the UI comparison (**Settings → User Interface**, with the **Capture Debug State** Power Feature on).
 - **Finding the library**: `RuneUiEditor` takes the file `SOUNDSHED_RUNE_UI_DLL` names, one beside the app or plugin binary, `nano-rune/target/release` (only for a build run from this repository), or the installed copy, in that order. If there is none, or Rune can't start (no usable GPU, say), the C++ Nano Q editor is used.
 
 ```powershell
@@ -107,6 +107,24 @@ cmake --build c:\Work\GIT\soundshed-guitar\juce\Builds --config Release --target
 - Panics must unwind (`embed_ffi.rs` catches them), so `panic = "abort"` is not an option.
 - The Linux x64 library is 35.6 MB, built and drawn under Xvfb with Mesa's software Vulkan driver. macOS has only been type-checked (both architectures).
 - `media` stays on although nothing here plays media: without it this Rune revision does not compile on Windows.
+
+### Other compiler settings tried
+
+Same PC, 2026-12-23, rustc 1.100.1, median of 5 rounds. The page and list columns are new, and the frame times are not comparable with the table above (different harness and app version). `dist` stayed as it was: nothing here was both smaller and as fast, or 10% faster.
+
+| Library | Size | Compressed (xz) | Resize | Knob drag | Page switch | List scroll |
+|---|---|---|---|---|---|---|
+| **`dist` as shipped** | 41.0 MB | 11.3 MB | 6.46 ms | 5.71 ms | 13.43 ms | 4.62 ms |
+| `opt-level = "z"` | 34.0 MB | 9.4 MB | +16% | +13% | -4% | +13% |
+| `"z"`, with the hot crates at 3 | 39.8 MB | 11.3 MB | +3% | 0% | +1% | -1% |
+| `opt-level = 3` with profile-guided optimization | 52.2 MB | 14.3 MB | -7% | -7% | -9% | -5% |
+| `lto = "thin"` | 42.2 MB | 11.3 MB | +6% | +1% | +4% | +3% |
+
+- Differences under about 5% are within the spread between rounds.
+- The hot crates, from the profile: `rune` (52% of block counts), `rune-render`, `rune-image`, `rune-motion`, `rune-taffy`, `taffy` and `rune-paint`. This crate is about 2%. Only a tenth of the functions ran in the training session.
+- About a third of a frame's UI-thread CPU is the graphics driver, Windows and the heap, which no Rust setting changes.
+- Link-time optimization is most of the build: one thread for 10 minutes or more, and about 4 GB of memory. Do not run two at once on a PC with little memory free.
+- Profile-guided optimization needs rustup's `llvm-tools`, an instrumented build and a training run, and the profile goes stale as the code and Rune change.
 
 ## Building & Running Standalone (Windows PowerShell)
 
@@ -288,12 +306,12 @@ A screen-by-screen comparison of Rune against the WebView UI (`core/ui/`), each 
 | Jam · Scale Guide | POS fixed at "All" (engine view never requested from the top tab) | Requested when the page shows; POS steps through engine positions with labels and dims dots outside | Live jam-scales scene |
 | Jam · Practice Tool | Loops dropped their gain/balance/speed/pitch; fake bar-sync controls did nothing | Loops save and recall their settings; bar sync left to the web UI (score view) | Code + live |
 | Settings · General | Update check ran at every launch, ignoring "Check for updates on startup" | Runs once after settings arrive, only when on | Live: setting persists off across relaunch |
-| Session | Page and tabs were not saved with the project | Saved under `uiViewState.rune`, restored once on open | `saved_rune_view_tests` + `core/tests/UiViewStateTests.cpp` (save/restore round trip) |
+| Session | Page and tabs were not saved with the project | Saved in `uiViewState`, under the WebView's own keys, so either UI opens where the other was left | Rune's view state tests + `core/tests/UiViewStateTests.cpp` (save/restore round trip) |
 
 Engine fix found on the way: a web UI `viewState` replace kept only Nano Q's `native` entry and dropped `rune` (`MessageDispatchSettings.cpp`).
 
 Still different from the WebView:
-- Practice Tool score view, cursor and bar sync are web-only, by decision (deferred 2026-12-14), as in Nano Q: the web UI renders scores with a third-party score engine that a native UI would have to reimplement.
+- Practice Tool score view, cursor and bar sync are rendered via an embedded WebView2 alphaTab host on Windows (`RunePracticeTabHost`); on non-Windows/mobile builds score view remains web-only (as in Nano Q).
 - Restoring the saved view was checked in REAPER (VST3, 2026-12-14): the editor was left on Jam → Riff Library, the project saved `"rune":{"page":"jam","jamSection":3,…}`, and on reopening the editor came back on that page. The same run found an unedited preset reopening as "Unsaved": saving a project stamps each model's `source`, which the library copy lacked, and the unsaved-changes comparison counted it. The comparison now ignores `source` (`PresetComparisonForm`; test `TestRestoredProjectOpensClean`).
 
 A second, screen-by-screen pass the same day (every view and modal side by side, button rows turned into dropdowns, open items listed) is in [`docs/rune-webview-screen-review-2026-12-14.md`](../docs/rune-webview-screen-review-2026-12-14.md).
@@ -307,7 +325,7 @@ After the merge, a third pass compared every screen again and brought the footer
 ## Evaluation Findings: Rust Rune vs Cycfi Elements (Nano Q)
 
 ### What Worked Exceptionally Well
-- **Declarative ergonomics & visual fidelity**: Achieving full WebView UI parity across all 8 themes (including multi-layer CSS backdrops, Studio 1973 walnut cheeks/VU gauges/pinstripes/stitched leather, Studio 2003 Phillips corner screws/LCD preset display, custom PNG knobs, equipment artwork overhang, interactive EQ/multiband/3D radar/fretboard plots, Tones, Jam, Setlist, Settings, Tuner, Metronome, and Looper) took ~11,000 lines of Rust with zero manual invalidation/dirty-rect bugs.
+- **Declarative ergonomics & visual fidelity**: Full WebView UI parity across all 8 themes (including multi-layer CSS backdrops, Studio 1973 walnut cheeks/VU gauges/pinstripes/stitched leather, Studio 2003 Phillips corner screws/LCD preset display, custom PNG knobs, equipment artwork overhang, interactive EQ/multiband/3D radar/fretboard/IR alignment plots, Tones, Jam, Setlist, Settings, Tuner, Metronome, and Looper) spans ~99,000 lines of Rust across `nano-rune/src/` (including generated string tables) with zero manual invalidation/dirty-rect bugs and 88+ unit tests checked in CI (`.github/workflows/rust-checks.yml`).
 - **Single-source theme codegen**: `build.rs` reads `ThemeTokens.generated.h` and `ThemeControls.generated.h` directly, so CSS theme edits propagate automatically to WebView, Nano Q, and Rune with zero drift.
 - **GPU-accelerated steady-state performance**: Measured in Release (`1280×820`, live C++ `PluginController` + 60-effect catalog + 21 presets):
   - `dark-wide`: **52.5 ms** cold first frame (GPU init 166 ms), **0.002 ms** p50 at-rest frame CPU, **1.04 ms** p95 across 30 frames (357 layout nodes, 2,458 GPU instances, 431 glyphs).
@@ -316,7 +334,7 @@ After the merge, a third pass compared every screen again and brought the footer
 
 ### Trade-offs & Production Gaps to Weigh Before Replacing Nano Q
 1. **Binary size & compile time**: Unstripped Release binary is **56.0 MB** (plus **23.0 MB** `soundshed_rune_bridge.dll`, including embedded TTF fonts + `wgpu`/`naga`/`parley`/`usvg`/`tooling`), and a cold Release build takes ~6 min (incremental Release rebuilds are ~44 s; incremental dev rebuilds are ~18–25 s with `rust-lld`). Stripping symbols, disabling the `tooling` feature in shipping builds, and enabling thin LTO/opt-level `z` would shrink this significantly, though `wgpu`+`naga`+`parley` still carry a larger baseline footprint than Cairo/Elements.
-2. **VST3/CLAP/AU plugin hosting**: Rune exposes `LayerHost::from_window_handle` (using `raw-window-handle`) for embedding into a foreign host `HWND` / `NSView` / `X11` window, which is the right primitive for a JUCE/CLAP plugin editor, **but** multi-instance DAW hosting (multiple simultaneous plugin editor windows sharing or isolating `wgpu` devices, modal resize, keyboard focus forwarding, and teardown inside DAWs like Cubase/Reaper/Logic) still needs dedicated stress-testing.
+2. **VST3/CLAP/AU plugin hosting**: Rune embeds into JUCE's `RuneUiEditor` via `LayerHost::from_window_handle` / `from_core_animation_layer` (with serialized `rune_ui_prewarm` vs `rune_ui_create` GPU initialization, Windows `WM_GETDLGCODE` keyboard forwarding, and matching `SizeLimits`). Multi-instance DAW hosting and long-running soak tests across Cubase, Ableton Live, Studio One, FL Studio, and Logic Pro still require dedicated host verification beyond REAPER.
 3. **Ecosystem maturity**: `anomalyco/rune` is currently git-pinned (not yet published to crates.io) and requires `[patch.crates-io]` forks for `winit`, `parley_engine`, `wgpu-hal`, and `naga`. We also hit two Rune quirks that required workarounds:
    - `row().wrap()` inside a vertical `.scroll(...)` container does not wrap cleanly across lines — grids/wrapped card lists need explicit row chunking or CSS Grid columns.
    - Windows MSVC debug builds need `-C link-arg=/STACK:8388608` (Rune's recursive layout/paint exceeds the 1 MB Windows default thread stack in unoptimized debug builds).

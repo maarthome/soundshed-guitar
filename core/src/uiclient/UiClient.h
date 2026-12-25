@@ -60,6 +60,7 @@ enum class Topic
     Automation,      // automation slots and registry, MIDI and key learn, the MIDI Log
     InputLevelling,  // input levelling profiles and training
     Riffs,           // the riff library and the take being captured
+    AutoRecord,      // how much of the last playing the engine holds
     Looper,          // the looper's state, layers, waveforms and projects
     EffectLayouts,   // the custom effect layout library and its images
     PracticeTool,    // the Practice Tool's backing track and transport
@@ -205,6 +206,7 @@ class UiClient
     void On(const char* type, Handler handler);
     void RegisterHandlers();
     void RegisterPresetHandlers();
+    void RegisterPresetLibraryHandlers();
     void RegisterLibraryHandlers();
     void RegisterLiveHandlers();
     void RegisterAnalysisHandlers();
@@ -214,6 +216,9 @@ class UiClient
     void RegisterLooperHandlers();
     void RegisterLayoutHandlers();
     void RegisterPracticeToolHandlers();
+    void SendDeferredStartupOnce();
+    bool mDeferredStartupPending = false;
+    bool mDeferredStartupSent = false;
     bool mLooperEnabledSent = false;
     bool mLooperEnabledPending = false;
     /// A riff library from "state" or "riffLibraryState": the favourite clips and the library.

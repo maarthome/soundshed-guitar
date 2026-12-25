@@ -1,0 +1,224 @@
+use super::*;
+
+/// Global floating & minimizable YouTube Player overlay (`core/ui/ts/jam/player.ts`).
+/// Persists across Play / Tones / Jam / Setlist / Settings; hosts a native WebView2 child window
+/// over its 16:9 viewport on Windows (or opens in browser via the header link).
+pub fn build_youtube_player_overlay(s: &AppState, theme: &Theme) -> El {
+    if !s.backing_player_open {
+        return el().size(0.0, 0.0);
+    }
+
+    let Some(v) = s.client.ext.active_backing_track.clone() else {
+        return el().size(0.0, 0.0);
+    };
+    let vid_open = v.video_id.clone();
+
+    if s.backing_player_minimized {
+        // Minimised backing player is docked in the app header (shell.rs) matching WebView A5-40.
+        return el().size(0.0, 0.0);
+    }
+
+    let pw = s.fit_w(backing_tracks::PLAYER_W);
+    let vh = (pw * 9.0 / 16.0).round();
+    let hh = 54.0_f32;
+    let total_h = hh + vh;
+    let def_x = (s.viewport[0] - pw - 18.0).max(12.0);
+    let def_y = (s.viewport[1] - total_h - 58.0).max(56.0);
+    let x = if s.backing_player_pos[0] >= 0.0 {
+        s.backing_player_pos[0].clamp(8.0, (s.viewport[0] - pw - 8.0).max(8.0))
+    } else {
+        def_x
+    };
+    let y = if s.backing_player_pos[1] >= 0.0 {
+        s.backing_player_pos[1].clamp(48.0, (s.viewport[1] - total_h - 48.0).max(48.0))
+    } else {
+        def_y
+    };
+
+    let drag_header = row()
+        .key("jam/yt-drag")
+        .w_full()
+        .h(hh)
+        .px(14.0)
+        .gap(6.0)
+        .center_y()
+        .fill(theme.modal_bg_raised())
+        .cursor(Cursor::Grab)
+        .on_drag(move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| match d.phase {
+            Phase::Down => {
+                let start_x = if s.backing_player_pos[0] >= 0.0 {
+                    s.backing_player_pos[0]
+                } else {
+                    x
+                };
+                let start_y = if s.backing_player_pos[1] >= 0.0 {
+                    s.backing_player_pos[1]
+                } else {
+                    y
+                };
+                d.set_data_xy([start_x, start_y]);
+                s.backing_player_pos = [start_x, start_y];
+            }
+            Phase::Move => {
+                let [sx, sy] = d.data_xy();
+                let nx = (sx + d.dx).clamp(8.0, (s.viewport[0] - pw - 8.0).max(8.0));
+                let ny = (sy + d.dy).clamp(48.0, (s.viewport[1] - total_h - 48.0).max(48.0));
+                s.backing_player_pos = [nx, ny];
+            }
+            Phase::Up => {
+                s.proto.set_app_setting(
+                    &mut s.client,
+                    app_config::JAM_PLAYER_UI,
+                    json!({
+                        "x": s.backing_player_pos[0],
+                        "y": s.backing_player_pos[1],
+                        "minimized": s.backing_player_minimized,
+                    }),
+                );
+            }
+        })
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .help(v.title.as_str())
+                .child(
+                    text(v.title.as_str())
+                        .font(theme.ui_font(13.0, 600.0))
+                        .color(theme.text())
+                        .truncate(),
+                )
+                .child(
+                    text(v.channel.as_str())
+                        .font(theme.ui_font(11.5, 400.0))
+                        .color(theme.text_secondary())
+                        .truncate(),
+                ),
+        )
+        .child(backing_tracks::star_button(s, theme, "jam/yt-p-fav", &v, 30.0))
+        .child(
+            skinned_button(
+                "jam/yt-p-ext",
+                theme,
+                &s.assets,
+                ButtonLook::Tool,
+                Some("ui-external"),
+                None,
+                Some(30.0),
+                30.0,
+                12.0,
+                false,
+                move |s| {
+                    s.proto
+                        .open_url(&format!("{}?v={vid_open}", app_config::LINK_YOUTUBE_WATCH));
+                },
+            )
+            .help(tr("jam.openOnYoutubeInBrowser")),
+        )
+        .child(
+            skinned_button(
+                "jam/yt-p-min",
+                theme,
+                &s.assets,
+                ButtonLook::Tool,
+                None,
+                Some("—"),
+                Some(30.0),
+                30.0,
+                12.0,
+                false,
+                |s| {
+                    s.backing_player_minimized = true;
+                },
+            )
+            .help(tr("jam.minimizePlayer")),
+        )
+        .child(
+            skinned_button(
+                "jam/yt-p-close",
+                theme,
+                &s.assets,
+                ButtonLook::Tool,
+                Some("ui-close"),
+                None,
+                Some(30.0),
+                30.0,
+                12.0,
+                false,
+                |s| {
+                    s.backing_player_open = false;
+                    s.backing_player_minimized = false;
+                    s.client.ext.active_backing_track = None;
+                },
+            )
+            .help(tr("jam.closeYoutubePlayer")),
+        );
+
+    let vid_fallback = v.video_id.clone();
+    let vp_bg = if let Some(im) = s.assets.remote_image(&v.thumbnail_url, 420.0) {
+        el().absolute(0.0, 0.0).w(pw).h(vh).pixels_fit(&im, SurfaceFit::Fill)
+    } else {
+        el().absolute(0.0, 0.0).w(pw).h(vh).fill(argb(0xFF0A0B0E))
+    };
+
+    let viewport_slot = el()
+        .key("jam/yt-viewport")
+        .w(pw)
+        .h(vh)
+        .clip_rounded(0.0)
+        .on_layout_tx(|s: &mut AppState, r, tx: &mut Tx| {
+            s.backing_player_viewport = Some(r);
+            tx.live_only();
+        })
+        .child(vp_bg)
+        .child(el().absolute(0.0, 0.0).w(pw).h(vh).fill(argb(0x990A0B0E)))
+        .child(
+            col()
+                .absolute(0.0, 0.0)
+                .w(pw)
+                .h(vh)
+                .center()
+                .gap(8.0)
+                .child(
+                    text(tr("jam.youtubeBackingTrackPlayer"))
+                        .font(theme.ui_font(12.0, 600.0))
+                        .color(Color::WHITE),
+                )
+                .child(
+                    text(v.channel.as_str())
+                        .font(theme.ui_font(10.5, 500.0))
+                        .color(argb(0xCCFFFFFF)),
+                )
+                .child(skinned_button(
+                    "jam/yt-p-open-fb",
+                    theme,
+                    &s.assets,
+                    ButtonLook::Primary,
+                    Some("ui-external"),
+                    Some(tr("jam.openOnYoutube")),
+                    None,
+                    28.0,
+                    10.5,
+                    false,
+                    move |s| {
+                        s.proto
+                            .open_url(&format!("{}?v={vid_fallback}", app_config::LINK_YOUTUBE_WATCH));
+                    },
+                )),
+        );
+
+    col()
+        .key("jam/yt-floating")
+        .absolute(x, y)
+        .w(pw)
+        .h(total_h)
+        .radius(12.0)
+        .clip_rounded(12.0)
+        .fill(theme.modal_bg())
+        .border(1.0, theme.border_medium())
+        .shadow(14.0, 32.0, argb(0x99000000))
+        .child(drag_header)
+        .child(el().w_full().h(1.0).fill(theme.border()))
+        .child(viewport_slot)
+}

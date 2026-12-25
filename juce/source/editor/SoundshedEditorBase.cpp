@@ -49,6 +49,12 @@ SoundshedEditorBase::~SoundshedEditorBase()
     // switches the per-node metering on the audio thread off until an editor comes back.
     reportUiVisible(false);
 
+    if (hostedInComparison)
+    {
+        // The comparison's own editor, going with its tabs, says the rest.
+        return;
+    }
+
     // A Tone3000 model left previewing is kept, not left on a temp file the project cannot keep.
     processorRef.getController().OnEditorClosed();
 
@@ -111,16 +117,23 @@ void SoundshedEditorBase::applyInitialEditorSize()
     // reopening the project; a brand-new instance falls back to the default. Clamped to
     // the resize limits, which setSize() itself does not enforce.
     const auto rememberedSize = processorRef.getController().GetEditorWindowSize();
+    const auto preferredSize = processorRef.preferredInitialEditorSize();
     const auto defaultSize = defaultEditorSize();
-    const auto initialWidth = rememberedSize.IsValid()
-                                  ? juce::jlimit(sizeLimits.minWidth, sizeLimits.maxWidth, rememberedSize.width)
-                                  : defaultSize.x;
-    const auto initialHeight = rememberedSize.IsValid()
-                                   ? juce::jlimit(sizeLimits.minHeight, sizeLimits.maxHeight, rememberedSize.height)
-                                   : defaultSize.y;
+    const auto initialWidth =
+        rememberedSize.IsValid()
+            ? juce::jlimit(sizeLimits.minWidth, sizeLimits.maxWidth, rememberedSize.width)
+            : (preferredSize.has_value() ? juce::jlimit(sizeLimits.minWidth, sizeLimits.maxWidth, preferredSize->x)
+                                         : defaultSize.x);
+    const auto initialHeight =
+        rememberedSize.IsValid()
+            ? juce::jlimit(sizeLimits.minHeight, sizeLimits.maxHeight, rememberedSize.height)
+            : (preferredSize.has_value() ? juce::jlimit(sizeLimits.minHeight, sizeLimits.maxHeight, preferredSize->y)
+                                         : defaultSize.y);
     setSize(initialWidth, initialHeight);
     writeStartupLog("[Editor] opening at " + juce::String(initialWidth) + "x" + juce::String(initialHeight) +
-                    (rememberedSize.IsValid() ? " (remembered)" : " (default for this display)"));
+                    (rememberedSize.IsValid()
+                         ? " (remembered)"
+                         : (preferredSize.has_value() ? " (saved window)" : " (default for this display)")));
 
     // This drives state broadcasts, DSP performance updates, tuner data, etc.
     startTimerHz(60);
@@ -160,6 +173,11 @@ void SoundshedEditorBase::rememberEditorSize()
     // a degenerate rect arrives here already clamped up to the minimum size - a plausible
     // looking size nobody chose. Remembering that is what makes the next open come up
     // tiny. The controller drops anything that does not then survive an idle tick.
+    if (hostedInComparison)
+    {
+        return;
+    }
+
     if (isShowing())
     {
         processorRef.getController().SetEditorWindowSize(getWidth(), getHeight());
@@ -176,7 +194,7 @@ void SoundshedEditorBase::reportUiVisible(bool visible)
 {
     const int state = visible ? 1 : 0;
 
-    if (state == lastReportedVisible)
+    if (hostedInComparison || state == lastReportedVisible)
     {
         return;
     }
@@ -187,7 +205,11 @@ void SoundshedEditorBase::reportUiVisible(bool visible)
 
 void SoundshedEditorBase::timerCallback()
 {
-    processorRef.getController().OnIdle();
+    if (!hostedInComparison)
+    {
+        processorRef.getController().OnIdle();
+    }
+
     idleTick();
 }
 

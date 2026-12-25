@@ -1,6 +1,8 @@
 import { armRiffCapture, deleteRiff, getRiffLibrary, importRiffWav, markRiffUsed, previewCapturedRiffRange, previewRiffTake, saveRiffTake, sendAddRiffAsLooperLayer, setMetronome, setRiffFavorite, setRiffLibraryPath, setRiffPreviewRegion, stopPreviewPlayback, stopRiffCapture, trimCapturedRiff } from "./bridge.js";
 import { showConfirm } from "./dialogs.js";
+import { cancelNewRiff, noteTakeAtOpening } from "./riffUnsavedTake.js";
 import { Features, isFeatureEnabled } from "./featureFlags.js";
+import { bindRecordButton } from "./autoRecord.js";
 import { requestLooperRender } from "./looper/refresh.js";
 import { appendLog } from "./logging.js";
 import { getLooperStatus } from "./looper/state.js";
@@ -40,7 +42,7 @@ let riffSearchQuery = "";
 let riffFilterMode: RiffFilterMode = "all";
 let riffSelectedTags: string[] = [];
 
-function openRiffCaptureModal(): void {
+export function openRiffCaptureModal(): void {
   const modal = document.getElementById("riff-capture-modal") as HTMLDivElement | null;
   if (!modal) {
     return;
@@ -50,7 +52,7 @@ function openRiffCaptureModal(): void {
   if (metronomeBpm && metronomeBpm > 0) {
     const tempoInput = document.getElementById("riff-capture-tempo") as HTMLInputElement | null;
     if (tempoInput) {
-      tempoInput.value = String(Math.round(metronomeBpm * 10) / 10);
+      tempoInput.value = String(Math.round(metronomeBpm));
     }
   }
   const accentInput = document.getElementById("riff-capture-accent") as HTMLInputElement | null;
@@ -63,6 +65,7 @@ function openRiffCaptureModal(): void {
   if (metroVolumeLabel) metroVolumeLabel.textContent = `${Math.round(volumeDb)} dB`;
   if (clickEnabledInput) clickEnabledInput.checked = uiState.riffCapture?.metronomeClickEnabled ?? false;
   activateRiffCaptureTab("main");
+  noteTakeAtOpening();
   modal.style.display = "flex";
 }
 
@@ -270,6 +273,13 @@ export function applyRiffCaptureState(capture: Partial<RiffCaptureState>): void 
   renderCapturedPlayButton();
 }
 
+/** Sets the markers of the take in New Riff. */
+export function markCapturedTake(startRatio: number, endRatio: number): void {
+  ({ start: trimStartRatio, end: trimEndRatio } = clampTrimRange(startRatio, endRatio));
+  syncTrimControlsFromState();
+  renderCapturedWaveform();
+}
+
 /** Called with periodic waveform updates during active recording */
 export function applyRiffCaptureProgress(capturedSamples: number, peaks: number[]): void {
   liveWaveformPeaks = peaks;
@@ -303,6 +313,7 @@ function startCapturedPreviewAnimation(): void {
   stopCapturedPreviewAnimation(false);
   capturedPreviewActive = true;
   capturedPreviewStartMs = performance.now();
+  previewStartRatio = clampTrimRange(trimStartRatio, trimEndRatio).start;
   capturedPreviewDurationMs = durationSec * 1000;
   capturedPreviewProgress = 0;
   renderCapturedPlayButton();
@@ -411,13 +422,16 @@ function syncTrimControlsFromState(): void {
 
 // A drag emits a marker update per pointer event. Each one costs the engine a
 // region rebuild (a fresh wrap crossfade) behind the DSP lock, so coalesce them
-// the way the Practice Tool coalesces its own loop-region sends. The loop only
-// changes at the next wrap anyway, so the trailing send is imperceptible.
+// the way the Practice Tool does. A start marker is heard from once it rests.
 const REGION_SEND_DEBOUNCE_MS = 80;
 let regionSendTimer: ReturnType<typeof setTimeout> | null = null;
+let previewStartRatio = 0; // the start the preview plays from
 
 function sendPreviewRegionNow(): void {
   const range = clampTrimRange(trimStartRatio, trimEndRatio);
+  // The engine plays from a start that moved at once, so the playhead goes there too.
+  if (range.start !== previewStartRatio) capturedPreviewStartMs = performance.now();
+  previewStartRatio = range.start;
   setRiffPreviewRegion(range.start, range.end, isCapturedRepeatEnabled());
 }
 
@@ -738,7 +752,7 @@ function renderRiffCaptureStatus(): void {
 
   if (isArmed && !capture.active) {
     const countIn = capture.tempoBpm > 0
-      ? tr("riffs.bpmCountInActive", { tempoBpm: capture.tempoBpm.toFixed(1) })
+      ? tr("riffs.bpmCountInActive", { tempoBpm: String(Math.round(capture.tempoBpm)) })
       : "armed";
     status.textContent = tr("riffs.armedWaitingForSignal", { countIn });
     if (recordBtn) {
@@ -754,7 +768,7 @@ function renderRiffCaptureStatus(): void {
     const barText = capturedSec > 0 && capture.tempoBpm > 0
       ? tr("riffs.barS", { timeSigDen: computeBarsFromSamples(capture.capturedSamples, capture.sampleRate, capture.tempoBpm, capture.timeSigNum, capture.timeSigDen) })
       : tr("riffs.barS2", { bars: capture.bars });
-    status.textContent = tr("riffs.recordingBpm", { barText, tempoBpm: capture.tempoBpm.toFixed(1) });
+    status.textContent = tr("riffs.recordingBpm", { barText, tempoBpm: String(Math.round(capture.tempoBpm)) });
     if (recordBtn) {
       recordBtn.innerHTML = tr("riffs.stop", { stopSvg: getStopSvg() });
       recordBtn.classList.add("riff-record-btn", "recording");
@@ -866,9 +880,9 @@ function bindRiffLibraryActions(): void {
       }
       const tempoInput = document.getElementById("riff-capture-tempo") as HTMLInputElement | null;
       if (tempoInput) {
-        tempoInput.value = String(Math.round(bpm * 10) / 10);
+        tempoInput.value = String(Math.round(bpm));
       }
-      appendLog(`riff capture tempo synced from metronome → ${bpm.toFixed(1)} BPM`);
+      appendLog(`riff capture tempo synced from metronome → ${Math.round(bpm)} BPM`);
     });
   }
 
@@ -879,28 +893,19 @@ function bindRiffLibraryActions(): void {
     });
   }
 
-  if (footerRecordButton && footerRecordButton.dataset.bound !== "true") {
-    footerRecordButton.dataset.bound = "true";
-    footerRecordButton.addEventListener("click", () => {
-      openRiffCaptureModal();
-      if (!startRiffCaptureFromModal()) {
-        appendLog("riff capture footer rec ignored — capture already active");
-      }
-    });
-  }
+  bindRecordButton(footerRecordButton, () => {
+    openRiffCaptureModal();
+    if (!startRiffCaptureFromModal()) appendLog("riff capture footer rec ignored — capture already active");
+  });
 
   if (captureModalCloseBtn && captureModalCloseBtn.dataset.bound !== "true") {
     captureModalCloseBtn.dataset.bound = "true";
-    captureModalCloseBtn.addEventListener("click", () => {
-      closeRiffCaptureModal();
-    });
+    captureModalCloseBtn.addEventListener("click", () => void cancelNewRiff(closeRiffCaptureModal));
   }
 
   if (captureModalCancelBtn && captureModalCancelBtn.dataset.bound !== "true") {
     captureModalCancelBtn.dataset.bound = "true";
-    captureModalCancelBtn.addEventListener("click", () => {
-      closeRiffCaptureModal();
-    });
+    captureModalCancelBtn.addEventListener("click", () => void cancelNewRiff(closeRiffCaptureModal));
   }
 
   if (captureModal && captureModal.dataset.bound !== "true") {

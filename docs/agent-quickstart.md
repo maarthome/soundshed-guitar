@@ -11,6 +11,7 @@ If you only load a few files, use these:
 - docs/fx-library.md
 - docs/data-models.md
 - docs/user-interface.md
+- docs/ui-spec/README.md (what every view, control and action does; change it with the behaviour)
 - .github/copilot-instructions.md
 
 ## Core Entry Points
@@ -50,9 +51,11 @@ instead of scrolling one enormous one:
 | `controller/PluginControllerPresets.cpp`        | Preset load/save/apply, folders, favourites, setlists |
 | `controller/PluginControllerScenes.cpp`         | The active preset's scenes: select, add, rename, move, remove |
 | `controller/PluginControllerSignalPath.cpp`     | Node graph shape: add, remove, reorder; composite edit target |
-| `controller/PluginControllerResources.cpp`      | Resource library: import, edit, delete, usage index   |
+| `controller/PluginControllerResources.cpp`      | Resource library: import, edit, preview, resolving references |
+| `controller/PluginControllerResourceUsage.cpp`  | What uses a resource (the usage index), and deleting the unused ones |
 | `controller/PluginControllerLocalIndex.cpp`     | Folder index messages: `queryLocalIndex` (paged search), entry edits, remove missing |
-| `controller/PluginControllerCustomEffects.cpp`  | Blends, custom effects, composites                    |
+| `controller/PluginControllerCustomEffects.cpp`  | Blends, custom effects, Multi-Rigs                    |
+| `controller/PluginControllerCompositeEffects.cpp` | Composites: saving, opening for edit, rebuilding the slots that use one |
 | `controller/PluginControllerRiffs.cpp`          | Riff capture (recorded by `RiffRecorder`, the looper's recorder with playback off), editing, playback, library index |
 | `controller/PluginControllerBroadcast.cpp`      | `BroadcastState` and the `Send*ToUI` pushes           |
 | `controller/PluginControllerSettings.cpp`       | App settings load/apply/persist                       |
@@ -85,6 +88,7 @@ Prefer adding to one of these over adding another member to the controller:
 | Service (`core/src/controller/`) | Owns                                                                 |
 | -------------------------------- | -------------------------------------------------------------------- |
 | `MetronomeService`               | Click track and riff-capture guidance click — one engine, guidance overrides it. Meter/accents/subdivision are resolved into an immutable bar plan (`MetronomeSupport.h`); the sounds come from `MetronomeClickLibrary` |
+| `AutoRecordService`              | Auto Record: the last minutes of dry guitar in memory (standalone), for a riff take made after it was played. Applies `riffLibrary.autoRecord.*`, sizes the ring (`AutoRecordBuffer`, fed before the DSP lock) and sends `autoRecordState`; the take itself is made in `PluginControllerAutoRecord.cpp` |
 | `LooperService`                  | The looper's message-thread half: its buffers (freed only once no snapshot or offer can reach them), settings, the `looperState`/`looperLayers`/`looperWaveforms` feeds, the metronome link (tempo lock, count-in, click suppression), projects in the riff library's `loops/` with crash recovery (`LooperServiceProjects.cpp`, `LooperServiceExport.cpp`), and re-tone and riffs as layers (`LooperServiceRetone.cpp`, rendered by `LooperRender.cpp` on its `LooperWorker`) |
 | `TelemetryPublisher`             | The three metering feeds, their rate limits and the diagnostics roster |
 | `ControlSurfaceQueue`            | MIDI in, and setlist/scene requests parked for the message thread     |

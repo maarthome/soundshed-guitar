@@ -419,7 +419,8 @@ hosted, the DAW owns the tempo and the click.
 - BPM control with freeform entry, ±1 nudge buttons (Shift for 0.1) and wheel
   over the readout.
 - **Tap tempo**: Calculates BPM from successive tap intervals; also the Space
-  bar while the metronome is open, and the footer's TAP button.
+  bar while the metronome is open, and the footer's TAP button (neither
+  is there in a plugin).
 - **Time signature**: 2/4–13/4, 3/8, 6/8, 9/8, 12/8, and the grouped odd meters
   5/8 (3+2 · 2+3) and 7/8 (3+2+2 · 2+3+2 · 2+2+3). The grouping drives both the
   default accents and where the beat strip breaks into clusters.
@@ -461,7 +462,8 @@ Built-in test signals for non-destructive preset auditioning without live guitar
 - **Playback control**: Preview any clip; stops on `stopDemoAudio` message.
 - **Region and repeat**: `StartPreview` accepts an optional `region`
   (`{startSec, endSec, looping}`) confining playback to a slice and optionally
-  repeating it; `setRiffPreviewRegion` retunes it mid-playback. Omitted, the whole
+  repeating it; `setRiffPreviewRegion` retunes it mid-playback, playing
+  from a start that moved at once. Omitted, the whole
   clip plays once — which is what the demo/preset previews do.
 - Engine sends `previewStarted`, `previewComplete`, `previewStopped` notifications.
   A looping preview never reports `previewComplete`: it runs until stopped.
@@ -688,6 +690,7 @@ The editor's startup trace is outside `data/v1`, at `<ROOT>/logs/soundshed-start
 - [fx-library.md](fx-library.md) — Full effect parameter tables
 - [data-models.md](data-models.md) — PresetV2, SignalGraph, ResourceRef JSON schemas
 - [composite-effects.md](composite-effects.md) — Composite effect data model and lifecycle
+- [ui-spec/](ui-spec/README.md) — What every view, control and action in the UI does
 - [user-interface.md](user-interface.md) — Full message catalog and UI architecture
 - [network-api.md](network-api.md) — REST API spec and plugin format details
 - [preset-library-organization.md](preset-library-organization.md) — Folder/setlist organization rules

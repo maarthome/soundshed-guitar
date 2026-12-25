@@ -5,7 +5,7 @@
  * A row is first described (`ResourceRow`, from a library entry or a folder file) and then drawn
  * (`renderResourceRow`). The dialog draws the same rows in pick mode: no tick box, and ▶ previews
  * in the slot instead of auditioning in the chain. The same four actions close every row
- * (▶ listen, ★ favourite, ℹ details, ⋯ menu), and `resourceRowMenu` is both the ⋯ menu and the
+ * (▶ listen, ♥ favourite, ℹ details, ⋯ menu), and `resourceRowMenu` is both the ⋯ menu and the
  * right-click menu. The native UI builds its rows the same way (ResourceRowModel).
  */
 
@@ -20,6 +20,7 @@ import {
 import { libraryThumbnailAttr, libraryThumbnailSlot } from "./libraryThumbnails.js";
 import { isPlaceholderGear } from "./tagSuggestions.js";
 import type { FolderListingFile, ResourceType } from "./types.js";
+import { favouriteIcon } from "../uiIcon.js";
 import { tr, trHtml } from "../i18n.js";
 
 export type ResourceRowStatus = "ok" | "notFound" | "moved" | "offline";
@@ -140,6 +141,7 @@ export function rowFromLibraryResource(resource: LibraryResource, resourceType: 
   const used = Boolean(resource.inUse) || Boolean(context.usedKeys?.has(key));
   const usedByCount = resource.usedByCount ?? resource.usedBy?.length ?? 0;
   const hash = (resource.hash ?? "").trim();
+  const contentHash = (metadata.contentHash ?? "").trim();
   return {
     key: resourceRowKey("library", resourceType, resource.id),
     origin: "library",
@@ -167,7 +169,7 @@ export function rowFromLibraryResource(resource: LibraryResource, resourceType: 
       ? tr("library.loadedInTheChainNow")
       : usedByCount > 0 ? tr("library.usedByPresets", { count: usedByCount }) : tr("library.usedByAPresetOr"),
     builtIn: isBuiltInProvider(metadata.provider),
-    favourite: context.isFavourite(resource.id),
+    favourite: context.isFavourite(resource.id) || Boolean(contentHash && context.isFavourite(`idx:${contentHash}`)),
     metadataPending: false,
     folderLabel: "",
     folderPath: "",
@@ -210,6 +212,7 @@ export function rowFromFolderFile(file: FolderListingFile, context: ResourceRowC
     || (Boolean(libraryId) && Boolean(context.activeChain?.keys.has(`${file.resourceType}:${libraryId}`)));
   const used = Boolean(libraryId) && (Boolean(entry?.inUse) || Boolean(context.usedKeys?.has(`${file.resourceType}:${libraryId}`)));
   const parent = folderOf(file.path);
+  const favKey = folderFavoriteKey(file);
   return {
     key: resourceRowKey("file", file.resourceType, file.path),
     origin: "file",
@@ -236,7 +239,7 @@ export function rowFromFolderFile(file: FolderListingFile, context: ResourceRowC
     inUse: live || used,
     inUseTitle: live ? tr("library.loadedInTheChainNow") : tr("library.usedByAPresetOr"),
     builtIn: false,
-    favourite: Boolean(libraryId) && libraryId !== "?" && context.isFavourite(libraryId),
+    favourite: (Boolean(libraryId) && libraryId !== "?" && context.isFavourite(libraryId)) || Boolean(favKey && context.isFavourite(favKey)),
     metadataPending: Boolean(file.metadataPending),
     notIndexed: status === "ok" && !file.indexEntryId && !file.contentHash && !file.indexStatus,
     folderLabel: context.showFolder ? folderLabelWithin(parent, context.basePath) : "",
@@ -255,6 +258,12 @@ export function isRowInLibrary(row: ResourceRow): boolean {
 /** The library id to act on, or "" when the row has none that is known. */
 export function rowLibraryId(row: ResourceRow): string {
   return row.libraryId === "?" ? "" : row.libraryId;
+}
+
+/** Stable favourite key for an indexed folder file (`idx:<contentHash>`), or "" if not indexed yet. */
+export function folderFavoriteKey(file: { indexEntryId?: string; contentHash?: string }): string {
+  if (file.indexEntryId) return file.indexEntryId;
+  return file.contentHash ? `idx:${file.contentHash}` : "";
 }
 
 export function isRowAvailable(row: ResourceRow): boolean {
@@ -495,7 +504,7 @@ function renderActions(row: ResourceRow, options: ResourceRowRenderOptions): str
       title: row.favourite ? tr("common.removeFromFavourites") : inLibrary ? tr("common.addToFavourites") : tr("library.addToYourLibraryAnd"),
       "aria-label": tr("library.favourite", { name: row.name }),
       "aria-pressed": String(row.favourite),
-    }, row.favourite ? "★" : "☆")
+    }, favouriteIcon(row.favourite))
     : SPACER;
 
   const details = htmlTag("button", {

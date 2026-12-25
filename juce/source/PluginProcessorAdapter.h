@@ -109,6 +109,7 @@ class PluginProcessorAdapter : public juce::AudioProcessor,
     void RunOnMainThread(std::function<void()> fn) override;
     [[nodiscard]] bool IsMessageThread() const override;
     [[nodiscard]] bool RunsPostedTasks() const override;
+    [[nodiscard]] bool DeferStartupPresetBuild() const override;
     [[nodiscard]] std::filesystem::path GetUserDataPath() const override;
     [[nodiscard]] std::filesystem::path GetBundledAssetsPath() const override;
     [[nodiscard]] double GetSampleRate() const override;
@@ -117,7 +118,7 @@ class PluginProcessorAdapter : public juce::AudioProcessor,
     void HandleAudioDeviceRequest(const std::string& requestJson) override;
     [[nodiscard]] bool SupportsNativeEditor() const override;
     [[nodiscard]] bool NativeEditorOnly() const override;
-    [[nodiscard]] bool SupportsRuneNativeEditor() const override;
+    [[nodiscard]] bool SupportsEditorComparison() const override;
     void NotifyStateChanged() override;
     void NotifyDeferredStateRestored() override;
     void NotifyLatencyChanged(int latencySamples) override;
@@ -129,7 +130,10 @@ class PluginProcessorAdapter : public juce::AudioProcessor,
     [[nodiscard]] std::shared_ptr<guitarfx::net::HttpTransport> MakeHttpTransport() const override;
 
     // ── WebView bridge ─────────────────────────────────────────────
-    void setWebMessageCallback(std::function<void(const juce::String&)> callback);
+    /// Where the engine's messages for the UI go: one callback per editor that is open, named
+    /// by `owner`. Usually that is one editor; the UI comparison (UiCompareEditor) has up to
+    /// three, and each is sent every message. An empty callback removes the owner's.
+    void setWebMessageCallback(const void* owner, std::function<void(const juce::String&)> callback);
     void handleWebMessage(const juce::String& message);
     void sendMessageToUI(const juce::String& message);
 
@@ -188,6 +192,9 @@ class PluginProcessorAdapter : public juce::AudioProcessor,
         WebView,
         NanoQ,
         Rune,
+        /// Every editor this build has, in tabs (UiCompareEditor): the debug setting
+        /// guitarfx::kCompareEditorsSettingKey.
+        Compare,
     };
 
     /// True when the next editor should be the native UI: built in (SupportsNativeEditor), and
@@ -195,19 +202,29 @@ class PluginProcessorAdapter : public juce::AudioProcessor,
     /// (guitarfx::kNativeEditorSettingKey). Message thread.
     [[nodiscard]] bool wantsNativeEditor() const;
     [[nodiscard]] bool wantsRuneNativeEditor() const;
+    /// True when the next editor should be the UI comparison: supported here
+    /// (SupportsEditorComparison) and switched on in Settings. Message thread.
+    [[nodiscard]] bool wantsEditorComparison() const;
+    /// The editor to build next: Compare when wantsEditorComparison(), else chosenSingleEditorKind().
     [[nodiscard]] EditorKind desiredEditorKind() const;
+    /// The one editor the App UI choice asks for, never Compare: what is built without the
+    /// comparison, and the comparison's first tab.
+    [[nodiscard]] EditorKind chosenSingleEditorKind() const;
 
     /// The standalone's command line (--native-ui, --web-ui): the editor to choose before the
     /// first one is built. The first createEditor stores it as the setting, as Settings would,
     /// so it lasts. Call before the plugin holder exists. Not called on Linux, which builds
     /// only the native UI (NativeEditorOnly).
     static void setLaunchEditorChoice(std::optional<bool> nativeEditor);
-    /// For the standalone's launch, before any adapter has read the settings: whether the first
-    /// editor will most likely be the native UI, so the WebView's browser process need not be
-    /// booted ahead of it. A copy that may only use the native UI, then the command line's
-    /// choice, then lastShowedNativeEditor (what the window showed when it last closed). Only
-    /// a guess: the setting decides, and a wrong guess only costs launch time.
-    [[nodiscard]] static bool expectsNativeEditorAtLaunch(bool lastShowedNativeEditor);
+    /// Desired initial editor size supplied by the standalone MainWindow from its saved
+    /// window state, so editors open at the final window size without an immediate resize
+    /// (and GPU swapchain rebuild for Rune) right after construction.
+    void setPreferredInitialEditorSize(int width, int height);
+    [[nodiscard]] std::optional<juce::Point<int>> preferredInitialEditorSize() const;
+
+    /// Expected editor kind at launch before the controller has read settings (for
+    /// LaunchCurtain warmup: WebView2 process boot vs Rune DLL/GPU prewarm).
+    [[nodiscard]] static EditorKind expectsEditorKindAtLaunch(EditorKind lastShownEditor);
     /// Called after either UI changes guitarfx::kNativeEditorSettingKey. The standalone app's
     /// window installs this to swap its editor in place; in a plugin nothing is installed, and
     /// the host's next editor follows the setting. Message thread only; the handler must not
@@ -238,7 +255,10 @@ class PluginProcessorAdapter : public juce::AudioProcessor,
     // ── State ──────────────────────────────────────────────────────
     guitarfx::PluginController mController;
 
-    std::function<void(const juce::String&)> mWebMessageCallback;
+    // Replaced whole when an editor comes or goes, so sending a message copies a pointer.
+    using WebMessageCallback = std::function<void(const juce::String&)>;
+    using WebMessageCallbacks = std::vector<std::pair<const void*, WebMessageCallback>>;
+    std::shared_ptr<const WebMessageCallbacks> mWebMessageCallbacks;
     std::mutex mWebMessageMutex;
 
     AudioDeviceRequestHandler mAudioDeviceRequestHandler;
@@ -251,6 +271,7 @@ class PluginProcessorAdapter : public juce::AudioProcessor,
     EditorSwitchHandler mEditorSwitchHandler;
 
     std::filesystem::path mAssetRoot;
+    std::optional<juce::Point<int>> mPreferredInitialEditorSize;
     std::unique_ptr<juce::FileChooser> mFileChooser;
     bool mStandaloneProtocolRegistrationAttempted = false;
 

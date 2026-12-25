@@ -11,6 +11,7 @@
 
 #include "BundledApiKeys.h" // generated at configure time
 #include "config/AppConfig.generated.h"
+#include "controller/AutoRecordService.h"
 #include "controller/LooperService.h"
 #include "controller/MetronomeService.h"
 
@@ -30,9 +31,11 @@
 #include "presets/PresetStorage.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <optional>
+#include <string_view>
 
 using namespace guitarfx::controller_detail;
 
@@ -247,10 +250,75 @@ bool PluginController::IsAccountSettingKey(const std::string& key)
 {
     // Every credential, by the same test that keeps them out of debug snapshots: a DAW
     // project is a file people send each other. The connection mode and OAuth metadata go
-    // with the Tone3000 tokens so a DAW project never overwrites or leaks them.
+    // with the Tone3000 tokens so a DAW project never overwrites or leaks them, and the
+    // profile goes with the Tone Sharing sign-in: it holds the user's email.
+    //
+    // The service addresses are here because the sign-in is sent to them. Taken from a
+    // project, one would send the user's session to whatever server its author named.
     return IsSensitiveDebugKey(key) || key == kTone3000UseSoundshedApiSettingKey ||
            key == kTone3000OAuthExpiresAtSettingKey || key == kTone3000OAuthUsernameSettingKey ||
-           key == kTone3000OAuthClientIdSettingKey;
+           key == kTone3000OAuthClientIdSettingKey || key == settings::kTone3000ProxyApiBaseUrl ||
+           key == settings::kToneSharingApiBaseUrl || key == settings::kToneSharingUser ||
+           key == settings::kToneSharingPublishConsent;
+}
+
+bool PluginController::IsUserCollectionSettingKey(const std::string& key)
+{
+    static constexpr std::array<std::string_view, 15> kKeys{
+        settings::kJamFavorites,
+        settings::kJamSearchCache,
+        settings::kPerformancePadsAssignments,
+        settings::kPluginsHostFavorites,
+        settings::kPracticeToolLoops,
+        settings::kPracticeToolProjects,
+        settings::kPracticeToolTabs,
+        settings::kPresetsRecents,
+        settings::kResourcesFavorites,
+        settings::kResourcesFolderBrowserDefaultLocationByContext,
+        settings::kResourcesFolderBrowserRoots,
+        settings::kResourcesSavedFilters,
+        settings::kScaleGuideProgressions,
+        settings::kToneSharingInstalledPacks,
+        settings::kUiEffectLayoutPreferences,
+    };
+    return std::find(kKeys.begin(), kKeys.end(), key) != kKeys.end();
+}
+
+bool PluginController::IsMachineSettingKey(const std::string& key)
+{
+    static constexpr std::array<std::string_view, 20> kKeys{
+        // This installation.
+        settings::kAppInstanceId,
+        settings::kAppUpdateCheckEnabled,
+        // Folders and files on this PC, or what was last open here.
+        "lastIRPath",
+        "lastModelPath",
+        "lastPresetId",
+        settings::kPracticeToolLastProjectId,
+        settings::kResourcesFolderBrowserActiveIndexing,
+        settings::kResourcesFolderBrowserActiveRootId,
+        settings::kResourcesFolderBrowserLastLocationByContext,
+        settings::kRiffLibraryAutoRecordEnabled,
+        settings::kRiffLibraryAutoRecordSeconds,
+        settings::kRiffLibraryPath,
+        settings::kUiVisualizerBackgroundFade,
+        settings::kUiVisualizerBackgroundImage,
+        // How this PC runs the DSP. The NAM engine is one for the whole process, so a project
+        // would switch it for every other instance too.
+        settings::kAudioNamFusedEngine,
+        settings::kAudioProcessingMultiCorePlugin,
+        settings::kAudioProcessingMultiCoreStandalone,
+        // Which UI the user chose, from those this platform has.
+        settings::kUiCompareEditors,
+        settings::kUiNativeEditor,
+        settings::kUiNativeEditorBetaNoticeShown,
+    };
+    return std::find(kKeys.begin(), kKeys.end(), key) != kKeys.end();
+}
+
+bool PluginController::IsKeptOutOfHostState(const std::string& key)
+{
+    return IsAccountSettingKey(key) || IsUserCollectionSettingKey(key) || IsMachineSettingKey(key);
 }
 
 bool PluginController::ApplyNamQualitySettings()
@@ -475,6 +543,11 @@ bool PluginController::ApplySettingsToRuntime(SettingsApplyMode mode)
     if (mLooper)
     {
         mLooper->ApplySettingsFromAppSettings();
+    }
+
+    if (mAutoRecord)
+    {
+        mAutoRecord->ApplySettingsFromAppSettings();
     }
 
     settingsChanged |= ApplyDspLevelTargetSettingsFromAppSettings();

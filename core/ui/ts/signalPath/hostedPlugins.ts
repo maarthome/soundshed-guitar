@@ -26,6 +26,7 @@ import { EffectTypeRegistry } from "../presetV2.js";
 import { EffectGuids } from "../effectGuids.js";
 import { logUiDiagnostic } from "../touchTap.js";
 import { AppSetting } from "../generated/appConfig.js";
+import { favouriteIcon } from "../uiIcon.js";
 import { tr, trHtml } from "../i18n.js";
 export type HostedPluginLoadFailure = {
   selectionKey: string;
@@ -483,7 +484,7 @@ export function buildHostedPluginListHtml(node: GraphNode, resourceIndex: number
             title="${favoriteTitle}"
             aria-label="${favoriteTitle}: ${escapeHtml(res.name)}"
             aria-pressed="${isFavorite ? "true" : "false"}"
-          >${renderIcon("ui-star", "plugin-host-favorite-icon")}</button>
+          >${favouriteIcon(isFavorite, 12)}</button>
           <button
             type="button"
             class="plugin-host-remove-btn"

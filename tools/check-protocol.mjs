@@ -23,6 +23,7 @@
  *   - every type the engine routes is sent by the UI, or is an engine-only request,
  *   - every type the engine sends is handled by the UI, or is a known unhandled send,
  *   - every type the UI handles is sent by the engine, or is a known unsent handler,
+ *   - no type is registered twice with UiClient::On: the later handler replaces the first,
  *   - every type is documented in docs/user-interface.md, bar a pinned backlog that
  *     may only shrink.
  *
@@ -76,10 +77,18 @@ function engineRoutes() {
   const routes = collect(dispatch, [/\btype == "([^"]+)"/g]);
   // Services that answer their own messages.
   for (const [type, where] of collect(walk(path.join(ROOT, 'core/src'), /\.cpp$/), [/\bregistry\.Register\(\s*"([^"]+)"/g])) routes.set(type, where);
-  // Read before the dispatcher sees them: the controller's bootstrap-error intercept and
-  // the JUCE host's link opener.
-  const intercepts = collect([path.join(ROOT, 'core/src/PluginController.cpp'), path.join(ROOT, 'juce/source/PluginProcessorAdapter.cpp')],
-    [/value\("type", std::string\{\}\) == "([^"]+)"/g, /getProperty\s*\(typeId\)\.toString\(\) == "([^"]+)"/g]);
+  // Read before the dispatcher sees them: the controller's bootstrap-error intercept,
+  // the JUCE host's link opener, and Rune's host-only Win32 overlay messages.
+  const intercepts = collect([
+    path.join(ROOT, 'core/src/PluginController.cpp'),
+    path.join(ROOT, 'juce/source/PluginProcessorAdapter.cpp'),
+    path.join(ROOT, 'juce/source/RuneUiEditor.cpp'),
+    path.join(ROOT, 'juce/source/rune/RuneUiCallbacks.cpp'),
+  ], [
+    /value\("type", std::string\{\}\) == "([^"]+)"/g,
+    /value\("type", ""\) == "([^"]+)"/g,
+    /getProperty\s*\(typeId\)\.toString\(\) == "([^"]+)"/g,
+  ]);
   for (const [type, where] of intercepts) routes.set(type, where);
   return routes;
 }
@@ -137,8 +146,22 @@ function nativeSends() {
   ]);
 }
 
+const NATIVE_HANDLER = /\bOn\(\s*"([A-Za-z0-9_]+)"/g;
+
 function nativeHandles() {
-  return collect(walk(path.join(ROOT, 'core/src/uiclient'), /\.cpp$/), [/\bOn\(\s*"([A-Za-z0-9_]+)"/g]);
+  return collect(walk(path.join(ROOT, 'core/src/uiclient'), /\.cpp$/), [NATIVE_HANDLER]);
+}
+
+/** UiClient keeps one handler per type, so a second On("type", ...) silently drops the first. */
+function duplicateNativeHandlers() {
+  const places = new Map();
+  for (const file of walk(path.join(ROOT, 'core/src/uiclient'), /\.cpp$/)) {
+    const text = stripComments(fs.readFileSync(file, 'utf8'));
+    for (const match of text.matchAll(NATIVE_HANDLER)) {
+      places.set(match[1], [...(places.get(match[1]) ?? []), `${rel(file)}:${text.slice(0, match.index).split('\n').length}`]);
+    }
+  }
+  return [...places].filter(([, found]) => found.length > 1);
 }
 
 /**
@@ -161,7 +184,7 @@ function runeSends() {
 function runeHandles(engineSent) {
   const found = new Map();
   // The message routers only: the views match layout element kinds and the like.
-  for (const file of runeFiles().filter((f) => /[\\/]protocol(_ext)?\.rs$/.test(f))) {
+  for (const file of runeFiles().filter((f) => /[\\/]protocol(?:_ext)?(?:\.rs|[\\/].*\.rs)$/.test(f))) {
     const text = stripComments(fs.readFileSync(file, 'utf8'));
     for (const arm of text.matchAll(/^[ \t]*("[A-Za-z0-9_]+"(?:\s*\|\s*"[A-Za-z0-9_]+")*)\s*(?:if\b[^\n]*?)?=>/gm)) {
       for (const name of arm[1].matchAll(/"([A-Za-z0-9_]+)"/g)) {
@@ -248,6 +271,8 @@ function main() {
   const where = (type) => routes.get(type) ?? sends.get(type) ?? uiSent.get(type) ?? handled.get(type) ?? '';
 
   for (const type of code.uiSendsUnrouted) failures.push(`UI sends "${type}" (${uiSent.get(type)}) but the engine never routes it, so it is dropped`);
+
+  for (const [type, found] of duplicateNativeHandlers()) failures.push(`UiClient handles "${type}" ${found.length} times (${found.join(', ')}); only the last registered runs`);
 
   const compareList = (label, fromCode, pinned) => {
     for (const type of fromCode) if (!pinned.includes(type)) failures.push(`${label}: "${type}" (${where(type)}) is not in the manifest`);

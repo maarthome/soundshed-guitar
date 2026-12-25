@@ -1,7 +1,7 @@
 /**
  * Tones → Models & IRs: the library, the folders on this machine and their index on one page.
  *
- * The rail picks the source; one toolbar (search, Kind, ★, Tags, Sort, Filters, ⋯) serves every
+ * The rail picks the source; one toolbar (search, Kind, ♥, Tags, Sort, Filters, ⋯) serves every
  * source; the list is windowed and, for the index, paged by the engine. This module holds the
  * page's state and decides what is listed; rows and what is done to them live beside it
  * (list.ts, rowEvents.ts, actions.ts, tools.ts) and the rules in model.ts.
@@ -258,7 +258,8 @@ function railModel(): RailModel {
     for (const type of ["nam", "ir"]) {
       for (const resource of uiState.resourceLibrary[type] ?? []) {
         libraryCount += 1;
-        if (favourites.has(resource.id)) favouriteCount += 1;
+        const contentHash = (resource.metadata?.contentHash ?? "").trim();
+        if (favourites.has(resource.id) || (contentHash && favourites.has(`idx:${contentHash}`))) favouriteCount += 1;
       }
     }
   }
@@ -775,6 +776,7 @@ export function showModelsPage(legacySource: "library" | "folders" | null = null
   const first = !started;
   if (!start()) return;
   requestLocalIndexStatus();
+  postMessage({ type: "requestResourceLibrary" });
   if (legacySource) {
     const folder = getFolderRoots().find((root) => root.id === getActiveRootId()) ?? getFolderRoots()[0];
     setSource(legacySource === "library"
@@ -782,10 +784,7 @@ export function showModelsPage(legacySource: "library" | "folders" | null = null
       : folder ? { group: "folders", id: "root", rootId: folder.id } : { group: "folders", id: "all" });
     return;
   }
-  if (first) {
-    setSource(parseSourceKey(getAppSetting(AppSetting.resourcesModelsIrsSource)) ?? { group: "library", id: "all" });
-    return;
-  }
+  if (first) { setSource(parseSourceKey(getAppSetting(AppSetting.resourcesModelsIrsSource)) ?? { group: "library", id: "all" }); return; }
   // The feature flags, the saved folders or the saved filters may have changed while it was away.
   const resolved = resolveSource(state.source, {
     library: libraryOn(),

@@ -272,6 +272,7 @@ void PickerLibraryPane::InitializeFromConfig()
     mIndexKnown = s.mState.localIndex.known;
     mScanning = s.mState.localIndex.running;
     s.mSession.Commands().GetLocalIndexStatus();
+    s.mSession.Client().Send("requestResourceLibrary");
 
     if (IsFolderSource())
     {
@@ -303,7 +304,7 @@ bool PickerLibraryPane::IndexView() const
 {
     if (IsAllSource())
     {
-        return mFolderStatus != "inLibrary" && !mFilter.favoritesOnly;
+        return mFolderStatus != "inLibrary";
     }
 
     if (!IsFolderSource())
@@ -1124,6 +1125,11 @@ void PickerLibraryPane::OnSettingsChanged()
         }
     }
 
+    if ((IsFolderSource() || IsAllSource()) && IndexView() && (mAsked.favourites || IsAllSource()))
+    {
+        EnsureData(true);
+    }
+
     Refresh(kAll);
 }
 
@@ -1175,7 +1181,7 @@ Ptr PickerLibraryPane::BuildRail()
 
             for (const auto* r : dedup.deduped)
             {
-                if (IsResourceFavorite(s.mState, r->id))
+                if (IsLibraryResourceFavorite(s.mState, *r))
                 {
                     ++favCount;
                 }
@@ -1228,6 +1234,20 @@ Ptr PickerLibraryPane::BuildRail()
                     240.0f);
             };
             column.push_back(entry);
+        }
+
+        if (!mPickOnly && mCb.onBrowseFile)
+        {
+            auto addFile = std::make_shared<RailEntry>(s.mTheme, s.mIcons, Tr("common.addFile"), std::string(), false);
+            addFile->leadIcon = "ui-plus";
+            addFile->Tooltip(Tr("library.loadASingleFileFrom"));
+            addFile->onClick = [this] {
+                if (mCb.onBrowseFile)
+                {
+                    mCb.onBrowseFile();
+                }
+            };
+            column.push_back(addFile);
         }
     }
 
@@ -1309,15 +1329,16 @@ Ptr PickerLibraryPane::BuildToolbar()
 
     if (mSource != Source::Favourites)
     {
-        auto star = std::make_shared<IconButton>(theme, s.mIcons, "ui-star", IconButton::Look::Boxed);
-        star->Size(30, 26).Lit(mFilter.favoritesOnly);
-        star->Tooltip(mFilter.favoritesOnly ? Tr("library.showingFavouritesOnly") : Tr("common.favouritesOnly"));
-        star->AccessName(Tr("common.favouritesOnly"));
-        star->onClick = [this] {
+        auto heart = std::make_shared<IconButton>(
+            theme, s.mIcons, mFilter.favoritesOnly ? "ui-heart-filled" : "ui-heart", IconButton::Look::Boxed);
+        heart->Size(30, 26).Lit(mFilter.favoritesOnly);
+        heart->Tooltip(mFilter.favoritesOnly ? Tr("library.showingFavouritesOnly") : Tr("common.favouritesOnly"));
+        heart->AccessName(Tr("common.favouritesOnly"));
+        heart->onClick = [this] {
             mFilter.favoritesOnly = !mFilter.favoritesOnly;
             ViewChanged();
         };
-        add(star);
+        add(heart);
     }
 
     add(s.ToolSelect(
@@ -1350,20 +1371,6 @@ Ptr PickerLibraryPane::BuildToolbar()
     next->Tooltip(Tr("common.next"));
     next->onClick = [this] { StepSelection(1); };
     add(next);
-
-    if (!mPickOnly && mCb.onBrowseFile)
-    {
-        auto fileBtn = std::make_shared<IconButton>(theme, s.mIcons, "", IconButton::Look::Boxed);
-        fileBtn->Size(56, 26).Label(Tr("common.file"), 11.0f);
-        fileBtn->Tooltip(Tr("library.loadASingleFileFrom"));
-        fileBtn->onClick = [this] {
-            if (mCb.onBrowseFile)
-            {
-                mCb.onBrowseFile();
-            }
-        };
-        add(fileBtn);
-    }
 
     auto more = std::make_shared<IconButton>(theme, s.mIcons, "ui-more", IconButton::Look::Boxed);
     more->Size(28, 26);
@@ -1653,6 +1660,19 @@ void PickerLibraryPane::OpenSourceMenu(el::rect anchor)
         {
             items.push_back({saved.name, mSource == Source::SavedFilter && mSavedName == saved.name, false,
                              [this, name = saved.name] { SetSource(Source::SavedFilter, name); }});
+        }
+
+        if (!mPickOnly && mCb.onBrowseFile)
+        {
+            MenuItem addFile{Tr("common.addFile"), false, false, [this] {
+                                 if (mCb.onBrowseFile)
+                                 {
+                                     mCb.onBrowseFile();
+                                 }
+                             }};
+            addFile.icon = "ui-plus";
+            addFile.tooltip = Tr("library.loadASingleFileFrom");
+            items.push_back(std::move(addFile));
         }
     }
 

@@ -64,6 +64,7 @@ set(TEST_SOURCES
     HostedPluginCaptureLockTests.cpp
     HostedPluginStateWorkflowTests.cpp
     HostRestoreThreadTests.cpp
+    ConcurrentInstancesTests.cpp
     HostStateThreadTests.cpp
     UiViewStateTests.cpp
     UiBackendServiceTests.cpp
@@ -155,10 +156,12 @@ set(TEST_SOURCES
     JsonStoreConcurrencyTests.cpp
     JsonStoreTests.cpp
     LocalResourceIndexTests.cpp
+    LocalIndexRelinkTests.cpp
     LocalIndexFacetsTests.cpp
     LocalIndexQueryTests.cpp
     LocalIndexQueryMessageTests.cpp
     LocalIndexActiveRefreshTests.cpp
+    InterruptibleIoTests.cpp
     ResourceFilePathTests.cpp
     ResourceLibraryDeleteWorkflowTests.cpp
     ResourcePreviewWorkflowTests.cpp
@@ -170,6 +173,7 @@ set(TEST_SOURCES
     RiffCaptureNoticeTests.cpp
     RiffEditAndExportTests.cpp
     RiffRecorderTests.cpp
+    AutoRecordTests.cpp
     RingModEffectTests.cpp
     DispersalEffectTests.cpp
     EffectEdgeCaseSweepTests.cpp

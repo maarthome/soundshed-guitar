@@ -198,6 +198,7 @@ void UiClient::On(const char* type, Handler handler)
 void UiClient::RegisterHandlers()
 {
     RegisterPresetHandlers();
+    RegisterPresetLibraryHandlers();
     RegisterLibraryHandlers();
     RegisterLiveHandlers();
     RegisterAnalysisHandlers();
@@ -211,9 +212,27 @@ void UiClient::RegisterHandlers()
 
 void UiClient::Start()
 {
-    // uiReady queues the full state broadcast (and marks the UI ready for every later one).
+    mDeferredStartupPending = false;
+    mDeferredStartupSent = false;
+
+    // Tier-1 startup: uiReady triggers a synchronous full state broadcast so the active
+    // signal chain arrives before Tier-2 preset/library queries run.
     Send("uiReady");
-    Send("requestState");
+
+    // The level meters and clip LEDs ride on the signal diagnostics feed, which the engine
+    // only runs while a UI asks for it.
+    Send("setSignalDiagnosticsEnabled", {{"enabled", true}});
+}
+
+void UiClient::SendDeferredStartupOnce()
+{
+    if (mDeferredStartupSent)
+    {
+        return;
+    }
+
+    mDeferredStartupSent = true;
+    mDeferredStartupPending = false;
     Send("getPresetList");
     Send("getPresetFolders");
     Send("getPresetFavorites");
@@ -221,13 +240,9 @@ void UiClient::Start()
     Send("getPresetRecents");
     Send("getSetlists");
     Send("getEffectPresets");
-    Send("getTheme");
     Send("getAutomation");
     Send("getLooperState");
-
-    // The level meters and clip LEDs ride on the signal diagnostics feed, which the engine
-    // only runs while a UI asks for it.
-    Send("setSignalDiagnosticsEnabled", {{"enabled", true}});
+    Send("getAutoRecordState");
 }
 
 void UiClient::Send(std::string_view type, nlohmann::json payload)
@@ -298,6 +313,11 @@ int UiClient::DrainPending()
                 entry.listener();
             }
         }
+    }
+
+    if (*alive && mDeferredStartupPending && !mDeferredStartupSent)
+    {
+        SendDeferredStartupOnce();
     }
 
     return applied;

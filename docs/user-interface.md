@@ -1,5 +1,8 @@
 # User Interface
 
+This is the message protocol and how the web UI is built. What the UI shows and does, for any UI, is in
+[ui-spec/](ui-spec/README.md).
+
 ## Key Files
 - `core/ui/ts/messages.ts` — Message handlers and state application
 - `core/ui/ts/state.ts` — UI state management
@@ -102,6 +105,7 @@ keeps the existing Library/Folder behavior.
 | `updateCheckResult` | `{checked, force, available, currentVersion, latestVersion, downloadUrl, releaseNotes, error}` | Answer to `checkForUpdates`. `available` is true when the server's `latestVersion` is newer than `currentVersion`; `error` is set when the request failed or its reply could not be read. Nothing is sent when the check was skipped |
 | `runeFilesDropped` | `{paths: [...]}` | Rune UI only: sent by the JUCE adapter (`RuneUiEditor.cpp`), never the engine, with the full paths of files dropped on the Rune UI's window (Windows). The Rune UI handles each path as its own drop |
 | `runeHttpResponse` | `{requestId, status, contentType, sessionId, contentDisposition, error, cancelled, bodyText? \| bodyBase64?}` | Rune UI only: sent by the JUCE adapter, never the engine, to answer an HTTP request the Rune UI made through the host bridge, matched by `requestId`. The body is `bodyBase64` when the request asked for binary, else `bodyText`; `sessionId` is the response's `x-session-id` header, which the Rune UI keeps as `toneSharing.sessionId` |
+| `runePracticeTabEvent` | `{event, ...}` | Rune UI only: sent by the host adapter (`RuneUiEditor.cpp` / `RuneBridge.cpp`), never the engine, to report alphaTab WebView2 events (`ready`, `scoreLoaded`, `seek`, `unavailable`, `error`) back to the Practice Tool tablature view |
 | `tunerStarted` | `{}` | Tuner activated |
 | `scaleGuideCatalog` | `{keys, scales, chords, progressions, tunings}` | The reply to `scaleGuide {action: "catalog"}`: what the Scale Guide's pickers offer. `keys` are the twelve key names (`C♯/D♭`); scales carry `{id, name, group, formula}`, chords `{id, name, symbol}`, progressions `{id, name, numerals}`, tunings `{id, name, instrument, strings, stringNames}` (open strings as MIDI notes in the order they lie across the neck) |
 | `scaleGuideView` | `{view, requestId?}` | The reply to `scaleGuide {action: "view"}`: the model the guide draws (`core/src/music/ScaleGuideView.h`). `view` has the strings, `dots` (every scale or chord tone on the neck: `string`, `fret`, `name`, `interval`, `degree`, `root`, `inPosition`), the scale `positions` or chord `shapes` (`frets`, `fingers`, `barres`, `position`, `caged`), the chosen `position`, `tones`, and `scale` or `chord` details. In `arpeggio` mode it has `arpeggio: {style, strings, stringChoices, advice, empty, runs}` in place of positions and shapes: `strings` is the count playing and `stringChoices` the counts this chord has runs on, each run is `{name, start, fretFrom, fretTo, fromString, toString, notes: [{string, fret, tone, name, interval, root, finger}], steps: [{note, stroke}]}` with `stroke` `down`, `up`, `hammer` or `pull`, and the dots of a chosen run gain `order` and `finger`. A chosen arpeggio run or scale position is also `run`, the shape the tab and Play read. A progression adds `progression: {id, name, step, next, chords}`, each chord `{name, numeral, rootPitchClass, shape}` with the shape voice-led from the one showing, walking on from the current step. `requestId` is the request's, so the UI can drop an answer a later change has overtaken |
@@ -114,7 +118,7 @@ keeps the existing Library/Folder behavior.
 | `hostedPluginResourceLoadCompleted` | `{nodeId, resourceType, resourceId?, resourceIndex?, pluginCategory?}` | Hosted plugin resource selection finished loading; UI clears loading indicator. `pluginCategory` is the plugin's own kind as its format gives it (an LV2 class label such as `Reverb Plugin`, VST3 sub-categories such as `Fx\|Reverb`), which picks the node's effect group colour (`core/ui/ts/effectGroups.ts`) |
 | `nodeResourceBrowseCancelled` | `{nodeId, resourceType, resourceIndex?, exposedResourceId?}` | Node resource browse dialog dismissed without a selection |
 | `resourceImported` | `{resourceType, id, name, filePath, fileMissing?, requestId?}` | A resource was imported, or a library entry was edited (the reply to `updateLibraryResource`, which carries `fileMissing` so an entry whose file is gone stays marked) |
-| `resourceImportFailed` | `{message}` | Remote resource import failed |
+| `resourceImportFailed` | `{requestId?, message, detail}` | A resource import, an effect exported as an IR or a local save failed. The engine's own `error` message comes first and carries the same text. With a `requestId` the UI that asked shows the failure; without one it is a notification |
 | `presetArchivesInstalled` | `{requestId, entryId, presetIds, resourceCount, missingRemote?}` | Answer to `installPresetArchives`: the new presets' ids and how many models and IRs it added (not counting ones the library already had). `missingRemote` names the remote models an `allowMissingRemote` install went ahead without |
 | `presetArchivesInstallFailed` | `{requestId, entryId, message, detail}` | `installPresetArchives` wrote nothing: a download that is not a preset archive, or Tone3000 models the library lacks (named in `detail`). The engine's own `error` message carries the same text |
 | `presetArchivePreviewed` | `{requestId, itemId, presetId, title, stagedCount, unavailable}` | Answer to `previewPresetArchive`, sent after the preview loaded (its `presetLoaded` comes first): the id it plays under, its preset's name, how many files were staged, and the names of the remote models it plays without |
@@ -153,9 +157,10 @@ keeps the existing Library/Folder behavior.
 | `riffCaptureArmed` | `{takeId, tempoBpm, timeSigNum, timeSigDen, countInBars, bars, metronomeClickEnabled}` | Reply to `armRiffCapture`: counting in, then waiting for the first note. A stop now drops the take. Nano Q enters its armed state on it; the web UI enters it when it sends the request |
 | `riffCaptureStarted` | `{takeId, bars, tempoBpm, timeSigNum, timeSigDen, countInBars, barAlignOffsetSamples?, estimatedSeconds?}` | Recording: at once for `startRiffCapture`, or for an armed take when its first note arrives (`barAlignOffsetSamples` is where the first bar starts) |
 | `riffCaptureProgress` | `{capturedSamples, waveformPeaks}` | About every 250 ms of a take being recorded: 256 peaks (0..1) across the whole buffer the take can fill, each message replacing the last |
-| `riffCaptureStopped` | `{takeId, bars, capturedSamples, sampleRate, hasAudio, metronomeClickEnabled, waveformPeaks, source?, tempoBpm?, timeSigNum?, timeSigDen?, originalTakeId?}` | A take waits to be trimmed, previewed and saved: captured (no `source`), or `source` `"import"`, `"trim"`, `"editLoad"` (with `originalTakeId`) or `"looper"` (a layer exported as a riff). `waveformPeaks` is 256 peaks over the take |
-| `riffCaptureCanceled` | `{takeId}` | The take was dropped: cancelled, or stopped before its first note |
-| `riffSaved` | `{riffId, takeId, path, library}` | `saveRiffTake` wrote the take; `riffLibraryState` follows |
+| `riffCaptureStopped` | `{takeId, bars, capturedSamples, sampleRate, hasAudio, metronomeClickEnabled, waveformPeaks, source?, tempoBpm?, timeSigNum?, timeSigDen?, originalTakeId?, trimStartRatio?, trimEndRatio?}` | A take waits to be trimmed, previewed and saved: captured (no `source`), or `source` `"import"`, `"trim"`, `"editLoad"` (with `originalTakeId`), `"looper"` (a layer exported as a riff) or `"autoRecord"` (all Auto Record holds, for New Riff to open on, with the last performance between `trimStartRatio` and `trimEndRatio`). `waveformPeaks` is 256 peaks over the take, 1,024 for `"autoRecord"` |
+| `riffCaptureCanceled` | `{takeId, source?}` | The take was dropped: cancelled, or stopped before its first note. `source: "autoRecord"` answers `discardRiffTake`: the take waiting to be saved is gone |
+| `riffSaved` | `{riffId, takeId, path, library, source?}` | `saveRiffTake` wrote the take; `riffLibraryState` follows. `source: "autoRecord"` is the Keep Auto Record footswitch, which saves past the pending take: that one is still waiting |
+| `autoRecordState` | `{available, enabled, seconds, effectiveSeconds, filledSeconds, performanceSeconds, paused}` | Auto Record: the last minutes of dry guitar, kept in memory. `available` is false in a plugin and with the Riff Library off. `seconds` is the length chosen, `effectiveSeconds` what is allocated (0 when off, less at high sample rates), `filledSeconds` how much there is, `performanceSeconds` how long the last thing played is, and `paused` that it waits in silence for the next note. Sent when it changes, at most once a second, and in answer to `getAutoRecordState` and `setAutoRecord` |
 | `riffUpdated` | `{riffId, takeId, library}` | `updateRiff` updated a riff's metadata, timing, and/or non-destructive trim bounds in place; `riffLibraryState` follows |
 | `riffExported` | `{mode, path, sampleRate}` | `exportRiffTake` wrote a DI (`"di"`) or rendered (`"rendered"`) 16-bit stereo WAV file |
 | `riffExportFailed` | `{mode, message, canceled?}` | `exportRiffTake` failed or was cancelled (`canceled: true` when the user dismissed the save dialog) |
@@ -262,12 +267,12 @@ keeps the existing Library/Folder behavior.
 | `selectSetlist` | `{setlistId}` | Make a setlist the active one with its cursor on the first slot, as a bank select does, and store it; nothing is loaded. An unknown or already-active setlist is ignored. Answered by `setlistCursorChanged`. Edits to the setlists themselves still go whole with `setSetlists` |
 | `setResourceFavorite` | `{resourceId, favorite}` | Add or remove one id in the `resources.favorites` app setting; answered by `appSettingChanged` |
 | `setOutputMuted` | `{muted}` | Mute or unmute the output. The mixer applies it after the output gain, so an output level change or a chain rebuild leaves it alone. Not saved: it is reported as `outputMuted` in `state`, and answered by `outputMutedChanged` |
-| `uiSettingsChanged` | `{settings}` or `{patch}` | The UI settings blob (zoom, window bounds, signal-path height and wrap, `presetRecents`), saved with the app settings. `settings` replaces the blob, keeping the engine's `native` key (Soundshed Guitar Nano's part) when the new blob has none; the web UI only ever sends back the `native` it was given. `patch` is a JSON merge patch (a `null` removes a key), which is how Nano writes its own part. Because the engine keeps `presetRecents` there itself, a UI sending the whole blob must carry the list the engine last reported |
-| `uiViewStateChanged` | `{viewState}` or `{patch}` | Which panels and tabs are showing, saved with the host state. Replaced or merge-patched as `uiSettingsChanged` is, with the same `native` rule |
+| `uiSettingsChanged` | `{patch}` | A JSON merge patch of what the player changed (a `null` removes a key) in the UI settings: `zoom`, `bounds`, `signalPathHeight`, `signalPathWrap`, `signalPathWrapCompact`, `controlBarCollapsed`, `signalPathCollapsed`, `layoutDesignerCollapsedGroups`, `fxFavorites`, `fxRecents`, `presetRecents`. The engine keeps them, with the app settings (with the project in a plugin), and every UI reads and writes the same keys: a UI has no entry of its own, and never sends back values it did not change |
+| `uiViewStateChanged` | `{patch}` | A JSON merge patch of which panels and tabs are showing (`UiViewState` in `types.ts`), saved with the host state and shared by every UI as `uiSettingsChanged` is |
 | `savePreset` | `{name, category?, description?, tags?, folderId?, designedPeakInputDbfs?, presetId?, saveMode?, preset?, sourcePresetId?, requireNewPresetId?, sceneId?, includeGlobalSignalChain?, globalSignalChain?}` | Save a preset to disk. `tags` replaces the preset's tags, `folderId` files it in that folder, and `designedPeakInputDbfs` sets the input peak it was designed at (the save dialog's Apply Current); without them it keeps its own. Without `saveMode`, or with `overwrite`, `save-as` or `save-new`, the working copy (or `preset`, when given) is saved under `presetId` (minted when absent; `save-as` or `requireNewPresetId` mints one when it equals `sourcePresetId`), hosted-plugin state is captured, and the saved preset becomes the active one, re-keying the playing slot to its id: answered by `presetSaved`. With `saveMode` `import` (a preset archive, a pack, the Tone Builder) the `preset` it must carry is stored under `presetId` and nothing about the preset playing changes: answered by `presetImported`. A `preset` that cannot be read, or an `import` without one, is refused with an `error` |
 | `loadModel` | `{filePath}` | Load NAM model by path |
 | `loadIR` | `{filePath}` | Load IR cab by path |
-| `browseModel` | `{}` | Open model file browser |
+| `browseModel` | `{}`, or `{ importOnly: true }` | Open model file browser; with `importOnly`, add the picked `.nam` or `.wav` to the library without loading it |
 | `browseIR` | `{}` | Open IR file browser |
 | `addSignalPathNode` | `{node, afterNodeId}` | Add effect to graph |
 | `deleteSignalPathNode` | `{nodeId}` | Remove effect from graph |
@@ -325,11 +330,15 @@ keeps the existing Library/Folder behavior.
 | `stopRiffCapture` | `{canceled}` | End the take, keeping what was played (`riffCaptureStopped`), or drop it (`riffCaptureCanceled`): an armed take with no note yet is always dropped |
 | `browseRiffImportFile` | `{tempoBpm, timeSigNum, timeSigDen}` | Nano Q's Import Audio: the host's file browser for a WAV, AIFF or MP3, then imported as a dropped file is (`importRiffWav`): it becomes the pending take, answered by `riffCaptureStopped` with `source: "import"` |
 | `trimCapturedRiff` | `{startRatio, endRatio}` | Crop the pending take to the markers; answered by `riffCaptureStopped` with `source: "trim"` |
-| `saveRiffTake` | `{riffId?, title, categories, tags, notes, favorite, tempoBpm?, timeSigNum?, timeSigDen?, bars?, presetId?, trimStartRatio?, trimEndRatio?, ...}` | Save the pending take as a new riff (keeping the full WAV and optional non-destructive trim bounds), or with `riffId` as another take of that riff; answered by `riffSaved` |
+| `saveRiffTake` | `{riffId?, title, categories, tags, notes, favorite, tempoBpm?, timeSigNum?, timeSigDen?, bars?, presetId?, trimStartRatio?, trimEndRatio?, ...}` | Save the pending take as a new riff (keeping the full WAV and optional non-destructive trim bounds), or with `riffId` as another take of that riff; answered by `riffSaved`. An Auto Record take is written cropped to the trim bounds and 2 s either side |
+| `discardRiffTake` | `{takeId}` | The user threw away the take waiting to be saved. The engine drops Auto Record's, and clears the buffer up to where it ended; answered by `riffCaptureCanceled` and `autoRecordState`. Any other take waits until the next one replaces it |
+| `setAutoRecord` | `{enabled?, seconds?}` | Switch Auto Record, or change how much it keeps (30, 60, 120, 300 or 600; the nearest is taken). Stored as `riffLibrary.autoRecord.*`. Changing either empties it. In a plugin it changes and stores nothing. Answered by `autoRecordState` |
+| `getAutoRecordState` | `{}` | Answered by `autoRecordState` |
+| `keepAutoRecord` | `{}` | Offer what Auto Record holds as the pending take, answered by `riffCaptureStopped` with `source: "autoRecord"`. It goes on recording, and forgets the take once it is saved or discarded. An error when nothing has been played or a take is being recorded |
 | `updateRiff` | `{riffId, takeId?, title?, categories?, tags?, notes?, favorite?, used?, usedSongTitle?, tempoBpm?, timeSigNum?, timeSigDen?, metronomeClickEnabled?, patternType?, patternId?, beatPattern?, trimStartRatio?, trimEndRatio?}` | Update an existing riff's metadata, timing, and/or non-destructive start/end trim bounds in place without duplicating WAV files or takes; answered by `riffUpdated` |
 | `exportRiffTake` | `{takeId, mode: "di"|"rendered", startRatio?, endRatio?, renderSampleRate?, suggestedName?}` | Export a riff take as a 16-bit stereo WAV — either raw DI (`"di"`) or rendered through the active signal chain (`"rendered"`, optional `renderSampleRate`), honouring `startRatio`/`endRatio` or the take's saved trim bounds; answered by `riffExported` or `riffExportFailed` |
 | `previewCapturedRiff` | `{startRatio, endRatio, repeat}` | Play the captured riff take. The whole take goes over once; the markers travel as a region and the engine loops it in place, so repeating costs no further messages. |
-| `setRiffPreviewRegion` | `{startRatio, endRatio, repeat}` | Retune the region/repeat of the preview already playing — for a marker dragged mid-playback. Debounced by the UI, since each one rebuilds the wrap crossfade behind the DSP lock. |
+| `setRiffPreviewRegion` | `{startRatio, endRatio, repeat}` | Retune the region/repeat of the preview already playing — for a marker dragged mid-playback. Debounced by the UI, since each one rebuilds the wrap crossfade behind the DSP lock. When the start moved, playback jumps to it at once, so send that when the marker rests or is let go. |
 | `importRemoteResource` | `{requestId?, provider, resourceType, resourceId, name?, description?, category?, subfolder?, fileName?, metadata?, tags?, data}` | Import a downloaded resource (base64 `data`) into the library under `resources/content/<provider>/<subfolder>`; answered by `resourceImported` or `resourceImportFailed` carrying the `requestId`, and other instances are told through shared sync. The engine hashes the bytes itself; a `hash` in the payload is ignored. A file already at the name is replaced only when it is this resource's own; another resource's file is left alone and this one is written beside it with a hash suffix |
 | `getResourceThumbnails` | `{resourceType: "nam"|"ir", resourceIds?, requestId?}` | Which tone picture each library resource of the type shows (all of them without `resourceIds`): answered by `resourceThumbnails`. Only resources from Tone3000 (provider `tone3000`, a `tone3000:` id, or a `toneId`) have one: the `imageUrl` the import recorded, another resource of the same tone's, or one a lookup found. Changes nothing |
 | `hashResourceFile` | `{path, resourceType: "nam"|"ir"}` | Works out a file's content hash (core/src/models/ContentHash.h) on a worker thread, for the Folder tab's "Find on Tone3000" on a file the library does not have: answered by `resourceFileContentHash`. The folder scan does not hash its files. Changes nothing |
@@ -402,6 +411,8 @@ keeps the existing Library/Folder behavior.
 | `resetPracticeToolStems` | `{}` | Practice Tool stems: put every stem back to unity, unmuted, no solo |
 | `setPracticeToolSmartMetronome` | `{enabled?, bpm?, halfTime?, doubleTime?, timeSigNum?, timeSigDen?, offsetSec?, nudgeBeats?, reanalyze?}` | Practice Tool smart metronome: adjust the beat grid. `reanalyze: true` re-detects it and ignores the rest; `halfTime`/`doubleTime` apply when `bpm` is absent, `nudgeBeats` when `offsetSec` is absent |
 | `setPracticeToolEq` | `{enabled?, params?}` | Practice Tool: backing-track EQ. Both fields optional and applied independently — the toggle alone, one band's `{lowGain, lowFreq, lowQ}` mid-drag, or the whole curve on a project recall. `params` keys are `ParametricEQEffect`'s own (`lowGain`/`lowFreq`/`lowQ`, `lowMid*`, `highMid*`, `high*`); unknown keys are ignored and every value is clamped by the effect |
+| `runePracticeTab` | `{action, ...}` | Rune UI only: host-intercepted command (`RuneUiEditor.cpp` / `RuneBridge.cpp`, never routed to the engine) to control the Win32 WebView2 alphaTab tablature overlay (`load`, `bounds`, `track`, `stave`, `cursor`, `clear`) |
+| `runeYouTubePlayer` | `{url, x, y, w, h, visible}` | Rune UI only: host-intercepted command (`RuneUiEditor.cpp` / `RuneBridge.cpp`, never routed to the engine) to position and load the Win32 WebView2 YouTube backing-track overlay |
 
 The engine also answers a few requests the UI itself never sends:
 
@@ -449,6 +460,7 @@ Fields for what the engine owns rather than the UI:
 | Field | Scope | Meaning |
 |-------|-------|---------|
 | `activePresetDirty` | Both, with `preset` | The active preset's unsaved-changes flag, as `presetDirtyChanged` reports it |
+| `mixer.presets[id].unsaved` | Both | The same flag for each Multi-Rig rig. The engine keeps a rig's baseline while another rig has the focus, so an edited rig still reads as unsaved after `focusMixerPreset` moves away and back |
 | `outputMuted` | Both | The output mute (`setOutputMuted`) |
 | `demoClips` | Full | `[{id, title}]`, the demo clips from `ui/demo/clips.json`, for `previewDemoAudio {clipId}` and `renderDemoAudio {clipId}` |
 | `uiSettings.presetRecents` | Full | The recently played presets the engine records (`presetRecents`) |
@@ -560,7 +572,7 @@ commands (`createSetlist`, `updateSetlist`, `deleteSetlist`, `addSetlistSlot`, `
 `selectSetlist`, `setResourceFavorite` and `setOutputMuted`. Deleting a preset takes it out of
 its folder too. The engine also records the recently played presets and tracks unsaved changes
 itself. The web UI may still draw
-the result before the answer arrives (a scene tab, a favourite star), but the engine's answer is
+the result before the answer arrives (a scene tab, a favourite heart), but the engine's answer is
 what stands. The older whole-document forms (`setPresetFavorites`, `setPresetRatings`,
 `setPresetFolders`, `setSetlists`, a `loadPreset` body) still work, and the web UI uses them for real bulk edits and for
 presets the engine does not store. Installing and removing Tone Sharing tones are engine commands too
@@ -714,8 +726,9 @@ sub-tabs (`activateSettingsSubTab` in `core/ui/ts/settings/tabs.ts`; markup in
 
 - **Interface**: Layout Density, Transition animations, Mouse wheel adjusts controls and Effect
   Panel Background. Transition animations (`ui.transitionAnimations`, off by default, in all three
-  UIs) says whether a change of view may be animated. So far only Rune's page changes follow it
-  (`AppState::transition_animations`); any transition added to a UI later should too. The
+  UIs) says whether view, panel, and overlay changes may be animated. So far only Rune follows it
+  (`AppState::transition_animations`, applying `El::instant_changes` to the root when off); any
+  transition added to a UI later should too. The
   choice between the standard and native UI is the theme flyout's App UI (below).
 - **Features**: the feature toggles (`settings-features.html`) and the Factory Preset Archives
   options. A saved view or link that names the old `features` section tab opens here
@@ -740,20 +753,27 @@ which controls development/authoring tools.
 is true: the host can build either editor (`IPluginHost::SupportsNativeEditor`; every desktop
 build on Windows and macOS, where `SOUNDSHED_NANOQ_UI` is on by default, and never the
 JUCE iOS or Android builds, which are not shipped: mobile ships Nano Q's own apps). Linux has no
-choice to show: it uses the native UI only (below). On, the JUCE app draws itself with Nano Q's
-native UI (`juce/source/NanoQUiEditor.*`, see [plans/nano-q-ui-in-juce.md](plans/nano-q-ui-in-juce.md))
-instead of the WebView. It is an ordinary `setSetting`; the JUCE adapter also passes the change to
-the standalone window, which swaps its editor in place with no relaunch (`MainWindow::switchEditorIfChosen`
-in `juce/source/Main.cpp`). A plugin's next editor follows the setting, so in a DAW it applies when the
-plugin window is next opened, for every instance (the flyout says so under the choice). The way
-back is the same App UI choice in the native UI's own theme flyout (`Shell::BuildAppUiChoice`,
-`nanoq/src/ui/shell/ThemeFlyout.cpp`), under the same condition; Nano Q's own app never shows it.
-While the native UI is up the standalone's window title ends in "(Nano UI)" (`MainWindow::updateTitle`).
+choice to show: it uses the native UI only (below). On, the JUCE app draws itself with the Rune UI
+(`juce/source/RuneUiEditor.*`, see [nano-rune](../nano-rune/README.md)) instead of the WebView. Where
+the Rune library is missing or cannot start, the older native UI, Nano Q, stands in
+(`juce/source/NanoQUiEditor.*`, see [plans/nano-q-ui-in-juce.md](plans/nano-q-ui-in-juce.md)). It is an
+ordinary `setSetting`; the JUCE adapter also passes the change to the standalone window, which swaps its
+editor in place with no relaunch (`MainWindow::switchEditorIfChosen` in `juce/source/Main.cpp`). A
+plugin's next editor follows the setting, so in a DAW it applies when the plugin window is next opened,
+for every instance (the flyout says so under the choice). The way back is the same App UI choice in the
+native UI's own theme flyout (`Shell::BuildAppUiChoice`, `nanoq/src/ui/shell/ThemeFlyout.cpp`), under
+the same condition; Nano Q's own app never shows it. While the native UI is up the standalone's window
+title ends in "(Nano UI)" (`MainWindow::updateTitle`).
 
 The first time the native UI opens in Soundshed Guitar it shows a notice that it is a beta still in
-development, with a **Report a bug** button to the GitHub issues (`Shell::ShowNativeUiBetaNoticeOnce`);
+development, with a **Report a bug** button to the GitHub issues
+(`AppState::show_beta_notice_once` in Rune, `Shell::ShowNativeUiBetaNoticeOnce` in Nano Q);
 seeing it sets `ui.nativeEditorBetaNoticeShown`, a shared app setting, so it shows once for every
 instance.
+
+Neither native UI can be read by a screen reader. When one is running as the native UI opens, the app
+offers to go back to the standard UI, in the system's own dialog for Rune
+(`RuneUiEditor::offerStandardUiToScreenReader`). Not where the native UI is the only one.
 
 Two more ways in, for a machine where the WebView cannot run:
 
@@ -774,6 +794,25 @@ Two more ways in, for a machine where the WebView cannot run:
   and the beta notice, and its Settings → User Interface → Interface says why. The installer's other advanced task, "Don't
   install the Microsoft Edge WebView2 runtime", skips only the runtime (so does Nano-only); both
   can be passed to a silent install, `/TASKS="nativeuionly"`.
+
+### Every UI in tabs (`ui.compareEditors`, a debug setting)
+
+For comparing the UIs. **Settings → User Interface → UI Comparison (Debug) → Show all UIs in tabs**
+is in all three UIs, shown with the **Capture Debug State** Power Feature on (or while the comparison
+is) where the host supports it (`IPluginHost::SupportsEditorComparison`, broadcast as
+`environment.compareEditors`): the desktop app, unless it is native UI only. A plugin
+ignores the setting. On, the standalone's editor is `UiCompareEditor` (`juce/source/UiCompareEditor.*`):
+a bar of tabs, **Web**, **Nano Q** and **Rune** (where its library is found), over the real editor for
+each. The tab the App UI choice asks for opens first. The others are built when first opened and then
+kept, so each UI stays on the screen it was left on while another is in front. The window title ends in
+"(UI comparison)", and **Close comparison** on the bar switches the setting off.
+
+All the tabs run on the one engine. Every message the engine sends goes to each open editor
+(`PluginProcessorAdapter::setWebMessageCallback` keeps a callback per editor), so a change made in one
+shows in the others, and each also receives the answers to what another asked for. `UiCompareEditor`
+is the window's editor: it alone drives `OnIdle()`, reports `uiVisibility` and remembers the size, and
+its tabs are told to leave those alone (`SoundshedEditorBase::setHostedInComparison`). The web page's
+own `uiVisibility` is dropped while it is a tab, since it reports itself hidden behind another tab.
 
 ## Settings → Audio & MIDI
 
@@ -1128,8 +1167,8 @@ a dialog over them closes just the dialog.
   gone, and closes on Escape or a click outside. Both are one `FxBrowser`
   (`fxLibrary/fxBrowser.ts`) over one catalogue (`fxLibrary/catalog.ts`), so they list the
   same effects, blends, custom effects and composites.
-- **Favourites and Recent.** Every effect has a star; the rail's first two tabs list the
-  starred effects (in the order they were starred) and the last 12 put in the chain by a
+- **Favourites and Recent.** Every effect has a heart; the rail's first two tabs list the
+  favourite effects (in the order they were added) and the last 12 put in the chain by a
   drop, a pick or a replacement (most recent first). Both are keys in the UI settings
   (`uiSettings.fxFavorites`, `uiSettings.fxRecents`; `fxLibrary/favorites.ts`), so they are
   shared between instances like the other UI settings. A key whose blend or custom effect has

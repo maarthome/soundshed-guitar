@@ -41,25 +41,30 @@ class DemoPreviewService
     /// With `barClock`, and its metronome clicking, the signal waits for the next bar line so it is
     /// in time with the click; what was playing then stops at once. Returns the wait, in seconds.
     /// `gain` is the initial live playback gain (can be updated while playing via SetPlaybackGain).
+    /// When `excludeFromTuner` is true, the tuner / Scale Guide LISTEN reads the raw user input
+    /// ahead of this playback so synthetic tones are never heard as guitar input.
     double StartPreviewFromSamples(std::vector<float> samples, double sampleRate, const std::string& id,
                                    const std::string& title, bool announce, const TransportClock* barClock = nullptr,
-                                   float gain = 1.0f);
+                                   float gain = 1.0f, bool excludeFromTuner = false);
     /// Live playback gain applied on the audio thread (smoothly ramped to avoid zipper noise).
     void SetPlaybackGain(float gain);
     void StopPreview();
     void OnIdle();
     [[nodiscard]] bool IsPreviewActive() const;
+    [[nodiscard]] bool IsExcludedFromTuner() const noexcept;
 
     /// Retargets the region of the *currently playing* preview, so dragging a
-    /// pair of trim markers retunes the loop without restarting the clip.
+    /// pair of trim markers retunes the loop without restarting the clip. When
+    /// the start moves, playback jumps to it (over a short crossfade), for the
+    /// user to hear where the clip now starts; true then.
     /// Message-thread only: it re-renders the wrap crossfade, which must never
     /// happen on the audio thread. An inverted or degenerate pair clears the
     /// region (whole clip, played once). No-op with nothing playing.
-    void SetPreviewRegion(double startSec, double endSec, bool looping);
+    bool SetPreviewRegion(double startSec, double endSec, bool looping);
 
     /// Like SetPreviewRegion, but specified in [0, 1] ratios of the currently
     /// loaded preview buffer so it works for both captured takes and library takes.
-    void SetPreviewRegionByRatio(double startRatio, double endRatio, bool looping);
+    bool SetPreviewRegionByRatio(double startRatio, double endRatio, bool looping);
 
   private:
     // Grants DemoPreviewServiceTestAccess (core/tests/DemoPreviewLoopTests.cpp)
@@ -119,6 +124,7 @@ class DemoPreviewService
     std::shared_ptr<DemoAudioBuffer> mDemoAudioBuffer;
     std::atomic<size_t> mDemoAudioCursor{0};
     std::atomic<bool> mDemoAudioActive{false};
+    std::atomic<bool> mExcludeFromTuner{false};
 
     // Null unless the current preview is confined to a range. Read on the audio
     // thread via an atomic load of the shared_ptr, so a swap can never tear.
@@ -127,6 +133,12 @@ class DemoPreviewService
     // Audio-thread only: how far through the wrap crossfade we are. Past the
     // carry's size means "not currently crossfading".
     std::size_t mCarryPos = 0;
+
+    // The crossfade from where playback was to a start marker that moved, and how much of it has
+    // played. Under the DSP lock, which the audio thread holds in MixIntoInput.
+    std::vector<float> mJumpL;
+    std::vector<float> mJumpR;
+    std::size_t mJumpPos = 0;
 
     // Audio-thread only, set under the DSP lock with the buffer: frames of silence still to go
     // before a preview that is waiting for the metronome's bar line.

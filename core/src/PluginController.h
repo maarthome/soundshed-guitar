@@ -86,6 +86,7 @@ namespace looper_render
 struct Graphs;
 }
 class HostStateRelay;
+class AutoRecordService;
 class RiffRecorder;
 
 /// How ApplySettingsToRuntime() treats settings a plugin instance owns rather than shares.
@@ -284,6 +285,16 @@ class PluginController
     /// They live only in the shared store, so entering one anywhere makes it available
     /// everywhere. Host state never carries them, in either direction.
     [[nodiscard]] static bool IsAccountSettingKey(const std::string& key);
+    /// A list or map the user builds up across every project (practice projects, favourites, saved
+    /// folders). Kept out of host state: each is stored whole, so an old project's copy would be
+    /// written over the newer one by the next edit made in that project.
+    [[nodiscard]] static bool IsUserCollectionSettingKey(const std::string& key);
+    /// A setting that describes this PC or this installation: a folder on its disk, how it runs the
+    /// DSP, which UI it opens. It means nothing in a project opened on another one.
+    [[nodiscard]] static bool IsMachineSettingKey(const std::string& key);
+    /// Any of the three above. Host state is neither written with such a key nor takes one from an
+    /// older project.
+    [[nodiscard]] static bool IsKeptOutOfHostState(const std::string& key);
 
     [[nodiscard]] IPluginHost& GetHost()
     {
@@ -444,7 +455,7 @@ class PluginController
     void HandleStartPresetArchiveSessionRequest(const nlohmann::json& payload);
     void HandleEndPresetArchiveSessionRequest();
     void HandleGetPresetByIdRequest(const nlohmann::json& payload);
-    void HandleBrowseModelRequest();
+    void HandleBrowseModelRequest(const nlohmann::json& payload);
     void HandleBrowseIRRequest();
     void HandleAudioDeviceRequest(const nlohmann::json& payload);
     void HandleSetInputModeRequest(const nlohmann::json& payload);
@@ -664,6 +675,12 @@ class PluginController
     void ResetActivePresetBaseline();
     void CaptureActivePresetBaseline();
     void UpdateActivePresetDirty();
+    /// Moves the focused rig's baseline to mUnfocusedRigBaselines, before the focus leaves it.
+    void StoreFocusedRigBaseline();
+    /// Takes back the baseline of the rig that has just been focused, if it has one.
+    void RestoreFocusedRigBaseline();
+    /// Whether a rig in the mix has unsaved changes, focused or not.
+    [[nodiscard]] bool IsRigDirty(const std::string& presetId) const;
     [[nodiscard]] static std::string PresetComparisonForm(const Preset& preset);
 
     // Effect analysis (controller/PluginControllerEffectAnalysis.cpp): an effect's response
@@ -1004,8 +1021,12 @@ class PluginController
     void SendGlobalChainStateToUI();
     void SendCompositeLibraryToUI();
     /// The `resourceLibrary` message. With `onlyIfChanged` it is skipped when this page already
-    /// has the library at its current revision, which is how every broadcast calls it.
-    void SendResourceLibraryToUI(bool onlyIfChanged);
+    /// has the library at its current revision, which is how every broadcast calls it. With
+    /// `includeUsageAndDiskStats` false (used on initial startup broadcast when the usage index
+    /// has not been built yet), the expensive cross-preset usage scan and per-file disk stats
+    /// are omitted so the chain can render immediately; `requestResourceLibrary` sends the full
+    /// stats when a library or picker opens.
+    void SendResourceLibraryToUI(bool onlyIfChanged, bool includeUsageAndDiskStats = true);
     void SendLocalIndexStatusToUI(int removedMissing = 0);
     void SendCustomEffectLibraryToUI();
     void SendEffectCatalogToUI();
@@ -1204,6 +1225,22 @@ class PluginController
     /// looper-projects index, and a layer exported as a riff arriving as the take to save.
     /// Defined in PluginControllerRiffs.cpp.
     void CreateLooper(const std::function<void(const std::string&)>& sendToUI);
+    // Auto Record's side of the riff library, in PluginControllerAutoRecord.cpp.
+    void CreateAutoRecord(const std::function<void(const std::string&)>& sendToUI);
+    /// Everything Auto Record holds as a riff take, with the last performance's marks in it. Null,
+    /// with the reason told to the UI, when it holds nothing to keep.
+    [[nodiscard]] std::shared_ptr<RiffTake> TakeFromAutoRecord();
+    /// Offers that take to the New Riff dialog, as the one waiting to be saved.
+    void OfferAutoRecordTake();
+    /// Saves its last performance straight to the riff library (the footswitch's way).
+    void SaveAutoRecordToLibrary();
+    /// `take` was saved or thrown away: if it is Auto Record's, the buffer forgets it.
+    void ClearAutoRecordOf(const RiffTake& take);
+    /// The user threw away the take waiting to be saved. Only Auto Record's is let go of; any other
+    /// waits until the next one replaces it.
+    void DiscardAutoRecordTake(const std::string& takeId);
+    /// Writes `capture` to the riff library as saveRiffTake's `payload` describes it.
+    bool SaveRiffTake(const std::shared_ptr<const RiffTake>& capture, const nlohmann::json& payload);
     /// Message thread: what the take being recorded has done since the last call — started (an
     /// armed take heard its first note), progressed, filled up — sent to the UI. The recorder
     /// publishes it; nothing is sent from the audio thread.
@@ -1324,6 +1361,19 @@ class PluginController
     double mNextDirtyCheckSeconds = 0.0;
     bool mActivePresetDirty = false;
     bool mOutputMuted = false;
+
+    /// A Multi-Rig rig's baseline while another rig has the focus, so its unsaved edits are still
+    /// known then and when it is focused again. FocusMixerPreset() puts it away and takes it back;
+    /// a rig never focused has none, as nothing has edited it.
+    struct UnfocusedRigBaseline
+    {
+        std::optional<Preset> preset;
+        std::string comparisonForm;
+        bool stale = false;
+        bool dirty = false;
+    };
+
+    std::map<std::string, UnfocusedRigBaseline> mUnfocusedRigBaselines;
 
     // Per-slot preset JSON cache, kept in sync with MultiPresetMixer instances.
     // Used by BroadcastState to send full graph data to the UI for each mixer slot.
@@ -1472,6 +1522,7 @@ class PluginController
     std::unique_ptr<PracticeToolService> mPracticeTool;
     /// The looper's message-thread half (LooperService.h): answers the looper messages itself.
     std::unique_ptr<LooperService> mLooper;
+    std::unique_ptr<AutoRecordService> mAutoRecord;
     std::unique_ptr<Tone3000OAuthService> mTone3000OAuth;
     void InitUiBackendServices();
     std::unique_ptr<RemoteContentService> mRemoteContent;

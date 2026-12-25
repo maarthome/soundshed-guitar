@@ -244,7 +244,13 @@ export function findPracticeToolProject(projectId: string): PracticeToolProject 
  */
 export function capturePracticeToolProject(
   name: string,
-  options: { includePreset: boolean; projectId?: string; tab?: Pick<PracticeToolProject, "tab" | "youtube"> } = { includePreset: false }
+  options: {
+    includePreset: boolean;
+    /** The preset to record in place of the active one. */
+    preset?: Pick<PracticeToolProject, "presetId" | "presetName">;
+    projectId?: string;
+    tab?: Pick<PracticeToolProject, "tab" | "youtube">;
+  } = { includePreset: false }
 ): PracticeToolProject | null {
   const player = uiState.practiceTool;
   const trimmedName = name.trim();
@@ -254,9 +260,9 @@ export function capturePracticeToolProject(
   if (!player || (!player.filePath && !tabView.youtube) || !trimmedName) {
     return null;
   }
-  const presetId = options.includePreset ? uiState.activePresetId : null;
+  const presetId = options.includePreset ? options.preset?.presetId ?? uiState.activePresetId : null;
   const presetName = presetId
-    ? (uiState.presets.find((preset) => preset.id === presetId)?.name ?? "")
+    ? (options.preset?.presetName ?? uiState.presets.find((preset) => preset.id === presetId)?.name ?? "")
     : "";
   // Links are edited on the saved project, not captured from the player, so
   // saving over a project must not drop the ones already attached to it.
@@ -306,6 +312,33 @@ export function deletePracticeToolProject(projectId: string): boolean {
     return false;
   }
   writePracticeToolProjects(remaining);
+  return true;
+}
+
+/**
+ * Keeps the open tab (and the video it follows) on the project being played,
+ * straight away, so picking the project again brings back the tab last used
+ * with it. Leaves `savedAt` alone, as adding a link does. Does nothing when
+ * what is loaded is not the project's own track or video. Returns whether the
+ * project changed.
+ */
+export function saveProjectTab(projectId: string, tabView: Pick<PracticeToolProject, "tab" | "youtube">): boolean {
+  const projects = readPracticeToolProjects();
+  const project = projects.find((entry) => entry.id === projectId);
+  if (!project) {
+    return false;
+  }
+  const isOpen = project.filePath
+    ? getProjectTrackAvailability(project) === "loaded"
+    : project.youtube?.videoId === tabView.youtube?.videoId;
+  const { tab, youtube } = project;
+  if (!isOpen || JSON.stringify([tab, youtube]) === JSON.stringify([tabView.tab, tabView.youtube])) {
+    return false;
+  }
+  delete project.tab;
+  delete project.youtube;
+  Object.assign(project, tabView);
+  writePracticeToolProjects(projects);
   return true;
 }
 

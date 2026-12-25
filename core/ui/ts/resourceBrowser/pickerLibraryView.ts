@@ -99,7 +99,6 @@ interface PickerElements {
   filtersCount: HTMLElement;
   prevBtn: HTMLButtonElement;
   nextBtn: HTMLButtonElement;
-  browseBtn: HTMLButtonElement;
   toolsBtn: HTMLButtonElement;
   count: HTMLElement;
   chips: HTMLElement;
@@ -197,6 +196,7 @@ export class PickerLibraryView {
       previewFolderFile: (path) => this.previewFolderFile(path),
       cancelTone3000Preview: () => this.host.cancelTone3000Preview(),
       confirmSelection: () => this.host.confirmSelection(),
+      closeModal: () => this.host.closeModal(),
       isResourceFavorite: (id) => this.host.isResourceFavorite(id),
       setResourceFavorite: (id, fav) => this.host.setResourceFavorite(id, fav),
       openEditPopover: (id, type) => this.host.openEditPopover(id, type),
@@ -229,6 +229,7 @@ export class PickerLibraryView {
       getListedFolderFiles: () => this.listedFolderFiles,
       offlineFolders: this.offlineFolders,
       addFolder: () => this.addFolder(),
+      browseForFile: () => this.host.browseForFile(),
       draw: (reset = false) => this.draw(reset),
     };
   }
@@ -253,7 +254,6 @@ export class PickerLibraryView {
       filtersCount: byId("resource-browser-filters-count"),
       prevBtn: byId<HTMLButtonElement>("resource-browser-library-prev"),
       nextBtn: byId<HTMLButtonElement>("resource-browser-library-next"),
-      browseBtn: byId<HTMLButtonElement>("resource-browser-library-browse"),
       toolsBtn: byId<HTMLButtonElement>("resource-browser-tools"),
       count: byId("resource-browser-count"),
       chips: byId("resource-browser-chips"),
@@ -297,7 +297,6 @@ export class PickerLibraryView {
     els.filtersBtn.addEventListener("click", () => this.openFiltersMenu());
     els.prevBtn.addEventListener("click", () => this.host.stepSelection(-1));
     els.nextBtn.addEventListener("click", () => this.host.stepSelection(1));
-    els.browseBtn.addEventListener("click", () => this.host.browseForFile());
     els.toolsBtn.addEventListener("click", () => void this.openToolsMenu());
     els.chips.addEventListener("click", (event) => {
       const chip = (event.target as Element | null)?.closest<HTMLElement>("[data-chip]")?.dataset.chip;
@@ -366,7 +365,6 @@ export class PickerLibraryView {
     this.expandedFolderItemPath = null;
 
     if (this.els) {
-      this.els.browseBtn.hidden = !options.nodeId;
       this.els.search.placeholder = options.resourceType === "ir" ? tr("library.searchIrs") : tr("common.searchModels");
     }
 
@@ -405,6 +403,7 @@ export class PickerLibraryView {
 
     if (this.els) this.els.search.value = this.filter.query;
     requestLocalIndexStatus();
+    postMessage({ type: "requestResourceLibrary" });
     if (this.source.group === "folders") this.prepareFolderSourcePath();
     this.load(true);
   }
@@ -577,7 +576,7 @@ export class PickerLibraryView {
     const options = this.host.getOptions();
     if (!els || !options) return;
     const filter = this.filter;
-    const rail = pickerRailModel(options.resourceType, this.source, this.offlineFolders);
+    const rail = pickerRailModel(options.resourceType, this.source, this.offlineFolders, Boolean(options.nodeId));
     els.rail.innerHTML = renderRail(rail);
     els.sourceLabel.textContent = sourceLabel(rail);
     if (document.activeElement !== els.search && els.search.value !== filter.query) els.search.value = filter.query;
@@ -760,6 +759,7 @@ export class PickerLibraryView {
     if (remove) { void deletePickerSavedFilter(remove.dataset.deleteFilter ?? "", this.menusHost); return; }
     const menu = target?.closest<HTMLElement>("[data-folder-menu]");
     if (menu) { void openPickerFolderMenu(menu.dataset.folderMenu ?? "", menu, undefined, this.menusHost); return; }
+    if (target?.closest("[data-add-file]")) { this.host.browseForFile(); return; }
     if (target?.closest("[data-add-folder]")) { this.addFolder(); return; }
     const source = parseSourceKey(target?.closest<HTMLElement>("[data-source]")?.dataset.source);
     if (source) this.setSource(source);

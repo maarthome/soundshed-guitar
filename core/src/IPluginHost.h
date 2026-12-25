@@ -28,15 +28,17 @@ namespace net
 {
 class HttpTransport;
 }
+
 /// The app setting that picks the editor where the host can build either (SupportsNativeEditor):
-/// true for the native UI (Nano Q's, drawn with Elements), false or missing for the WebView. Both
-/// UIs write it with "setSetting"; the host reads it when it next builds an editor. Ignored where
-/// the host builds only the native UI (NativeEditorOnly: Linux, and Nano-only Windows installs).
+/// true for the native UI ("Nano": Rune's, or Nano Q's where Rune is missing or cannot start), false
+/// or missing for the WebView. Every UI writes it with "setSetting"; the host reads it when it next
+/// builds an editor. Ignored where the host builds only the native UI (NativeEditorOnly: Linux, and
+/// Nano-only Windows installs).
 inline constexpr const char* kNativeEditorSettingKey = settings::kUiNativeEditor;
 
-/// Experimental setting: when kNativeEditorSettingKey is true, launch the Rust + Rune native UI
-/// (`RuneUiEditor`) instead of the C++ Nano Q (Elements) UI while keeping audio inside JUCE.
-inline constexpr const char* kRuneNativeEditorSettingKey = settings::kUiRuneNativeEditor;
+/// Debug setting: the host shows every editor it can build in tabs, all open at once on the one
+/// engine, so the same screen can be compared between them (SupportsEditorComparison).
+inline constexpr const char* kCompareEditorsSettingKey = settings::kUiCompareEditors;
 
 /// Categories for file browse dialogs.
 enum class BrowseFileType
@@ -105,6 +107,16 @@ class IPluginHost
         return true;
     }
 
+    /// Whether Initialize() defers building the startup preset's DSP graph (NAM weights, IR
+    /// convolution, hosted plugins) until the posted message-thread task runs, while keeping
+    /// the working copy populated immediately so the UI can paint the full signal chain first.
+    /// Defaults to !IsStandalone() so headless standalone tests still build synchronously; the
+    /// JUCE standalone app opts in once it has a message loop.
+    [[nodiscard]] virtual bool DeferStartupPresetBuild() const
+    {
+        return !IsStandalone();
+    }
+
     // ── Platform paths ─────────────────────────────────────────────
     /// Root directory for user data (~/.guitarfx/ or platform equivalent).
     [[nodiscard]] virtual std::filesystem::path GetUserDataPath() const = 0;
@@ -153,8 +165,9 @@ class IPluginHost
         return false;
     }
 
-    /// True where the experimental Rust + Rune native editor DLL is supported and available.
-    [[nodiscard]] virtual bool SupportsRuneNativeEditor() const
+    /// True where the host can show its editors in tabs, all open at once, when
+    /// kCompareEditorsSettingKey is on: the desktop app, where it can build more than one.
+    [[nodiscard]] virtual bool SupportsEditorComparison() const
     {
         return false;
     }

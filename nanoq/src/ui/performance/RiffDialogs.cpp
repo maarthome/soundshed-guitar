@@ -68,7 +68,18 @@ void Shell::OpenRiffCapture(bool arm, const std::string& appendRiffId)
 
     const auto* editing = appendRiffId.empty() ? nullptr : mState.riffs.Find(appendRiffId);
     // The markers (0..1 of the take), the take they were set for, and the preview's repeat.
-    auto marks = std::make_shared<std::pair<float, float>>(0.0f, 1.0f);
+    const auto takeMarks = [this]() -> std::pair<float, float> {
+        const auto& c = mState.riffs.capture;
+
+        // Auto Record's take is minutes long: the markers are round the last performance.
+        if (c.source == "autoRecord")
+        {
+            return {static_cast<float>(c.trimStartRatio), static_cast<float>(c.trimEndRatio)};
+        }
+
+        return {0.0f, 1.0f};
+    };
+    auto marks = std::make_shared<std::pair<float, float>>(takeMarks());
     auto markedSerial = std::make_shared<int>(mState.riffs.capture.serial);
     auto repeat = std::make_shared<bool>(true);
     auto lastRegionSend = std::make_shared<double>(0.0);
@@ -151,7 +162,20 @@ void Shell::OpenRiffCapture(bool arm, const std::string& appendRiffId)
     auto save = std::make_shared<Button>(mTheme, editing != nullptr ? Tr("riffs.saveTake") : Tr("common.saveRiff"),
                                          std::function<void()>{}, Button::Style::Primary);
     save->MinWidth(110);
-    auto close = std::make_shared<Button>(mTheme, Tr("common.close"), [this] { CloseOverlay(); }, Button::Style::Plain);
+    // What Auto Record held goes with its take, so closing asks first.
+    const auto leave = [this] {
+        const auto& c = mState.riffs.capture;
+
+        if (c.phase == RiffCapture::Phase::Complete && c.hasAudio && c.takeId == mAutoRecordTakeId)
+        {
+            OpenConfirm(Tr("riffs.unsavedTake"), Tr("riffs.discardThisTake"), Tr("common.discard"),
+                        [this, takeId = c.takeId] { mSession.Commands().DiscardRiffTake(takeId); });
+            return;
+        }
+
+        CloseOverlay();
+    };
+    auto close = std::make_shared<Button>(mTheme, Tr("common.close"), leave, Button::Style::Plain);
     close->MinWidth(88);
 
     const auto sampleRate = [this] { return mState.telemetry.sampleRate; };
@@ -163,7 +187,7 @@ void Shell::OpenRiffCapture(bool arm, const std::string& appendRiffId)
     auto closePosted = std::make_shared<bool>(false);
     auto sync = [this, tempo, countIn, click, record, status, wave, startText, endText, preview, repeatButton, crop,
                  favourite, favouriteOn, storePreset, storePresetOn, save, title, marks, markedSerial, repeat,
-                 savedSerial, closePosted, sampleRate, previewing] {
+                 savedSerial, closePosted, sampleRate, previewing, takeMarks] {
         const auto& riffs = mState.riffs;
         const auto& c = riffs.capture;
 
@@ -208,7 +232,7 @@ void Shell::OpenRiffCapture(bool arm, const std::string& appendRiffId)
         if (c.serial != *markedSerial)
         {
             *markedSerial = c.serial;
-            *marks = {0.0f, 1.0f};
+            *marks = takeMarks();
 
             if (c.capturedSamples > 0 && c.barAlignOffsetSamples > 0 && c.barAlignOffsetSamples * 2 < c.capturedSamples)
             {
@@ -309,11 +333,13 @@ void Shell::OpenRiffCapture(bool arm, const std::string& appendRiffId)
     });
 
     wave->onRange = [this, marks, repeat, lastRegionSend, sync, previewing](float start, float end, bool done) {
+        const bool startMoves = start != marks->first;
         *marks = {start, end};
-        // A preview playing follows the markers, at most every 80 ms while they move.
+        // A preview playing follows the end marker, at most every 80 ms while it moves. It plays
+        // from a moved start at once, so that waits for the marker to be let go.
         const double now = guitarfx::uiclient::LooperClockNow();
 
-        if (previewing() && (done || now - *lastRegionSend >= 0.08))
+        if (previewing() && (done || (!startMoves && now - *lastRegionSend >= 0.08)))
         {
             *lastRegionSend = now;
             mSession.Commands().SetRiffPreviewRegion(start, end, *repeat);
@@ -389,8 +415,8 @@ void Shell::OpenRiffCapture(bool arm, const std::string& appendRiffId)
         mSession.Commands().SaveRiffTake(riff);
     });
     title->on_text = [sync](std::string_view) { sync(); };
-    title->on_escape = [this] { CloseOverlay(); };
-    tags->on_escape = [this] { CloseOverlay(); };
+    title->on_escape = leave;
+    tags->on_escape = leave;
 
     auto hint = std::make_shared<Text>(mTheme, Tr("riffs.countsInThenRecordsFrom"), 10.5f);
     hint->Colour(mTheme.TextSecondary());
@@ -423,7 +449,8 @@ void Shell::OpenRiffCapture(bool arm, const std::string& appendRiffId)
          .actions = {close, save},
          .width = 640.0f,
          .height = 600.0f,
-         .padY = 14.0f});
+         .padY = 14.0f,
+         .onClose = leave});
 
     mInstrumentSubs.push_back(mSession.Client().Subscribe(Topic::Riffs, sync));
     mInstrumentSubs.push_back(mSession.Client().Subscribe(Topic::Demo, sync));
@@ -659,14 +686,14 @@ Ptr Shell::BuildRiffRows()
             return b;
         };
 
-        auto star =
-            toolBtn(riff.favorite ? "ui-star-filled" : "ui-star",
+        auto heart =
+            toolBtn(riff.favorite ? "ui-heart-filled" : "ui-heart",
                     riff.favorite ? Tr("riffs.removeFromFavouritesAlsoRemoves") : Tr("riffs.addToFavouritesAlsoMakes"),
                     [this, id = riff.id, on = riff.favorite] { mSession.Commands().SetRiffFavorite(id, !on); });
 
         if (riff.favorite)
         {
-            star->Ink(el::rgba(245, 190, 60, 255));
+            heart->Ink(mTheme.PresetFavorite());
         }
 
         auto used = toolBtn("ui-check-circle", riff.used ? Tr("riffs.markAsUnused") : Tr("common.markAsUsed"),
@@ -685,7 +712,7 @@ Ptr Shell::BuildRiffRows()
                         Tr("common.delete"), [this, id] { mSession.Commands().DeleteRiff(id); });
         });
 
-        std::vector<Ptr> actions{Middle(star), HGap(2), Middle(used)};
+        std::vector<Ptr> actions{Middle(heart), HGap(2), Middle(used)};
 
         if (looperOn)
         {

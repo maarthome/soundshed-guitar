@@ -10,16 +10,15 @@
  */
 
 import { BLEND_EDITOR_OPEN_EVENT, findBlendForToneGroup, type BlendEditorOpenDetail } from "../blendUtils.js";
-import { postMessage } from "../bridge.js";
-import { EffectGuids } from "../effectGuids.js";
 import { Features, isFeatureEnabled } from "../featureFlags.js";
 import { showNotification } from "../notifications.js";
-import { getSignalPathPreset, uiState } from "../state.js";
+import { uiState } from "../state.js";
 import { isTone3000AuthReady } from "../tone3000.js";
 import type { Tone3000Model, Tone3000Tone } from "../tone3000ApiTypes.js";
 import { createTone3000BlendDefinition } from "../tone3000Shared.js";
 import type { BlendDefinition } from "../types.js";
 import { escapeHtml } from "../utils.js";
+import { blendSourceNode } from "./packBlend.js";
 import { slotImportCategory } from "./slot.js";
 import type { Tone3000Navigator } from "./tone3000Navigation.js";
 import type { ResourceBrowserOptions, ResourceType } from "./types.js";
@@ -196,9 +195,9 @@ export class Tone3000BulkImporter {
   }
 
   /**
-   * Saves a blend of the tone's models, or finds the one made before, and opens it in the blend
-   * editor. Started from a NAM node's picker, the editor is told which node, so its Save can offer
-   * the blend in that node's place.
+   * Opens the blend editor on a new blend of the tone's models, which its Save stores, or on the
+   * one made before. Started from a NAM node's picker, the editor is told which node, so its Save
+   * can offer the blend in that node's place.
    */
   private openBlend(
     tone: Tone3000Tone,
@@ -221,24 +220,13 @@ export class Tone3000BulkImporter {
     }
 
     const toneGroupId = String(tone.id);
-    let blend: BlendDefinition | undefined = findBlendForToneGroup(uiState.blendLibrary ?? [], toneGroupId, blendIds);
-    if (!blend) {
-      blend = {
-        ...createTone3000BlendDefinition(tone, blendIds, modelNames),
-        toneGroupId,
-        toneGroupTitle: tone.title ?? tone.name ?? "",
-      };
-      postMessage({ type: "saveBlendDefinition", blend });
-    }
-
-    const preset = getSignalPathPreset();
-    const node = options.nodeId ? preset?.graph?.nodes.find((candidate) => candidate.id === options.nodeId) : undefined;
-    const detail: BlendEditorOpenDetail = {
-      blend,
-      sourceNode: preset && node && node.type !== EffectGuids.kAmpNamBlend
-        ? { presetId: preset.id, nodeId: node.id }
-        : undefined,
+    const blend: BlendDefinition = findBlendForToneGroup(uiState.blendLibrary ?? [], toneGroupId, blendIds) ?? {
+      ...createTone3000BlendDefinition(tone, blendIds, modelNames),
+      toneGroupId,
+      toneGroupTitle: tone.title ?? tone.name ?? "",
     };
+
+    const detail: BlendEditorOpenDetail = { blend, sourceNode: blendSourceNode(options.nodeId) };
 
     this.host.closeModal();
     document.dispatchEvent(new CustomEvent(BLEND_EDITOR_OPEN_EVENT, { detail }));

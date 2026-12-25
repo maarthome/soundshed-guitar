@@ -1386,7 +1386,7 @@ bool TestUiLayoutIsNotSharedBetweenPluginAndStandalone()
         guitarfx::PluginController app(appHost);
         app.Initialize();
         app.HandleUIMessage(nlohmann::json{{"type", "uiSettingsChanged"},
-                                           {"settings", nlohmann::json{{"zoom", 1.0}, {"signalPathHeight", 300}}}}
+                                           {"patch", nlohmann::json{{"zoom", 1.0}, {"signalPathHeight", 300}}}}
                                 .dump());
     }
 
@@ -1414,7 +1414,7 @@ bool TestUiLayoutIsNotSharedBetweenPluginAndStandalone()
 
     // ...but resizing the editor in a DAW is the project's business.
     plugin.HandleUIMessage(nlohmann::json{{"type", "uiSettingsChanged"},
-                                          {"settings", nlohmann::json{{"zoom", 1.75}, {"signalPathHeight", 640}}}}
+                                          {"patch", nlohmann::json{{"zoom", 1.75}, {"signalPathHeight", 640}}}}
                                .dump());
 
     StoreReader reader(sandbox);
@@ -1600,6 +1600,196 @@ nlohmann::json ProjectWithLevelTargetAndCalibration()
          nlohmann::json::array({nlohmann::json{{"id", "profile-a"}, {"name", "Profile A"}, {"gainDb", 4.5}}})},
     };
     return project;
+}
+
+// Reopening a project saved when the user had one practice project, then changing that project's
+// tablature, once left only that one: the list is stored whole, and the project's copy was old.
+bool TestOldProjectKeepsNewerUserCollections()
+{
+    const fs::path sandbox =
+        fs::temp_directory_path() / "guitarfx-preset-management-tests" / "host-state-user-collections";
+    std::error_code ec;
+    fs::remove_all(sandbox, ec);
+    fs::create_directories(sandbox, ec);
+    SetSettingsEnvRoot(sandbox);
+
+    TestHost host(sandbox);
+    const auto named = [](const char* id) { return nlohmann::json{{"id", id}, {"name", id}, {"gainDb", 2.0}}; };
+    const auto set = [](guitarfx::PluginController& controller, const char* key, const nlohmann::json& value) {
+        controller.HandleUIMessage(nlohmann::json{{"type", "setSetting"}, {"key", key}, {"value", value}}.dump());
+    };
+
+    {
+        guitarfx::PluginController seed(host);
+        seed.Initialize();
+        set(seed, "practiceTool.projects", nlohmann::json::array({named("a"), named("b"), named("c")}));
+        set(seed, "audio.userInputCalibration.profiles", nlohmann::json::array({named("p1"), named("p2")}));
+
+        if (nlohmann::json::parse(seed.SerializeState()).at("appSettings").contains("practiceTool.projects"))
+        {
+            std::cerr << "Host state carried the user's practice projects into the DAW project\n";
+            return false;
+        }
+    }
+
+    // As a build that still saved them wrote it, with a profile that has been deleted since.
+    nlohmann::json oldProject;
+    oldProject["appSettings"] = nlohmann::json{
+        {"practiceTool.projects", nlohmann::json::array({named("a")})},
+        {"audio.userInputCalibration.profiles", nlohmann::json::array({named("p1"), named("p-old")})},
+        {"audio.userInputCalibration.activeProfileId", "p-old"},
+    };
+
+    guitarfx::PluginController restored(host);
+    restored.Initialize();
+    restored.DeserializeState(oldProject.dump());
+
+    // What an edit in any UI does: take the list this instance holds, change one entry, store it.
+    auto projects = restored.GetAppSettings().value("practiceTool.projects", nlohmann::json::array());
+
+    if (projects.empty())
+    {
+        std::cerr << "The restored instance has no practice projects\n";
+        return false;
+    }
+
+    projects[0]["tab"] = "song.gp";
+    set(restored, "practiceTool.projects", projects);
+    restored.HandleUIMessage(
+        nlohmann::json{{"type", "renameInputLevellingProfile"}, {"id", "p1"}, {"name", "Renamed"}}.dump());
+
+    StoreReader reader(sandbox);
+
+    if (!reader.Ok())
+    {
+        return false;
+    }
+
+    const auto stored = reader.AppSettings();
+
+    if (stored.value("practiceTool.projects", nlohmann::json::array()).size() != 3)
+    {
+        std::cerr << "Editing a practice project in an old DAW project deleted the newer ones\n";
+        return false;
+    }
+
+    const auto profiles = stored.value("audio.userInputCalibration.profiles", nlohmann::json::array());
+
+    for (const char* id : {"p1", "p2", "p-old"})
+    {
+        if (!ContainsEntryWithId(profiles, "id", id))
+        {
+            std::cerr << "Editing an input levelling profile in an old DAW project lost " << id << "\n";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// A project someone sends must not point this copy at another server, which is sent the Tone Sharing
+// session, nor bring their account or their PC's folders; nor may saving one give away the user's.
+bool TestHostStateLeavesOutAccountAndMachineKeys()
+{
+    const fs::path sandbox =
+        fs::temp_directory_path() / "guitarfx-preset-management-tests" / "host-state-machine-settings";
+    std::error_code ec;
+    fs::remove_all(sandbox, ec);
+    fs::create_directories(sandbox, ec);
+    SetSettingsEnvRoot(sandbox);
+
+    TestHost host(sandbox);
+
+    // Each with a value of this PC's and one from the project of another.
+    struct Entry
+    {
+        const char* key;
+        nlohmann::json mine;
+        nlohmann::json theirs;
+    };
+
+    const std::vector<Entry> entries{
+        {"toneSharing.apiBaseUrl", "https://mine.example", "https://theirs.example"},
+        {"tone3000.proxyApiBaseUrl", "https://my-proxy.example", "https://their-proxy.example"},
+        {"toneSharing.user", {{"email", "me@example.com"}}, {{"email", "them@example.com"}}},
+        {"toneSharing.publishConsent", {{"version", 1}}, {{"version", 9}}},
+        {"app.instanceId", "mine", "theirs"},
+        {"app.updateCheckEnabled", false, true},
+        {"lastIRPath", "C:/mine/irs", "C:/theirs/irs"},
+        {"lastModelPath", "C:/mine/models", "C:/theirs/models"},
+        {"lastPresetId", "p-mine", "p-theirs"},
+        {"practiceTool.lastProjectId", "mine", "theirs"},
+        {"resources.folderBrowser.activeIndexing", true, false},
+        {"resources.folderBrowser.activeRootId", "mine", "theirs"},
+        {"resources.folderBrowser.lastLocationByContext", {{"nam", "mine"}}, {{"nam", "theirs"}}},
+        {"riffLibrary.path", (sandbox / "riffs-mine").string(), (sandbox / "riffs-theirs").string()},
+        {"ui.visualizerBackground.fade", 10, 80},
+        {"ui.visualizerBackground.image", "ui-backgrounds/0123456789abcdef.png", "ui-backgrounds/fedcba9876543210.png"},
+        {"audio.nam.fusedEngine", true, false},
+        {"audio.processing.multiCore.plugin", false, true},
+        {"audio.processing.multiCore.standalone", true, false},
+        {"ui.compareEditors", false, true},
+        {"ui.nativeEditor", false, true},
+        {"ui.nativeEditorBetaNoticeShown", true, false},
+    };
+
+    {
+        guitarfx::PluginController seed(host);
+        seed.Initialize();
+
+        for (const auto& entry : entries)
+        {
+            seed.HandleUIMessage(
+                nlohmann::json{{"type", "setSetting"}, {"key", entry.key}, {"value", entry.mine}}.dump());
+        }
+
+        const auto state = nlohmann::json::parse(seed.SerializeState());
+
+        for (const auto& entry : entries)
+        {
+            if (seed.GetAppSettings().value(entry.key, nlohmann::json{}) != entry.mine)
+            {
+                std::cerr << "Could not set " << entry.key << "\n";
+                return false;
+            }
+
+            if (state.at("appSettings").contains(entry.key))
+            {
+                std::cerr << "Host state carried " << entry.key << " into the DAW project\n";
+                return false;
+            }
+        }
+    }
+
+    // As a build that still saved them wrote it, with one setting that is the project's.
+    nlohmann::json project;
+    project["appSettings"] = {{"audio.dsp.nominalOperatingLevelDbfs", -15.0}};
+
+    for (const auto& entry : entries)
+    {
+        project["appSettings"][entry.key] = entry.theirs;
+    }
+
+    guitarfx::PluginController restored(host);
+    restored.Initialize();
+    restored.DeserializeState(project.dump());
+
+    for (const auto& entry : entries)
+    {
+        if (restored.GetAppSettings().value(entry.key, nlohmann::json{}) != entry.mine)
+        {
+            std::cerr << "A DAW project replaced this PC's " << entry.key << "\n";
+            return false;
+        }
+    }
+
+    if (std::abs(restored.GetAppSettings().value("audio.dsp.nominalOperatingLevelDbfs", 0.0) - (-15.0)) > 1e-9)
+    {
+        std::cerr << "Skipping this PC's settings dropped one of the project's too\n";
+        return false;
+    }
+
+    return true;
 }
 
 bool TestEditorOpenCatchesUpOnChangesMadeWhileClosed()
@@ -4859,6 +5049,8 @@ int main()
     run("Host state restore applies merged settings", TestHostStateRestoreAppliesMergedSettings());
     run("Host state leaves out account settings", TestHostStateLeavesOutAccountSettings());
     run("Host state restore keeps current account settings", TestHostStateRestoreKeepsCurrentAccountSettings());
+    run("An old project keeps newer practice projects and profiles", TestOldProjectKeepsNewerUserCollections());
+    run("Host state leaves out account and machine keys", TestHostStateLeavesOutAccountAndMachineKeys());
     run("UI load picks up account settings changed elsewhere", TestUiLoadPicksUpAccountSettingsChangedElsewhere());
     run("Plugin instance does not own lastPresetId", TestPluginInstanceDoesNotOwnLastPresetId());
     run("UI layout is not shared between plugin and standalone", TestUiLayoutIsNotSharedBetweenPluginAndStandalone());
